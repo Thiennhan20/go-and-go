@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "go-and-go",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-05-05",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "go-and-go"
+    }
+  ],
+  "vars": {
+    "NEXT_PUBLIC_SITE_URL": "https://thiennhan.cv",
+    "NEXT_PUBLIC_SUPABASE_URL": "https://xwqwpshrldzhnwwadytb.supabase.co",
+    "R2_ACCOUNT_ID": "edec42259af3e7651dab57f3f9d2890d",
+    "R2_BUCKET_NAME": "go-and-go-media"
+  }
+}
+

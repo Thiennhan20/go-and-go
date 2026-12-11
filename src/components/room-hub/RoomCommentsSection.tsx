@@ -1,0 +1,105 @@
+"use client";
+
+import { MessageCircle, Send, Trash2 } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatVietnamTime } from "@/lib/domain/timezone";
+import type { RoomComment } from "@/lib/domain/types";
+
+interface RoomCommentsSectionProps {
+  comments: RoomComment[];
+  isExpired: boolean;
+  commentText: string;
+  postingComment: boolean;
+  deletingCommentId: string | null;
+  onCommentTextChange: (value: string) => void;
+  onSubmitComment: (e: React.FormEvent) => void;
+  onDeleteComment: (commentId: string) => void;
+}
+
+export function RoomCommentsSection({
+  comments,
+  isExpired,
+  commentText,
+  postingComment,
+  deletingCommentId,
+  onCommentTextChange,
+  onSubmitComment,
+  onDeleteComment,
+}: RoomCommentsSectionProps) {
+  return (
+    <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
+      <div className="flex items-center gap-2">
+        <MessageCircle className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
+        <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+          Bình luận trong phòng ({comments.length})
+        </h2>
+      </div>
+
+      {comments.length === 0 ? (
+        <p className="rounded-xl bg-[var(--bg-paper)] px-4 py-4 text-center text-xs text-[var(--ink-muted)]">
+          Chưa có bình luận nào. Nhắn vài dòng hỏi thăm hoặc rủ thêm bạn bè nhé!
+        </p>
+      ) : (
+        <ul className="space-y-2.5">
+          {comments.map((c) => (
+            <li
+              key={c.id}
+              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="sm" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-[var(--ink-primary)]">{c.authorName}</span>
+                    <span className="text-[var(--ink-muted)] tabular-nums">
+                      {formatVietnamTime(c.createdAt)}
+                    </span>
+                  </div>
+                  <p className="break-words text-sm text-[var(--ink-secondary)]">{c.content}</p>
+                </div>
+              </div>
+
+              {c.canDelete && (
+                <button
+                  type="button"
+                  disabled={deletingCommentId === c.id}
+                  onClick={() => onDeleteComment(c.id)}
+                  aria-label="Xóa bình luận"
+                  className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)]"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!isExpired ? (
+        <form onSubmit={onSubmitComment} className="flex items-center gap-2">
+          <input
+            type="text"
+            maxLength={500}
+            value={commentText}
+            onChange={(e) => onCommentTextChange(e.target.value)}
+            placeholder="Viết bình luận hoặc nhắn cho cả nhóm..."
+            className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base sm:text-sm"
+          />
+          <button
+            type="submit"
+            disabled={postingComment || !commentText.trim()}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-50"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">{postingComment ? "Đang gửi..." : "Gửi"}</span>
+          </button>
+        </form>
+      ) : (
+        <p className="text-xs text-[var(--ink-muted)]">
+          Phòng đã hết hạn 24 giờ nên bình luận đang ở chế độ chỉ đọc.
+        </p>
+      )}
+    </section>
+  );
+}
+

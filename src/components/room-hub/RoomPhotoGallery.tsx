@@ -1,0 +1,144 @@
+"use client";
+
+import { Camera, Heart, ImagePlus, MapPin } from "lucide-react";
+import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatVietnamTime } from "@/lib/domain/timezone";
+import type { LunchPhoto } from "@/lib/domain/types";
+
+interface RoomPhotoGalleryProps {
+  groupId: string;
+  photos: LunchPhoto[];
+  isExpired: boolean;
+  canUpload: boolean;
+  likingPhotoIds: Record<string, boolean>;
+  onOpenUpload: () => void;
+  onSelectPhotoIndex: (idx: number) => void;
+  onToggleLike: (photoId: string) => void;
+}
+
+export function RoomPhotoGallery({
+  groupId,
+  photos,
+  isExpired,
+  canUpload,
+  likingPhotoIds,
+  onOpenUpload,
+  onSelectPhotoIndex,
+  onToggleLike,
+}: RoomPhotoGalleryProps) {
+  return (
+    <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+            Khoảnh khắc trong phòng ({photos.length})
+          </h2>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Đăng nhiều ảnh tùy thích và thả tim cho từng bức hình của nhóm.
+          </p>
+        </div>
+
+        {canUpload && (
+          <button
+            type="button"
+            onClick={onOpenUpload}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+          >
+            <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            <span>Đăng ảnh ngay</span>
+          </button>
+        )}
+      </div>
+
+      {photos.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-paper)] p-8 text-center space-y-2">
+          <Camera className="mx-auto h-7 w-7 text-[var(--ink-muted)]" aria-hidden="true" />
+          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+            Chưa có ảnh nào được đăng trong phòng
+          </p>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            {isExpired
+              ? "Phòng đã hết hạn 24 giờ."
+              : "Hãy là người đầu tiên chụp hoặc chọn ảnh đăng lên cho mọi người cùng xem."}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {photos.map((photo, idx) => (
+            <article
+              key={photo.id}
+              className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
+            >
+              <button
+                type="button"
+                onClick={() => onSelectPhotoIndex(idx)}
+                className="group block w-full overflow-hidden text-left"
+              >
+                <SignedPhotoImage
+                  groupId={groupId}
+                  photoId={photo.id}
+                  initialUrl={photo.signedUrl}
+                  alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
+                  className="h-48 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
+              </button>
+
+              <div className="p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                    <UserAvatar
+                      name={photo.uploadedByName}
+                      avatarUrl={photo.uploadedByAvatarUrl}
+                      size="sm"
+                    />
+                    <span className="truncate">{photo.uploadedByName}</span>
+                  </span>
+                  <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
+                    {formatVietnamTime(photo.createdAt)}
+                  </span>
+                </div>
+
+                {photo.caption && (
+                  <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
+                    {photo.caption}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {photo.locationLabel ? (
+                    <div className="flex min-w-0 items-center gap-1 text-[11px] font-medium text-[var(--status-finalized)]">
+                      <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{photo.locationLabel}</span>
+                    </div>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isExpired || likingPhotoIds[photo.id]}
+                    onClick={() => onToggleLike(photo.id)}
+                    aria-label={photo.likedByMe ? "Bỏ thả tim ảnh" : "Thả tim ảnh"}
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                      photo.likedByMe
+                        ? "border-rose-400/50 bg-rose-500/15 text-rose-500"
+                        : "border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                    } disabled:opacity-60`}
+                  >
+                    <Heart
+                      className={`h-3.5 w-3.5 ${photo.likedByMe ? "fill-current" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span className="tabular-nums">{photo.likeCount}</span>
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+

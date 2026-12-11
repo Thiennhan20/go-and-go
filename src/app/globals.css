@@ -1,0 +1,321 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg-paper: #faf6ee;
+  --bg-surface: #fffdf9;
+  --bg-subtle: #f3ece0;
+  --border-paper: #e5dbcc;
+  --border-strong: #cfc1ac;
+  --ink-primary: #2b211a;
+  --ink-secondary: #625347;
+  --ink-muted: #867668;
+  --scrollbar-thumb: color-mix(in srgb, var(--ink-muted) 85%, var(--bg-surface));
+  --accent-brick: #c4492d;
+  --accent-brick-hover: #a63b22;
+  --accent-brick-soft: #fceee9;
+  --status-finalized: #1e5b3a;
+  --status-finalized-soft: #e6f3ec;
+  --status-warning: #9a5b13;
+  --status-warning-soft: #fef5e4;
+  --status-danger: #a62c2b;
+  --status-danger-soft: #fdecec;
+  --focus-ring: #c4492d;
+  --season-gold: #c89b3c;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-paper: #171311;
+  --bg-surface: #211b18;
+  --bg-subtle: #2c2420;
+  --border-paper: #3a302b;
+  --border-strong: #51433b;
+  --ink-primary: #f5efe6;
+  --ink-secondary: #c5b7a8;
+  --ink-muted: #96877a;
+  --accent-brick: #e06244;
+  --accent-brick-hover: #ec7458;
+  --accent-brick-soft: rgba(224, 98, 68, 0.16);
+  --status-finalized: #4ec07e;
+  --status-finalized-soft: rgba(78, 192, 126, 0.16);
+  --status-warning: #eab05c;
+  --status-warning-soft: rgba(234, 176, 92, 0.16);
+  --status-danger: #f06e6d;
+  --status-danger-soft: rgba(240, 110, 109, 0.16);
+  --focus-ring: #e06244;
+}
+
+/* Lớp phủ mùa đông Giáng Sinh — Light */
+[data-season="christmas"] {
+  --bg-paper: #f7f5f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ebe7df;
+  --border-paper: #dfd8cd;
+  --border-strong: #c8beb0;
+  --accent-brick: #b92b27;
+  --accent-brick-hover: #99211d;
+  --accent-brick-soft: #fbeaea;
+  --status-finalized: #165b33;
+  --status-finalized-soft: #e3f3e9;
+  --focus-ring: #b92b27;
+  --season-gold: #c89b3c;
+  --snow-fill: #ffffff;
+  --snow-edge: #9eb9d3;
+  --snow-outline: #7896b6;
+  --snow-crystal: #688aae;
+  --snow-opacity-scale: 1;
+}
+
+/* Lớp phủ mùa đông Giáng Sinh — Dark */
+[data-theme="dark"][data-season="christmas"] {
+  --bg-paper: #11161c;
+  --bg-surface: #182029;
+  --bg-subtle: #222c38;
+  --border-paper: #2d3947;
+  --border-strong: #415164;
+  --ink-primary: #f2f6fa;
+  --ink-secondary: #b9c5d3;
+  --ink-muted: #8a99ab;
+  --accent-brick: #dc4c46;
+  --accent-brick-hover: #ea615b;
+  --accent-brick-soft: rgba(220, 76, 70, 0.18);
+  --status-finalized: #4cc381;
+  --status-finalized-soft: rgba(76, 195, 129, 0.18);
+  --status-warning: #eab05c;
+  --status-warning-soft: rgba(234, 176, 92, 0.16);
+  --status-danger: #f06e6d;
+  --status-danger-soft: rgba(240, 110, 109, 0.16);
+  --focus-ring: #dc4c46;
+  --season-gold: #e4bd66;
+  --snow-fill: #f0f7ff;
+  --snow-edge: #82a7c8;
+  --snow-outline: rgba(176, 211, 238, 0.45);
+  --snow-crystal: #d3e8fc;
+  --snow-opacity-scale: 0.78;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-paper);
+    color: var(--ink-primary);
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  body {
+    background-color: var(--bg-paper);
+    color: var(--ink-primary);
+    font-family: var(--font-be-vietnam-pro), system-ui, -apple-system, sans-serif;
+    line-height: 1.55;
+    overflow-x: clip;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (forced-colors: none) {
+    @supports not selector(::-webkit-scrollbar) {
+      :where(.overflow-y-auto, .overflow-y-scroll) {
+        scrollbar-width: thin;
+        scrollbar-color: var(--scrollbar-thumb) transparent;
+      }
+    }
+
+    :where(.overflow-y-auto, .overflow-y-scroll)::-webkit-scrollbar {
+      width: 10px;
+    }
+
+    :where(.overflow-y-auto, .overflow-y-scroll)::-webkit-scrollbar-track:vertical {
+      margin-block: 6px;
+      background: transparent;
+    }
+
+    :where(.overflow-y-auto, .overflow-y-scroll)::-webkit-scrollbar-thumb:vertical {
+      border: 2px solid transparent;
+      border-radius: 999px;
+      background-color: var(--scrollbar-thumb);
+      background-clip: padding-box;
+    }
+
+    :where(.overflow-y-auto, .overflow-y-scroll)::-webkit-scrollbar-thumb:vertical:hover {
+      background-color: var(--ink-secondary);
+    }
+
+    :where(.overflow-y-auto, .overflow-y-scroll)::-webkit-scrollbar-button:vertical {
+      display: none;
+    }
+  }
+
+  ::selection {
+    background-color: var(--accent-brick-soft);
+    color: var(--ink-primary);
+  }
+
+  :focus-visible {
+    outline: 2.5px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
+
+  input[type="search"] {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}
+
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]):not([type="hidden"]),
+  textarea,
+  select {
+    font-size: max(16px, 1rem);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe-nav {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+}
+
+.bottom-nav-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.modal-overlay {
+  padding: max(var(--modal-gap), env(safe-area-inset-top, 0px))
+    max(var(--modal-gap), env(safe-area-inset-right, 0px))
+    max(var(--modal-gap), env(safe-area-inset-bottom, 0px))
+    max(var(--modal-gap), env(safe-area-inset-left, 0px));
+}
+
+.modal-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.25rem 1.25rem 0.5rem;
+}
+
+.modal-content {
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 0 1.25rem 1.25rem;
+  scroll-padding-block: 0.75rem;
+}
+
+/* Trang trí mùa đông Giáng Sinh */
+.seasonal-garland-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--accent-brick) 0%,
+    var(--season-gold) 33%,
+    var(--status-finalized) 66%,
+    var(--accent-brick) 100%
+  );
+  opacity: 0.9;
+}
+
+@keyframes seasonal-snowfall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(-10deg);
+  }
+  25% {
+    transform: translate3d(var(--snow-drift), 25dvh, 0) rotate(12deg);
+  }
+  55% {
+    transform: translate3d(calc(var(--snow-drift) * -0.45), 55dvh, 0) rotate(-14deg);
+  }
+  80% {
+    transform: translate3d(calc(var(--snow-drift) * 0.7), 80dvh, 0) rotate(10deg);
+  }
+  100% {
+    transform: translate3d(0, calc(100dvh + 32px), 0) rotate(-10deg);
+  }
+}
+
+.seasonal-snowflake {
+  position: absolute;
+  top: -16px;
+  opacity: calc(var(--snow-opacity) * var(--snow-opacity-scale));
+  animation: seasonal-snowfall linear infinite;
+}
+
+.seasonal-snowflake-dot {
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, var(--snow-fill) 20%, var(--snow-edge) 72%);
+  box-shadow: 0 0 0.7px 0.2px var(--snow-outline);
+}
+
+.seasonal-snowflake-crystal {
+  color: var(--snow-crystal);
+}
+
+@keyframes seasonal-splash-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+html[data-splash="done"] .seasonal-splash-root {
+  display: none !important;
+}
+
+.seasonal-splash-bar {
+  transform-origin: left center;
+  animation: seasonal-splash-progress 2000ms ease-out forwards;
+}
+
+@keyframes pin-gentle-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-pin-float {
+  animation: pin-gentle-float 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    transition: none;
+  }
+
+  .seasonal-snowflake {
+    display: none;
+  }
+
+  .seasonal-splash-bar {
+    animation-duration: 900ms;
+  }
+
+  .animate-pin-float {
+    animation: none;
+  }
+}

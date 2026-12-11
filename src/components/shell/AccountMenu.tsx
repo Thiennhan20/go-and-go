@@ -1,0 +1,152 @@
+"use client";
+
+import { LogIn, LogOut } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
+import type { Profile } from "@/lib/domain/types";
+
+interface AccountMenuProps {
+  profile: Profile | null;
+  onLogin: () => void;
+  onLoggedOut: () => void;
+}
+
+const BUTTON_CLASS =
+  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-10 sm:w-10";
+
+export function AccountMenu({ profile, onLogin, onLoggedOut }: AccountMenuProps) {
+  if (profile) {
+    return <AccountDropdown key={profile.id} profile={profile} onLoggedOut={onLoggedOut} />;
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label="Đăng nhập"
+      title="Đăng nhập"
+      onClick={onLogin}
+      className={BUTTON_CLASS}
+    >
+      <LogIn className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+}
+
+function AccountDropdown({
+  profile,
+  onLoggedOut,
+}: {
+  profile: Profile;
+  onLoggedOut: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+  const menuId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const accountName = profile.displayName?.trim() || profile.email;
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handleOutsidePointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    setLogoutError(false);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        setLogoutError(true);
+        return;
+      }
+      setOpen(false);
+      onLoggedOut();
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative shrink-0"
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label="Menu tài khoản"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        title="Tài khoản"
+        onClick={() => setOpen((previous) => !previous)}
+        className={BUTTON_CLASS}
+      >
+        <UserAvatar name={accountName} avatarUrl={profile.avatarUrl} size="sm" className="sm:h-8 sm:w-8" />
+      </button>
+
+      {open && (
+        <div
+          id={menuId}
+          className="absolute right-0 top-full z-40 mt-2 w-60 max-w-[calc(100dvw-2rem)] rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-2 shadow-lg"
+        >
+          <div className="mb-1 border-b border-[var(--border-paper)] px-2.5 pt-1.5 pb-2">
+            <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">{accountName}</p>
+            {profile.email !== accountName && (
+              <p className="truncate text-xs text-[var(--ink-secondary)]">{profile.email}</p>
+            )}
+          </div>
+          <Link
+            href="/my-rooms"
+            onClick={() => setOpen(false)}
+            className="flex min-h-10 items-center rounded-xl px-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
+          >
+            Hồ sơ &amp; Phòng của tôi
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-60"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            <span>{loggingOut ? "Đang đăng xuất…" : "Đăng xuất"}</span>
+          </button>
+          {logoutError && (
+            <p role="alert" className="px-2.5 pb-1.5 text-xs text-[var(--status-danger)]">
+              Chưa thể đăng xuất. Vui lòng thử lại.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

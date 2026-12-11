@@ -1,0 +1,99 @@
+"use client";
+
+import { ImageOff, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+
+interface SignedPhotoImageProps {
+  groupId: string;
+  photoId: string;
+  initialUrl: string;
+  alt: string;
+  className?: string;
+}
+
+export function SignedPhotoImage({
+  groupId,
+  photoId,
+  initialUrl,
+  alt,
+  className = "h-48 w-full object-cover",
+}: SignedPhotoImageProps) {
+  const [src, setSrc] = useState(initialUrl);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+
+  useEffect(() => {
+    setSrc(initialUrl);
+    setFailed(false);
+    setLoading(true);
+  }, [initialUrl]);
+
+  async function handleRetry() {
+    setRetrying(true);
+    setFailed(false);
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/groups/${groupId}/photos/${photoId}/signed-url`);
+      if (!res.ok) {
+        setFailed(true);
+        setLoading(false);
+        return;
+      }
+      const data = (await res.json()) as { signedUrl?: string };
+      if (data.signedUrl) {
+        setSrc(data.signedUrl);
+      } else {
+        setFailed(true);
+        setLoading(false);
+      }
+    } catch {
+      setFailed(true);
+      setLoading(false);
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  if (failed) {
+    return (
+      <div className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-subtle)] p-4 text-center">
+        <ImageOff className="h-6 w-6 text-[var(--ink-muted)]" aria-hidden="true" />
+        <p className="text-xs font-medium text-[var(--ink-secondary)]">Không tải được ảnh</p>
+        <button
+          type="button"
+          onClick={handleRetry}
+          disabled={retrying}
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-paper)]"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} aria-hidden="true" />
+          <span>{retrying ? "Đang tải..." : "Thử lại"}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative overflow-hidden bg-[var(--bg-subtle)]">
+      {loading && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 animate-pulse bg-[var(--bg-subtle)]"
+        />
+      )}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoading(false)}
+        onError={() => {
+          setLoading(false);
+          setFailed(true);
+        }}
+        className={`${className} transition-opacity duration-200 ${loading ? "opacity-0" : "opacity-100"}`}
+      />
+    </div>
+  );
+}
+

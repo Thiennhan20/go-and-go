@@ -1,0 +1,178 @@
+"use client";
+
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Users, UtensilsCrossed } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import type { InvitePreview, Profile } from "@/lib/domain/types";
+
+interface InviteClientProps {
+  token: string;
+  preview: InvitePreview;
+  profile: Profile | null;
+}
+
+export function InviteClient({ token, preview, profile }: InviteClientProps) {
+  const router = useRouter();
+  const [displayName, setDisplayName] = useState(profile?.displayName || "");
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleJoin() {
+    setJoining(true);
+    setError(null);
+    try {
+      if (profile && !profile.displayName.trim()) {
+        if (!displayName.trim()) {
+          setError("Vui lòng nhập tên hiển thị trước khi vào nhóm.");
+          setJoining(false);
+          return;
+        }
+        const nameRes = await fetch("/api/auth/me", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ displayName: displayName.trim() }),
+        });
+        if (!nameRes.ok) {
+          setError("Không thể lưu tên hiển thị.");
+          setJoining(false);
+          return;
+        }
+      }
+
+      const res = await fetch(`/api/invites/${encodeURIComponent(token)}`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể tham gia nhóm từ link này.");
+        setJoining(false);
+        return;
+      }
+
+      router.push(`/groups/${data.groupId}/today`);
+      router.refresh();
+    } catch {
+      setError("Mất kết nối. Vui lòng thử lại.");
+      setJoining(false);
+    }
+  }
+
+  return (
+    <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-10 text-[var(--ink-primary)]">
+      <div className="mx-auto max-w-md space-y-6">
+        <div className="flex items-center justify-center gap-2.5">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-brick)] text-white">
+            <UtensilsCrossed className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="text-lg font-bold">Đi Đâu Đây</span>
+        </div>
+
+        {preview.status !== "valid" ? (
+          <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-6 text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--status-warning-soft)] text-[var(--status-warning)]">
+              {preview.status === "expired" ? (
+                <Clock className="h-6 w-6" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-xl font-bold">
+                {preview.status === "expired" && "Lời mời đã hết hạn"}
+                {preview.status === "revoked" && "Lời mời đã bị thu hồi"}
+                {preview.status === "not_found" && "Không tìm thấy lời mời"}
+              </h1>
+              <p className="text-sm text-[var(--ink-secondary)]">
+                {preview.status === "expired" &&
+                  `Link mời vào ${preview.groupName || "nhóm"} đã quá hạn sử dụng. Hãy nhắn chủ nhóm tạo link mời mới.`}
+                {preview.status === "revoked" &&
+                  `Chủ nhóm ${preview.groupName || ""} đã thu hồi link mời này. Hãy xin link mời mới để tham gia.`}
+                {preview.status === "not_found" &&
+                  "Link mời này không đúng hoặc không còn tồn tại. Vui lòng kiểm tra lại tin nhắn từ nhóm."}
+              </p>
+            </div>
+            <div className="pt-2">
+              <Link
+                href="/"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--ink-primary)] px-5 text-sm font-semibold text-[var(--bg-paper)]"
+              >
+                Về trang chủ
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-6 space-y-5">
+            <div className="space-y-2 text-center">
+              <div className="mx-auto inline-flex items-center gap-1.5 rounded-full bg-[var(--status-finalized-soft)] px-3 py-1 text-xs font-semibold text-[var(--status-finalized)]">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Lời mời đang mở</span>
+              </div>
+              <h1 className="text-2xl font-bold tracking-[-0.02em]">{preview.groupName}</h1>
+              <p className="inline-flex items-center gap-1.5 text-sm text-[var(--ink-secondary)]">
+                <Users className="h-4 w-4" aria-hidden="true" />
+                <span>Hiện có {preview.memberCount} thành viên</span>
+              </p>
+            </div>
+
+            {!profile ? (
+              <div className="space-y-3 pt-2">
+                <p className="text-center text-sm text-[var(--ink-secondary)]">
+                  Đăng nhập hoặc đăng ký (xác nhận email để kích hoạt), hệ thống sẽ đưa bạn vào
+                  thẳng nhóm này.
+                </p>
+                <Link
+                  href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+                >
+                  <span>Đăng nhập để tham gia nhóm</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {!profile.displayName.trim() && (
+                  <div>
+                    <label htmlFor="invite-display-name" className="block text-sm font-semibold">
+                      Tên hiển thị của bạn trong nhóm
+                    </label>
+                    <input
+                      id="invite-display-name"
+                      type="text"
+                      required
+                      maxLength={50}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Ví dụ: Quốc Bảo"
+                      className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-base sm:text-sm"
+                    />
+                  </div>
+                )}
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-sm text-[var(--status-danger)]"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={joining}
+                  onClick={handleJoin}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+                >
+                  <span>{joining ? "Đang tham gia..." : "Tham gia phòng và xem hoạt động"}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+

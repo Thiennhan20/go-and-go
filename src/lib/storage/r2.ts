@@ -1,0 +1,125 @@
+import { AwsClient } from "aws4fetch";
+import { AppError } from "../data/repository";
+import { getR2Config, type R2Config } from "../env";
+
+const globalForR2 = globalThis as unknown as {
+  __tddR2AwsClient?: { cacheKey: string; client: AwsClient; cfg: R2Config };
+};
+
+function getR2Client(): { client: AwsClient; cfg: R2Config } {
+  const cfg = getR2Config();
+  if (!cfg) {
+    throw new AppError(
+      "R2_NOT_CONFIGURED",
+      "Chưa cấu hình Cloudflare R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME).",
+      500,
+    );
+  }
+
+  const cacheKey = `${cfg.accountId}:${cfg.accessKeyId}:${cfg.bucketName}`;
+  if (globalForR2.__tddR2AwsClient?.cacheKey === cacheKey) {
+    return { client: globalForR2.__tddR2AwsClient.client, cfg };
+  }
+
+  const client = new AwsClient({
+    accessKeyId: cfg.accessKeyId,
+    secretAccessKey: cfg.secretAccessKey,
+    service: "s3",
+    region: "auto",
+  });
+
+  globalForR2.__tddR2AwsClient = { cacheKey, client, cfg };
+  return { client, cfg };
+}
+
+function buildR2ObjectUrl(cfg: R2Config, objectKey: string): string {
+  const encodedBucket = encodeURIComponent(cfg.bucketName);
+  const encodedKey = objectKey
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `https://${cfg.accountId}.r2.cloudflarestorage.com/${encodedBucket}/${encodedKey}`;
+}
+
+/**
+ * Quy ước đặt tên ảnh đại diện người dùng trên R2:
+ *   avatars/avatar_<userId>_<timestamp>.jpg
+ */
+export function buildAvatarObjectKey(userId: string): string {
+  return `avatars/avatar_${userId}_${Date.now()}.jpg`;
+}
+
+/**
+ * Quy ước đặt tên ảnh bài đăng trong phòng trên R2:
+ *   posts/<groupId>/post_<pollId>_<photoId>.jpg
+ */
+export function buildPostPhotoObjectKey(
+  groupId: string,
+  pollId: string,
+  photoId: string,
+): string {
+  return `posts/${groupId}/post_${pollId}_${photoId}.jpg`;
+}
+
+/**
+ * Quy ước đặt tên ảnh bìa phòng trên R2:
+ *   covers/<groupId>/cover_<timestamp>.jpg
+ */
+export function buildCoverObjectKey(groupId: string): string {
+  return `covers/${groupId}/cover_${Date.now()}.jpg`;
+}
+
+export async function uploadBufferToR2(
+  objectKey: string,
+  buffer: Buffer,
+  contentType: string = "image/jpeg",
+): Promise<void> {
+  const { client, cfg } = getR2Client();
+  const url = buildR2ObjectUrl(cfg, objectKey);
+  const res = await client.fetch(url, {
+    method: "PUT",
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "private, max-age=3600",
+    },
+    body: new Uint8Array(buffer),
+  });
+
+  if (!res.ok) {
+    throw new AppError("R2_UPLOAD_FAILED", "Không thể tải ảnh lên Cloudflare R2.", 502);
+  }
+}
+
+export async function deleteObjectFromR2(objectKey: string): Promise<void> {
+  if (!objectKey) return;
+  const cfg = getR2Config();
+  if (!cfg) return;
+
+  const { client } = getR2Client();
+  const url = buildR2ObjectUrl(cfg, objectKey);
+  const res = await client.fetch(url, {
+    method: "DELETE",
+  });
+
+  if (!res.ok && res.status !== 404) {
+    throw new AppError("R2_DELETE_FAILED", "Không thể xóa ảnh trên Cloudflare R2.", 502);
+  }
+}
+
+export async function createPresignedR2Url(
+  objectKey: string,
+  expiresInSeconds: number = 180,
+): Promise<string> {
+  if (!objectKey) return "";
+  const cfg = getR2Config();
+  if (!cfg) return "";
+
+  const { client } = getR2Client();
+  const url = new URL(buildR2ObjectUrl(cfg, objectKey));
+  url.searchParams.set("X-Amz-Expires", String(Math.max(1, Math.floor(expiresInSeconds))));
+
+  const signed = await client.sign(new Request(url.toString(), { method: "GET" }), {
+    aws: { signQuery: true },
+  });
+  return signed.url;
+}
