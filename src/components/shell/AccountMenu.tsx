@@ -123,6 +123,9 @@ function AccountDropdown({
             {profile.email !== accountName && (
               <p className="truncate text-xs text-[var(--ink-secondary)]">{profile.email}</p>
             )}
+            <span className="mt-1.5 inline-flex items-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+              {profile.authProvider === "google" ? "Tài khoản Google" : "Tài khoản Email"}
+            </span>
           </div>
           <Link
             href="/my-rooms"

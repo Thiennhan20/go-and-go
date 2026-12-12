@@ -17,11 +17,14 @@ export type PollStatus = "open" | "finalized" | "expired";
 
 export type FinalizedMode = "top_voted" | "manual_no_votes";
 
+export type AuthProvider = "email" | "google";
+
 export interface Profile {
   id: string;
   email: string;
   displayName: string;
   avatarUrl: string | null;
+  authProvider?: AuthProvider;
   createdAt: string;
 }
 

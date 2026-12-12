@@ -19,6 +19,8 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   oauth_cancelled: "Bạn đã hủy đăng nhập bằng Google.",
   oauth_failed:
     "Không thể đăng nhập bằng Google lúc này. Vui lòng thử lại hoặc dùng email và mật khẩu.",
+  oauth_not_configured:
+    "Đăng nhập Google chưa được cấu hình đủ biến môi trường (GOOGLE_OAUTH_CLIENT_ID / SECRET / SUPABASE_SERVICE_ROLE_KEY).",
   not_configured: "Ứng dụng chưa cấu hình Supabase trong .env.local.",
 };
 

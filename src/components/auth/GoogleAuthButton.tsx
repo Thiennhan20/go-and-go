@@ -147,6 +147,10 @@ export function GoogleAuthButton({
           <span>{redirecting ? "Đang chuyển đến Google..." : "Tiếp tục với Google"}</span>
         </button>
       )}
+
+      <p className="text-center text-[11px] leading-relaxed text-[var(--ink-muted)]">
+        Tài khoản Google tách riêng hoàn toàn với tài khoản Email (kể cả khi dùng chung địa chỉ Gmail).
+      </p>
     </div>
   );
 }

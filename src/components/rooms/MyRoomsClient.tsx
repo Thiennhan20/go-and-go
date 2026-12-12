@@ -123,7 +123,12 @@ export function MyRoomsClient({
                     router.refresh();
                   }}
                 />
-                <span className="text-xs text-[var(--ink-muted)]">{profile.email}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                    {profile.authProvider === "google" ? "Đăng nhập Google" : "Đăng nhập Email"}
+                  </span>
+                  <span className="text-xs text-[var(--ink-muted)]">{profile.email}</span>
+                </div>
               </div>
 
               <form onSubmit={handleSaveName} className="flex flex-col gap-2 sm:flex-row">

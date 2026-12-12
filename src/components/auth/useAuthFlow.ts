@@ -44,6 +44,7 @@ export function useAuthFlow({
   const [error, setError] = useState<string | null>(initialError);
 
   const checkingRef = useRef(false);
+  const pendingVerifyCredentialsRef = useRef<{ email: string; password: string } | null>(null);
   const onSignedInRef = useRef(onSignedIn);
   const getNextPathRef = useRef(getNextPath);
 
@@ -52,7 +53,38 @@ export function useAuthFlow({
     getNextPathRef.current = getNextPath;
   }, [onSignedIn, getNextPath]);
 
+  const completeProfileSignIn = useCallback(
+    async (profile: Profile | undefined, needsDisplayName?: boolean) => {
+      pendingVerifyCredentialsRef.current = null;
+      if (needsDisplayName || !profile?.displayName?.trim()) {
+        setMode("name");
+        setError(null);
+        return;
+      }
+      await onSignedInRef.current(profile);
+    },
+    [],
+  );
+
+  const requestPasswordSignIn = useCallback(
+    async (credentials: { email: string; password: string }) => {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(credentials),
+      });
+      const data = (await res.json()) as {
+        profile?: Profile;
+        needsDisplayName?: boolean;
+        error?: { code?: string; message?: string };
+      };
+      return { ok: res.ok, data };
+    },
+    [],
+  );
+
   const resetAll = useCallback((nextInitialMode: AuthMode = "login", nextError: string | null = null) => {
+    pendingVerifyCredentialsRef.current = null;
     setMode(nextInitialMode);
     setEmail("");
     setPassword("");
@@ -69,6 +101,7 @@ export function useAuthFlow({
   }, []);
 
   const switchTab = useCallback((nextTab: "login" | "register") => {
+    pendingVerifyCredentialsRef.current = null;
     setMode(nextTab);
     setPassword("");
     setConfirmPassword("");
@@ -78,6 +111,7 @@ export function useAuthFlow({
   }, []);
 
   const openForgot = useCallback(() => {
+    pendingVerifyCredentialsRef.current = null;
     setMode("forgot");
     setError(null);
     setNotice(null);
@@ -92,28 +126,50 @@ export function useAuthFlow({
     }
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
-      if (!res.ok) {
-        if (manual) {
+      if (res.ok) {
+        const data = await res.json();
+        const profile = data.profile as Profile | null;
+        if (profile) {
+          await completeProfileSignIn(profile);
+          return;
+        }
+      }
+
+      const pendingCreds = pendingVerifyCredentialsRef.current;
+      if (manual && pendingCreds) {
+        const { ok, data: loginData } = await requestPasswordSignIn(pendingCreds);
+        if (ok) {
+          await completeProfileSignIn(loginData.profile, loginData.needsDisplayName);
+          return;
+        }
+
+        if (loginData.error?.code === "EMAIL_NOT_VERIFIED") {
           setError(
-            "Chưa thấy phiên kích hoạt. Hãy mở hộp thư (kiểm tra thêm Spam/Quảng cáo) và bấm link xác nhận trong email trước nhé.",
+            "Tài khoản chưa được xác nhận email. Hãy mở hộp thư (kiểm tra thêm Spam/Quảng cáo) và bấm link kích hoạt trước nhé.",
           );
+          return;
         }
-        return;
-      }
-      const data = await res.json();
-      const profile = data.profile as Profile | null;
-      if (!profile) {
-        if (manual) {
-          setError("Vui lòng bấm link xác nhận trong email trước khi tiếp tục.");
+
+        if (loginData.error?.code === "INVALID_CREDENTIALS") {
+          pendingVerifyCredentialsRef.current = null;
+          setError(
+            "Email này đã đăng ký từ trước nhưng mật khẩu chưa khớp. Vui lòng chuyển sang Đăng nhập hoặc dùng Quên mật khẩu.",
+          );
+          return;
         }
+
+        setError(
+          loginData.error?.message ||
+            "Không thể kiểm tra trạng thái xác nhận lúc này. Vui lòng thử lại.",
+        );
         return;
       }
-      if (!profile.displayName?.trim()) {
-        setMode("name");
-        setError(null);
-        return;
+
+      if (manual) {
+        setError(
+          "Chưa thấy phiên kích hoạt ở trình duyệt này. Nếu bạn đã bấm link ở thiết bị khác, hãy chuyển sang tab Đăng nhập nhé.",
+        );
       }
-      await onSignedInRef.current(profile);
     } catch {
       if (manual) {
         setError("Lỗi kết nối khi kiểm tra kích hoạt tài khoản.");
@@ -124,7 +180,7 @@ export function useAuthFlow({
         setCheckingSession(false);
       }
     }
-  }, []);
+  }, [completeProfileSignIn, requestPasswordSignIn]);
 
   useEffect(() => {
     if (!active || mode !== "verify_notice") return;
@@ -154,24 +210,15 @@ export function useAuthFlow({
     setNotice(null);
     setNeedsVerificationHelp(false);
     try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const { ok, data } = await requestPasswordSignIn({ email, password });
+      if (!ok) {
         if (data.error?.code === "EMAIL_NOT_VERIFIED") {
           setNeedsVerificationHelp(true);
         }
         setError(data.error?.message || "Email hoặc mật khẩu chưa đúng.");
         return;
       }
-      if (data.needsDisplayName) {
-        setMode("name");
-        return;
-      }
-      await onSignedInRef.current(data.profile as Profile);
+      await completeProfileSignIn(data.profile, data.needsDisplayName);
     } catch {
       setError("Lỗi kết nối. Vui lòng thử lại.");
     } finally {
@@ -211,6 +258,10 @@ export function useAuthFlow({
         setError(data.error?.message || "Không thể đăng ký tài khoản lúc này.");
         return;
       }
+      pendingVerifyCredentialsRef.current = {
+        email: email.trim().toLowerCase(),
+        password,
+      };
       setPassword("");
       setConfirmPassword("");
       setMode("verify_notice");

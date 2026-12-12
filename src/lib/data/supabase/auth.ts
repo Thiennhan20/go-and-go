@@ -9,6 +9,10 @@ import {
 } from "../../storage/r2";
 import { createSupabaseServerClient } from "../../supabase/server";
 import {
+  extractUserAuthProvider,
+  extractUserContactEmail,
+} from "../../supabase/user-identity";
+import {
   AppError,
   type LoginResult,
   type RealtimeTokenResult,
@@ -248,7 +252,14 @@ export async function updatePassword(
   ctx: SupabaseRepoContext,
   newPassword: string,
 ): Promise<{ ok: true }> {
-  const { supabase } = await ctx.requireUser();
+  const { supabase, user } = await ctx.requireUser();
+  if (extractUserAuthProvider(user) === "google") {
+    throw new AppError(
+      "OAUTH_ACCOUNT_NO_PASSWORD",
+      "Tài khoản Google không sử dụng mật khẩu riêng. Vui lòng tiếp tục đăng nhập bằng Google.",
+      400,
+    );
+  }
   const { error } = await supabase.auth.updateUser({
     password: newPassword,
   });
@@ -298,7 +309,7 @@ export async function updateDisplayName(
     .from("profiles")
     .upsert({
       id: user.id,
-      email: user.email,
+      email: extractUserContactEmail(user),
       display_name: trimmed,
       updated_at: new Date().toISOString(),
     })
@@ -311,9 +322,10 @@ export async function updateDisplayName(
 
   return {
     id: data.id,
-    email: data.email ?? "",
+    email: extractUserContactEmail(user, data.email as string | null | undefined),
     displayName: data.display_name,
     avatarUrl: avatarUrl || null,
+    authProvider: extractUserAuthProvider(user, data.auth_provider as string | null | undefined),
     createdAt: data.created_at,
   };
 }
@@ -340,7 +352,7 @@ export async function uploadAvatar(
     .from("profiles")
     .upsert({
       id: user.id,
-      email: existing?.email ?? user.email ?? "",
+      email: extractUserContactEmail(user, existing?.email as string | null | undefined),
       display_name: existing?.display_name ?? "",
       avatar_key: newAvatarKey,
       updated_at: new Date().toISOString(),
@@ -360,9 +372,10 @@ export async function uploadAvatar(
   const avatarUrl = await createPresignedR2Url(newAvatarKey, AVATAR_URL_TTL);
   return {
     id: updated.id,
-    email: updated.email ?? "",
+    email: extractUserContactEmail(user, updated.email as string | null | undefined),
     displayName: updated.display_name ?? "",
     avatarUrl: avatarUrl || null,
+    authProvider: extractUserAuthProvider(user, updated.auth_provider as string | null | undefined),
     createdAt: updated.created_at,
   };
 }
@@ -394,9 +407,10 @@ export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
 
   return {
     id: updated.id,
-    email: updated.email ?? "",
+    email: extractUserContactEmail(user, updated.email as string | null | undefined),
     displayName: updated.display_name ?? "",
     avatarUrl: null,
+    authProvider: extractUserAuthProvider(user, updated.auth_provider as string | null | undefined),
     createdAt: updated.created_at,
   };
 }

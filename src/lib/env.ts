@@ -40,3 +40,27 @@ export function getGoogleMapsPublicKey(): string {
 export function getSiteUrl(): string {
   return process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
 }
+
+export function getSupabaseServiceRoleKey(): string {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+}
+
+export interface GoogleOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+}
+
+export function getGoogleOAuthConfig(): GoogleOAuthConfig | null {
+  const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) {
+    return null;
+  }
+  return { clientId, clientSecret };
+}
+
+export function isSeparateGoogleOAuthConfigured(): boolean {
+  return Boolean(
+    isSupabaseConfigured() && getSupabaseServiceRoleKey() && getGoogleOAuthConfig(),
+  );
+}

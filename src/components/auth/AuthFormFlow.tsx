@@ -314,7 +314,8 @@ export function AuthFormFlow({
                 </p>
                 <p className="text-xs leading-relaxed">
                   Tài khoản chỉ được kích hoạt sau khi bạn bấm xác nhận trong email. Khi quay lại tab
-                  này, bạn sẽ tự động đăng nhập (kiểm tra thêm Spam / Quảng cáo nếu chưa thấy).
+                  này sẽ tự đăng nhập — nếu bạn mở link ở trình duyệt hoặc thiết bị khác, hãy bấm
+                  &ldquo;Tôi đã xác nhận email&rdquo; bên dưới.
                 </p>
               </div>
             </div>

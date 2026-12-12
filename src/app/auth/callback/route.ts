@@ -4,6 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSiteUrl, isSupabaseConfigured } from "@/lib/env";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
 import { hardenAuthCookieOptions } from "@/lib/supabase/cookies";
+import {
+  extractUserContactEmail,
+  extractUserDisplayName,
+  resolveRequestOrigin,
+} from "@/lib/supabase/user-identity";
 
 const VALID_OTP_TYPES = new Set<EmailOtpType>([
   "magiclink",
@@ -13,23 +18,6 @@ const VALID_OTP_TYPES = new Set<EmailOtpType>([
   "recovery",
   "email_change",
 ]);
-
-function resolveOrigin(request: NextRequest, requestUrl: URL): string {
-  if (process.env.NODE_ENV === "development") {
-    return requestUrl.origin;
-  }
-
-  try {
-    const siteUrl = new URL(getSiteUrl());
-    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-    if (forwardedHost && forwardedHost === siteUrl.host) {
-      return siteUrl.origin;
-    }
-    return siteUrl.origin;
-  } catch {
-    return requestUrl.origin;
-  }
-}
 
 function redirectWithCookies(
   url: string | URL,
@@ -87,7 +75,7 @@ function resolveSafeNextPath(requestUrl: URL, origin: string): string {
 
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
-  const origin = resolveOrigin(request, requestUrl);
+  const origin = resolveRequestOrigin(request, requestUrl);
   const code = requestUrl.searchParams.get("code");
   const tokenHash = requestUrl.searchParams.get("token_hash");
   const otpType = requestUrl.searchParams.get("type");
@@ -183,18 +171,13 @@ export async function GET(request: NextRequest) {
     .maybeSingle();
 
   let hasDisplayName = Boolean((profileRow?.display_name ?? "").trim());
-  const rawMeta = (authedUser.user_metadata ?? {}) as Record<string, unknown>;
-  const metadataName =
-    (typeof rawMeta.display_name === "string" && rawMeta.display_name.trim()) ||
-    (typeof rawMeta.full_name === "string" && rawMeta.full_name.trim()) ||
-    (typeof rawMeta.name === "string" && rawMeta.name.trim()) ||
-    "";
+  const metadataName = extractUserDisplayName(authedUser);
 
   if (!hasDisplayName && metadataName) {
     const { error: syncErr } = await supabase.from("profiles").upsert({
       id: authedUser.id,
-      email: authedUser.email ?? "",
-      display_name: metadataName.slice(0, 50),
+      email: extractUserContactEmail(authedUser),
+      display_name: metadataName,
       updated_at: new Date().toISOString(),
     });
     if (!syncErr) {

@@ -5,6 +5,11 @@ import type { Group, GroupRole, Profile } from "../../domain/types";
 import { getSiteUrl, isSupabaseConfigured } from "../../env";
 import { createPresignedR2Url } from "../../storage/r2";
 import { createSupabaseServerClient } from "../../supabase/server";
+import {
+  extractUserAuthProvider,
+  extractUserContactEmail,
+  extractUserDisplayName,
+} from "../../supabase/user-identity";
 import { AppError } from "../repository";
 import {
   AVATAR_URL_TTL,
@@ -187,18 +192,25 @@ export class SupabaseRepoContext {
       .eq("id", user.id)
       .maybeSingle();
 
+    const contactEmail = extractUserContactEmail(
+      user,
+      profileRow?.email as string | null | undefined,
+      fallbackEmail,
+    );
+    const authProvider = extractUserAuthProvider(
+      user,
+      profileRow?.auth_provider as string | null | undefined,
+    );
+
     let displayName = (profileRow?.display_name as string | null) ?? "";
-    const metaDisplayName =
-      typeof user.user_metadata?.display_name === "string"
-        ? user.user_metadata.display_name.trim()
-        : "";
+    const metaDisplayName = extractUserDisplayName(user);
 
     if (!displayName.trim() && metaDisplayName) {
       const { data: synced } = await supabase
         .from("profiles")
         .upsert({
           id: user.id,
-          email: user.email ?? fallbackEmail ?? "",
+          email: contactEmail,
           display_name: metaDisplayName.slice(0, 50),
           updated_at: new Date().toISOString(),
         })
@@ -216,9 +228,10 @@ export class SupabaseRepoContext {
 
     return {
       id: user.id,
-      email: profileRow?.email ?? user.email ?? fallbackEmail ?? "",
+      email: contactEmail,
       displayName,
       avatarUrl: avatarUrl || null,
+      authProvider,
       createdAt: profileRow?.created_at ?? new Date().toISOString(),
     };
   }
