@@ -4,10 +4,12 @@ import { isSeparateGoogleOAuthConfigured, isSupabaseConfigured } from "@/lib/env
 import {
   clearGoogleOAuthCookie,
   exchangeGoogleCodeForUser,
+  importGoogleAvatarToR2,
   readGoogleOAuthCookie,
   safeEqualText,
 } from "@/lib/google/oauth";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
+import { deleteObjectFromR2 } from "@/lib/storage/r2";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hardenAuthCookieOptions } from "@/lib/supabase/cookies";
 import {
@@ -187,7 +189,7 @@ export async function GET(request: NextRequest) {
 
     const { data: currentProfileRow } = await admin
       .from("profiles")
-      .select("display_name")
+      .select("display_name, avatar_key")
       .eq("id", authedUser.id)
       .maybeSingle();
 
@@ -195,24 +197,47 @@ export async function GET(request: NextRequest) {
       existingProfileName ||
       ((currentProfileRow?.display_name as string | null) ?? "").trim();
     const resolvedDisplayName = currentName || googleUser.name;
-    const nowIso = new Date().toISOString();
+    const existingAvatarKey = (currentProfileRow?.avatar_key as string | null) ?? null;
+    const authedMeta = (authedUser.user_metadata ?? {}) as Record<string, unknown>;
+    const alreadyImportedAvatar = authedMeta.google_avatar_imported === true;
 
-    const { error: syncErr } = await admin.from("profiles").upsert({
+    const importedAvatarKey =
+      !existingAvatarKey && !alreadyImportedAvatar && googleUser.picture
+        ? await importGoogleAvatarToR2(authedUser.id, googleUser.picture)
+        : null;
+
+    const nowIso = new Date().toISOString();
+    const baseProfilePatch = {
       id: authedUser.id,
       email: googleUser.email,
       display_name: resolvedDisplayName,
+      updated_at: nowIso,
+      ...(importedAvatarKey ? { avatar_key: importedAvatarKey } : {}),
+    };
+
+    const { error: syncErr } = await admin.from("profiles").upsert({
+      ...baseProfilePatch,
       auth_provider: "google",
       google_sub: googleUser.sub,
-      updated_at: nowIso,
     });
 
+    let profileSaveError = syncErr;
     if (syncErr && isMissingSchemaColumnError(syncErr)) {
-      await admin.from("profiles").upsert({
-        id: authedUser.id,
-        email: googleUser.email,
-        display_name: resolvedDisplayName,
-        updated_at: nowIso,
-      });
+      const { error: fallbackSyncErr } = await admin.from("profiles").upsert(baseProfilePatch);
+      profileSaveError = fallbackSyncErr;
+    }
+
+    if (profileSaveError && importedAvatarKey) {
+      await deleteObjectFromR2(importedAvatarKey).catch(() => {});
+    } else if (!profileSaveError && importedAvatarKey) {
+      await admin.auth.admin
+        .updateUserById(authedUser.id, {
+          user_metadata: {
+            ...authedMeta,
+            google_avatar_imported: true,
+          },
+        })
+        .catch(() => {});
     }
 
     let destination = safeNext;

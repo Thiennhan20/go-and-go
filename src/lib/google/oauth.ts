@@ -1,5 +1,7 @@
 import type { NextRequest, NextResponse } from "next/server";
-import { getGoogleOAuthConfig } from "../env";
+import { MAX_PHOTO_BYTES, sanitizeAndCompressAvatar } from "../domain/image-sanitizer";
+import { getGoogleOAuthConfig, isR2Configured } from "../env";
+import { buildAvatarObjectKey, uploadBufferToR2 } from "../storage/r2";
 import { isHttpsRequest } from "../supabase/cookies";
 
 export const GOOGLE_OAUTH_COOKIE_NAME = "__tdd_google_oauth";
@@ -7,6 +9,7 @@ const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_ENDPOINT = "https://openidconnect.googleapis.com/v1/userinfo";
 const OAUTH_COOKIE_MAX_AGE_SECONDS = 600;
+const GOOGLE_AVATAR_TIMEOUT_MS = 2500;
 
 export interface GoogleOAuthStatePayload {
   state: string;
@@ -18,6 +21,27 @@ export interface GoogleVerifiedUser {
   sub: string;
   email: string;
   name: string;
+  picture: string | null;
+}
+
+export function normalizeGoogleAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleHost =
+      host === "lh3.googleusercontent.com" ||
+      /^lh\d+\.googleusercontent\.com$/.test(host) ||
+      host.endsWith(".googleusercontent.com") ||
+      host.endsWith(".ggpht.com");
+    if (!isGoogleHost) return null;
+
+    parsed.pathname = parsed.pathname.replace(/=s\d+(-c)?$/, "=s256$1");
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -186,6 +210,7 @@ export async function exchangeGoogleCodeForUser(
     email?: string;
     email_verified?: boolean;
     name?: string;
+    picture?: string;
   };
 
   const sub = userInfo.sub?.trim();
@@ -198,6 +223,42 @@ export async function exchangeGoogleCodeForUser(
     sub,
     email,
     name: (userInfo.name ?? "").trim().slice(0, 50),
+    picture: normalizeGoogleAvatarUrl(userInfo.picture),
   };
+}
+
+export async function importGoogleAvatarToR2(
+  userId: string,
+  pictureUrl: string | null,
+): Promise<string | null> {
+  if (!pictureUrl || !isR2Configured()) {
+    return null;
+  }
+  const safeUrl = normalizeGoogleAvatarUrl(pictureUrl);
+  if (!safeUrl) {
+    return null;
+  }
+
+  try {
+    const response = await fetch(safeUrl, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(GOOGLE_AVATAR_TIMEOUT_MS),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+
+    const declaredLength = Number(response.headers.get("content-length") ?? "0");
+    if (declaredLength > MAX_PHOTO_BYTES) return null;
+
+    const rawBuffer = Buffer.from(await response.arrayBuffer());
+    if (rawBuffer.length === 0 || rawBuffer.length > MAX_PHOTO_BYTES) return null;
+
+    const sanitized = await sanitizeAndCompressAvatar(rawBuffer);
+    const objectKey = buildAvatarObjectKey(userId);
+    await uploadBufferToR2(objectKey, sanitized.buffer, sanitized.mimeType);
+    return objectKey;
+  } catch {
+    return null;
+  }
 }
 
