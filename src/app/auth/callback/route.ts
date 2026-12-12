@@ -45,6 +45,46 @@ function redirectWithCookies(
   return response;
 }
 
+function unwrapCallbackNextPath(candidatePath: string, origin: string): string {
+  const sanitized = sanitizeInternalNextPath(candidatePath);
+  try {
+    const parsed = new URL(sanitized, origin);
+    if (parsed.pathname !== "/auth/callback") {
+      return sanitized;
+    }
+    const nested = sanitizeInternalNextPath(parsed.searchParams.get("next"));
+    const nestedPath = new URL(nested, origin).pathname;
+    return nestedPath === "/auth/callback" ? "/" : nested;
+  } catch {
+    return "/";
+  }
+}
+
+function resolveSafeNextPath(requestUrl: URL, origin: string): string {
+  const raw = requestUrl.searchParams.get("next")?.trim();
+  if (!raw) return "/";
+
+  if (raw.startsWith("http://") || raw.startsWith("https://")) {
+    try {
+      const parsed = new URL(raw);
+      const allowedOrigins = new Set<string>([origin]);
+      try {
+        allowedOrigins.add(new URL(getSiteUrl()).origin);
+      } catch {
+        // Bỏ qua nếu NEXT_PUBLIC_SITE_URL không hợp lệ
+      }
+      if (!allowedOrigins.has(parsed.origin)) {
+        return "/";
+      }
+      return unwrapCallbackNextPath(`${parsed.pathname}${parsed.search}${parsed.hash}`, origin);
+    } catch {
+      return "/";
+    }
+  }
+
+  return unwrapCallbackNextPath(raw, origin);
+}
+
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const origin = resolveOrigin(request, requestUrl);
@@ -52,7 +92,7 @@ export async function GET(request: NextRequest) {
   const tokenHash = requestUrl.searchParams.get("token_hash");
   const otpType = requestUrl.searchParams.get("type");
   const errorParam = requestUrl.searchParams.get("error");
-  const safeNext = sanitizeInternalNextPath(requestUrl.searchParams.get("next"));
+  const safeNext = resolveSafeNextPath(requestUrl, origin);
 
   if (errorParam) {
     const errCode = errorParam === "access_denied" ? "oauth_cancelled" : "link_expired";
@@ -129,8 +169,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (safeNext.startsWith("/login?mode=reset")) {
-    return redirectWithCookies(new URL(safeNext, origin), pendingCookies, request);
+  if (otpType === "recovery" || safeNext.startsWith("/login?mode=reset")) {
+    const resetDestination = safeNext.startsWith("/login?mode=reset")
+      ? safeNext
+      : "/login?mode=reset";
+    return redirectWithCookies(new URL(resetDestination, origin), pendingCookies, request);
   }
 
   const { data: profileRow } = await supabase
