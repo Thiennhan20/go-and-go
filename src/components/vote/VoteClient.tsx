@@ -82,7 +82,7 @@ export function VoteClient({
     }
   }, [groupId, viewingPollId]);
 
-  useGroupRealtime(groupId, refreshToday);
+  useGroupRealtime(groupId, refreshToday, data.isMember);
 
   useEffect(() => {
     if (!data.isAuthenticated || data.isExpired || resumedRef.current) return;

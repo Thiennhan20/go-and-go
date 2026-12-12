@@ -30,7 +30,7 @@ import {
   signGroupCover,
 } from "./mappers";
 import { createOrGetPlace, hydratePlaces } from "./places";
-import { signR2Photos } from "./social-photos";
+import { type PhotoLikeRow, signR2Photos } from "./social-photos";
 
 export function buildLastVisitMap(visits: DbVisitRow[]): Map<string, string> {
   const lastVisitMap = new Map<string, string>();
@@ -144,6 +144,7 @@ export async function buildPollDetailFromDb(
     { data: votesData },
     { data: visitsData },
     { data: photosData },
+    { data: likesData, error: likesErr },
     { count: memberCount },
   ] = await Promise.all([
     supabase.from("group_places").select("*").eq("group_id", poll.groupId),
@@ -159,6 +160,7 @@ export async function buildPollDetailFromDb(
       .select("*")
       .eq("poll_id", poll.id)
       .order("created_at", { ascending: false }),
+    supabase.from("photo_likes").select("photo_id, user_id").eq("group_id", poll.groupId),
     supabase
       .from("group_members")
       .select("user_id", { count: "exact", head: true })
@@ -168,6 +170,11 @@ export async function buildPollDetailFromDb(
   const nomRows = (nomsData ?? []) as DbNominationRow[];
   const voteRows = (votesData ?? []) as DbVoteRow[];
   const photoRows = (photosData ?? []) as DbPhotoRow[];
+  const photoIdSet = new Set(photoRows.map((p) => p.id));
+  const scopedLikes =
+    !likesErr && likesData
+      ? (likesData as PhotoLikeRow[]).filter((l) => photoIdSet.has(l.photo_id))
+      : undefined;
 
   const userIds = [
     ...nomRows.map((n) => n.nominated_by),
@@ -185,6 +192,7 @@ export async function buildPollDetailFromDb(
     profileMap,
     viewerId,
     viewerRole === "owner",
+    scopedLikes,
   );
 
   return assemblePollDetail({
@@ -237,7 +245,12 @@ export async function getTodayPoll(
     { count: memberCount },
     { data: pollsData },
     { data: photosData },
+    { data: likesData, error: likesErr },
     { data: commentsData, error: commentsErr },
+    { data: placesData },
+    { data: nomsData },
+    { data: votesData },
+    { data: visitsData },
   ] = await Promise.all([
     signGroupCover(rawGroup),
     supabase
@@ -255,11 +268,20 @@ export async function getTodayPoll(
       .select("*")
       .eq("group_id", groupId)
       .order("created_at", { ascending: false }),
+    supabase.from("photo_likes").select("photo_id, user_id").eq("group_id", groupId),
     supabase
       .from("room_comments")
       .select("*")
       .eq("group_id", groupId)
       .order("created_at", { ascending: true }),
+    supabase.from("group_places").select("*").eq("group_id", groupId),
+    supabase
+      .from("poll_nominations")
+      .select("*")
+      .eq("group_id", groupId)
+      .order("nomination_order", { ascending: true }),
+    supabase.from("poll_votes").select("nomination_id, poll_id, user_id").eq("group_id", groupId),
+    supabase.from("place_visits").select("*").eq("group_id", groupId),
   ]);
 
   const rows = (pollsData ?? []) as DbPollRow[];
@@ -273,33 +295,12 @@ export async function getTodayPoll(
 
   const photoRows = (photosData ?? []) as DbPhotoRow[];
   const commentRows = !commentsErr && commentsData ? (commentsData as DbCommentRow[]) : [];
-
-  const [{ data: placesData }, { data: nomsData }, { data: votesData }, { data: visitsData }] =
-    await Promise.all([
-      pollRow
-        ? supabase.from("group_places").select("*").eq("group_id", groupId)
-        : Promise.resolve({ data: [] }),
-      pollRow
-        ? supabase
-            .from("poll_nominations")
-            .select("*")
-            .eq("poll_id", pollRow.id)
-            .order("nomination_order", { ascending: true })
-        : Promise.resolve({ data: [] }),
-      pollRow
-        ? supabase
-            .from("poll_votes")
-            .select("nomination_id, poll_id, user_id")
-            .eq("poll_id", pollRow.id)
-        : Promise.resolve({ data: [] }),
-      pollRow
-        ? supabase.from("place_visits").select("*").eq("group_id", groupId)
-        : Promise.resolve({ data: [] }),
-      hasStaleOpenPoll ? ctx.expireStalePolls(supabase, groupId) : Promise.resolve(),
-    ]);
-
-  const nomRows = (nomsData ?? []) as DbNominationRow[];
-  const voteRows = (votesData ?? []) as DbVoteRow[];
+  const nomRows = pollRow
+    ? ((nomsData ?? []) as DbNominationRow[]).filter((n) => n.poll_id === pollRow.id)
+    : [];
+  const voteRows = pollRow
+    ? ((votesData ?? []) as DbVoteRow[]).filter((v) => v.poll_id === pollRow.id)
+    : [];
   const allUserIds = [
     ...photoRows.map((p) => p.uploaded_by),
     ...commentRows.map((c) => c.user_id),
@@ -312,6 +313,7 @@ export async function getTodayPoll(
     pollRow
       ? hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace))
       : Promise.resolve(new Map<string, HydratedPlace>()),
+    hasStaleOpenPoll ? ctx.expireStalePolls(supabase, groupId) : Promise.resolve(),
   ]);
 
   const photos = await signR2Photos(
@@ -320,6 +322,7 @@ export async function getTodayPoll(
     allProfiles,
     userId,
     role === "owner",
+    !likesErr && likesData ? (likesData as PhotoLikeRow[]) : undefined,
   );
 
   const resolvedMemberCount = memberCount ?? 1;

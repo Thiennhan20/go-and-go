@@ -82,7 +82,7 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
-      <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/95 backdrop-blur-sm">
+      <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95 md:backdrop-blur-sm">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Link
@@ -194,7 +194,7 @@ export function AppShell({
 
       <nav
         aria-label="Điều hướng điện thoại"
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-paper)] bg-[var(--bg-surface)]/95 backdrop-blur-sm md:hidden bottom-nav-safe"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-paper)] bg-[var(--bg-surface)]/[0.98] md:hidden bottom-nav-safe"
       >
         <div className="mx-auto grid max-w-md grid-cols-3 gap-1 px-2 py-1.5">
           {navItems.map((item) => {

@@ -106,6 +106,27 @@ export async function deleteObjectFromR2(objectKey: string): Promise<void> {
   }
 }
 
+function resolvePresignedBucket(expiresInSeconds: number): {
+  datetime: string;
+  effectiveExpiresSeconds: number;
+} {
+  const safeExpires = Math.max(60, Math.floor(expiresInSeconds));
+  // Làm tròn X-Amz-Date xuống khung cố định (10 phút với avatar/cover, 2 phút với ảnh bài đăng)
+  // để URL giữ nguyên giữa các lần chuyển trang, tận dụng HTTP cache của trình duyệt.
+  const bucketSeconds = safeExpires >= 1800 ? 600 : 120;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const snappedSeconds = nowSeconds - (nowSeconds % bucketSeconds);
+  const datetime = new Date(snappedSeconds * 1000)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+
+  return {
+    datetime,
+    effectiveExpiresSeconds: safeExpires + bucketSeconds,
+  };
+}
+
 export async function createPresignedR2Url(
   objectKey: string,
   expiresInSeconds: number = 180,
@@ -115,11 +136,12 @@ export async function createPresignedR2Url(
   if (!cfg) return "";
 
   const { client } = getR2Client();
+  const { datetime, effectiveExpiresSeconds } = resolvePresignedBucket(expiresInSeconds);
   const url = new URL(buildR2ObjectUrl(cfg, objectKey));
-  url.searchParams.set("X-Amz-Expires", String(Math.max(1, Math.floor(expiresInSeconds))));
+  url.searchParams.set("X-Amz-Expires", String(effectiveExpiresSeconds));
 
   const signed = await client.sign(new Request(url.toString(), { method: "GET" }), {
-    aws: { signQuery: true },
+    aws: { signQuery: true, datetime },
   });
   return signed.url;
 }

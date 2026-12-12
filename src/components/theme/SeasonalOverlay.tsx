@@ -12,7 +12,7 @@ interface SnowflakeSpec {
   crystal?: boolean;
 }
 
-const MOBILE_FLAKE_COUNT = 16;
+const MOBILE_FLAKE_COUNT = 10;
 
 const SNOWFLAKES: SnowflakeSpec[] = [
   { left: 3, size: 4, opacity: 0.72, duration: 15, delay: -2, drift: 13 },

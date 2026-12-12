@@ -7,7 +7,11 @@ const REALTIME_DEBOUNCE_MS = 450;
 const VISIBILITY_REFRESH_COOLDOWN_MS = 5_000;
 const TOKEN_SYNC_COOLDOWN_MS = 30_000;
 
-export function useGroupRealtime(groupId: string, onRefresh: () => void) {
+export function useGroupRealtime(
+  groupId: string,
+  onRefresh: () => void,
+  enabled = true,
+) {
   const onRefreshRef = useRef(onRefresh);
 
   useEffect(() => {
@@ -15,7 +19,7 @@ export function useGroupRealtime(groupId: string, onRefresh: () => void) {
   }, [onRefresh]);
 
   useEffect(() => {
-    if (!groupId) return;
+    if (!groupId || !enabled) return;
 
     let active = true;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -185,5 +189,5 @@ export function useGroupRealtime(groupId: string, onRefresh: () => void) {
       window.removeEventListener("go-and-go:reconnect", handleReconnect);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [groupId]);
+  }, [groupId, enabled]);
 }

@@ -54,7 +54,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     setData(initialData);
   }, [initialData]);
 
-  useGroupRealtime(groupId, refreshRoom);
+  useGroupRealtime(groupId, refreshRoom, data.isMember);
 
   const activePollId = data.pollDetail?.poll.id ?? null;
 

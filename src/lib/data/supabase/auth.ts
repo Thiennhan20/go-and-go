@@ -258,14 +258,13 @@ export async function updatePassword(
   return { ok: true };
 }
 
-export async function getRealtimeAccessToken(): Promise<RealtimeTokenResult> {
+export async function getRealtimeAccessToken(
+  ctx: SupabaseRepoContext,
+): Promise<RealtimeTokenResult> {
   if (!isSupabaseConfigured()) {
     return { accessToken: null, expiresAt: null };
   }
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { supabase, user } = await ctx.readAuthContext();
   if (!user || !user.email_confirmed_at) {
     return { accessToken: null, expiresAt: null };
   }

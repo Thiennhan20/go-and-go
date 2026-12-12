@@ -43,7 +43,7 @@ export class SupabaseRepository implements DataRepository {
   }
 
   getRealtimeAccessToken() {
-    return authOps.getRealtimeAccessToken();
+    return authOps.getRealtimeAccessToken(this.ctx);
   }
 
   readonly getCurrentProfile = cache(() => authOps.getCurrentProfile(this.ctx));

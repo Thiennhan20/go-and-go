@@ -26,25 +26,34 @@ import {
 } from "./mappers";
 import { hydratePlaces } from "./places";
 
+export type PhotoLikeRow = { photo_id: string; user_id: string };
+
 export async function signR2Photos(
   supabase: SupabaseServerClient,
   rows: DbPhotoRow[],
   profileMap: Map<string, ProfileMeta>,
   viewerId: string | null,
   viewerIsOwner: boolean,
+  preloadedLikes?: PhotoLikeRow[],
 ): Promise<LunchPhoto[]> {
   if (rows.length === 0) return [];
 
   const likeStats = new Map<string, { count: number; likedByMe: boolean }>();
-  const photoIds = rows.map((r) => r.id);
-  const { data: likesData, error: likesErr } = await supabase
-    .from("photo_likes")
-    .select("photo_id, user_id")
-    .in("photo_id", photoIds);
-  if (!likesErr && likesData) {
+  let likesData: PhotoLikeRow[] | null = preloadedLikes ?? null;
+  if (!likesData) {
+    const photoIds = rows.map((r) => r.id);
+    const { data, error: likesErr } = await supabase
+      .from("photo_likes")
+      .select("photo_id, user_id")
+      .in("photo_id", photoIds);
+    if (!likesErr && data) {
+      likesData = data as PhotoLikeRow[];
+    }
+  }
+  if (likesData) {
     for (const row of likesData) {
-      const pid = row.photo_id as string;
-      const uid = row.user_id as string;
+      const pid = row.photo_id;
+      const uid = row.user_id;
       const prev = likeStats.get(pid) ?? { count: 0, likedByMe: false };
       prev.count += 1;
       if (viewerId && uid === viewerId) {
@@ -108,32 +117,40 @@ export async function listPhotoAlbum(
 ): Promise<MealAlbumGroup[]> {
   const { supabase, userId, role, isMember } = await ctx.getReadableGroupContext(groupId);
   if (!isMember) return [];
-  const [{ data: pollsData }, { data: placesData }, { data: visitsData }, { data: photosData }] =
-    await Promise.all([
-      supabase
-        .from("daily_polls")
-        .select("*")
-        .eq("group_id", groupId)
-        .order("created_at", { ascending: false }),
-      supabase.from("group_places").select("*").eq("group_id", groupId),
-      supabase.from("place_visits").select("*").eq("group_id", groupId),
-      supabase
-        .from("lunch_photos")
-        .select("*")
-        .eq("group_id", groupId)
-        .order("created_at", { ascending: false }),
-    ]);
+  const [
+    { data: pollsData },
+    { data: placesData },
+    { data: visitsData },
+    { data: photosData },
+    { data: likesData, error: likesErr },
+  ] = await Promise.all([
+    supabase
+      .from("daily_polls")
+      .select("*")
+      .eq("group_id", groupId)
+      .order("created_at", { ascending: false }),
+    supabase.from("group_places").select("*").eq("group_id", groupId),
+    supabase.from("place_visits").select("*").eq("group_id", groupId),
+    supabase
+      .from("lunch_photos")
+      .select("*")
+      .eq("group_id", groupId)
+      .order("created_at", { ascending: false }),
+    supabase.from("photo_likes").select("photo_id, user_id").eq("group_id", groupId),
+  ]);
 
   const uploaderIds = ((photosData ?? []) as DbPhotoRow[]).map((p) => p.uploaded_by);
-  const profileMap = await ctx.fetchProfileMetaMap(supabase, uploaderIds);
-
-  const hydratedPlaces = await hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace));
+  const [profileMap, hydratedPlaces] = await Promise.all([
+    ctx.fetchProfileMetaMap(supabase, uploaderIds),
+    hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace)),
+  ]);
   const allPhotos = await signR2Photos(
     supabase,
     (photosData ?? []) as DbPhotoRow[],
     profileMap,
     userId,
     role === "owner",
+    !likesErr && likesData ? (likesData as PhotoLikeRow[]) : undefined,
   );
 
   return ((pollsData ?? []) as DbPollRow[])

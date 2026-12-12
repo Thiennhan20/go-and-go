@@ -51,7 +51,6 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
       }
 
       router.push(`/groups/${data.groupId}/today`);
-      router.refresh();
     } catch {
       setError("Mất kết nối. Vui lòng thử lại.");
       setJoining(false);

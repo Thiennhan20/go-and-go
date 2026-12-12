@@ -256,6 +256,7 @@
 .seasonal-snowflake {
   position: absolute;
   top: -16px;
+  will-change: transform;
   opacity: calc(var(--snow-opacity) * var(--snow-opacity-scale));
   animation: seasonal-snowfall linear infinite;
 }
@@ -263,7 +264,7 @@
 .seasonal-snowflake-dot {
   border-radius: 50%;
   background: radial-gradient(circle at 40% 35%, var(--snow-fill) 20%, var(--snow-edge) 72%);
-  box-shadow: 0 0 0.7px 0.2px var(--snow-outline);
+  border: 0.75px solid var(--snow-outline);
 }
 
 .seasonal-snowflake-crystal {

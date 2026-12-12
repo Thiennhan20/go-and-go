@@ -152,7 +152,7 @@ export function PhotoUploadSheet({
       () => {
         setGeoNotice("Chưa lấy được vị trí GPS. Bạn vẫn có thể tự nhập tên quán hoặc khu vực.");
       },
-      { enableHighAccuracy: false, timeout: 8000 },
+      { enableHighAccuracy: false, timeout: 5000, maximumAge: 60_000 },
     );
   }
 
