@@ -274,7 +274,6 @@ export function LobbyClient({
         onClose={() => setCreateOpen(false)}
         onCreated={(group) => {
           router.push(`/groups/${group.id}/today`);
-          router.refresh();
         }}
       />
     </MainShell>

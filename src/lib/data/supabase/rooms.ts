@@ -77,13 +77,15 @@ export async function joinPublicGroup(
 
 export async function listLobbyRooms(ctx: SupabaseRepoContext): Promise<LobbyRoomCard[]> {
   if (!isSupabaseConfigured()) return [];
-  const { supabase, user } = await ctx.readAuthContext();
-
-  const { data: groupsData, error } = await supabase
-    .from("groups")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(30);
+  const supabase = await ctx.getServerClient();
+  const [{ user }, { data: groupsData, error }] = await Promise.all([
+    ctx.readAuthContext(),
+    supabase
+      .from("groups")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
 
   if (error) throw mapRpcError(error);
   const rawGroups = ((groupsData ?? []) as DbGroupRow[]).map((r) => mapGroup(r));
@@ -344,37 +346,50 @@ export async function createGroup(
   ctx: SupabaseRepoContext,
   input: CreateGroupInput,
 ): Promise<Group> {
-  const { supabase } = await ctx.requireUser();
-  const sanitized = await sanitizeAndCompressImage(input.coverBuffer);
+  const [{ supabase }, sanitized] = await Promise.all([
+    ctx.requireUser(),
+    sanitizeAndCompressImage(input.coverBuffer),
+  ]);
 
-  const { data, error } = await supabase.rpc("rpc_create_group", {
-    p_name: input.name,
-    p_meeting_lat: input.meetingLat ?? null,
-    p_meeting_lng: input.meetingLng ?? null,
-    p_meeting_label: input.meetingLabel ?? null,
-    p_visibility: input.visibility ?? "public",
-    p_session_type: input.sessionType ?? "hangout",
-    p_description: input.description ?? null,
-  });
-  if (error) throw mapRpcError(error);
+  const groupId = crypto.randomUUID();
+  const coverKey = buildCoverObjectKey(groupId);
 
-  const created = mapGroup(data as DbGroupRow);
-  const coverKey = buildCoverObjectKey(created.id);
-  await uploadBufferToR2(coverKey, sanitized.buffer, sanitized.mimeType);
+  const [rpcOutcome, uploadOutcome] = await Promise.allSettled([
+    supabase.rpc("rpc_create_group", {
+      p_name: input.name,
+      p_meeting_lat: input.meetingLat ?? null,
+      p_meeting_lng: input.meetingLng ?? null,
+      p_meeting_label: input.meetingLabel ?? null,
+      p_visibility: input.visibility ?? "public",
+      p_session_type: input.sessionType ?? "hangout",
+      p_description: input.description ?? null,
+      p_group_id: groupId,
+      p_cover_storage_path: coverKey,
+    }),
+    uploadBufferToR2(coverKey, sanitized.buffer, sanitized.mimeType),
+  ]);
 
-  const { data: updated, error: updateErr } = await supabase
-    .from("groups")
-    .update({ cover_storage_path: coverKey })
-    .eq("id", created.id)
-    .select("*")
-    .single();
-
-  if (updateErr) {
-    await deleteObjectFromR2(coverKey).catch(() => {});
-    throw mapRpcError(updateErr);
+  if (rpcOutcome.status === "rejected" || rpcOutcome.value.error) {
+    if (uploadOutcome.status === "fulfilled") {
+      await deleteObjectFromR2(coverKey).catch(() => {});
+    }
+    if (rpcOutcome.status === "rejected") {
+      throw rpcOutcome.reason;
+    }
+    throw mapRpcError(rpcOutcome.value.error!);
   }
 
-  return signGroupCover(mapGroup(updated as DbGroupRow));
+  const createdRow = rpcOutcome.value.data as DbGroupRow;
+  if (uploadOutcome.status === "rejected") {
+    await supabase
+      .from("groups")
+      .update({ cover_storage_path: null })
+      .eq("id", createdRow.id)
+      .then(undefined, () => {});
+    throw uploadOutcome.reason;
+  }
+
+  return signGroupCover(mapGroup(createdRow));
 }
 
 export async function getGroupOverview(

@@ -109,7 +109,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         setGeoMessage("Chưa lấy được vị trí (bị từ chối hoặc yếu sóng). Bạn có thể tự nhập địa điểm.");
         setLocating(false);
       },
-      { enableHighAccuracy: false, timeout: 8000 },
+      { enableHighAccuracy: false, timeout: 5000, maximumAge: 60_000 },
     );
   }
 
@@ -131,7 +131,10 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     setSubmitting(true);
     setError(null);
     try {
-      const prepared = await compressPhotoInBrowser(coverFile, "cover");
+      const prepared = await compressPhotoInBrowser(coverFile, "cover", {
+        maxSide: 1280,
+        quality: 0.85,
+      });
 
       const formData = new FormData();
       formData.append("name", name.trim());

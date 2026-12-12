@@ -513,7 +513,7 @@ begin
   insert into public.group_members (group_id, user_id, role)
   values (v_group.id, v_user_id, 'owner');
 
-  v_token := encode(gen_random_bytes(16), 'hex');
+  v_token := replace(gen_random_uuid()::text, '-', '');
   insert into public.group_invites (group_id, token, created_by, expires_at)
   values (v_group.id, v_token, v_user_id, v_expires_at);
 

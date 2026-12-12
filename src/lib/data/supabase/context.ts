@@ -1,4 +1,5 @@
-import type { User } from "@supabase/supabase-js";
+import type { JWK, User } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Group, GroupRole, Profile } from "../../domain/types";
 import { getSiteUrl, isSupabaseConfigured } from "../../env";
@@ -15,6 +16,69 @@ import {
 
 export type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
+const SUPABASE_AUTH_COOKIE_RE = /^sb-.+-auth-token(?:\.\d+)?$/;
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface CachedJwksEntry {
+  url: string;
+  keys: JWK[];
+  fetchedAt: number;
+}
+
+const globalForJwks = globalThis as unknown as {
+  __tddSupabaseJwks?: CachedJwksEntry;
+  __tddSupabaseJwksInFlight?: Promise<CachedJwksEntry | null>;
+};
+
+async function hasSupabaseAuthCookie(): Promise<boolean> {
+  try {
+    const store = await cookies();
+    return store
+      .getAll()
+      .some((cookie) => SUPABASE_AUTH_COOKIE_RE.test(cookie.name) && Boolean(cookie.value));
+  } catch {
+    return true;
+  }
+}
+
+async function getCachedSupabaseJwks(): Promise<{ keys: JWK[] } | undefined> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (!supabaseUrl) return undefined;
+
+  const now = Date.now();
+  const cached = globalForJwks.__tddSupabaseJwks;
+  if (cached && cached.url === supabaseUrl && now - cached.fetchedAt < JWKS_CACHE_TTL_MS) {
+    return { keys: cached.keys };
+  }
+
+  const normalizedUrl = supabaseUrl.replace(/\/+$/, "");
+  if (!globalForJwks.__tddSupabaseJwksInFlight) {
+    globalForJwks.__tddSupabaseJwksInFlight = fetch(
+      `${normalizedUrl}/auth/v1/.well-known/jwks.json`,
+      { cache: "no-store" },
+    )
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const body = (await res.json()) as { keys?: JWK[] };
+        if (!Array.isArray(body.keys) || body.keys.length === 0) return null;
+        const entry: CachedJwksEntry = {
+          url: supabaseUrl,
+          keys: body.keys,
+          fetchedAt: Date.now(),
+        };
+        globalForJwks.__tddSupabaseJwks = entry;
+        return entry;
+      })
+      .catch(() => null)
+      .finally(() => {
+        globalForJwks.__tddSupabaseJwksInFlight = undefined;
+      });
+  }
+
+  const loaded = await globalForJwks.__tddSupabaseJwksInFlight;
+  return loaded ? { keys: loaded.keys } : undefined;
+}
+
 export class SupabaseRepoContext {
   ensureConfigured() {
     if (!isSupabaseConfigured()) {
@@ -26,8 +90,54 @@ export class SupabaseRepoContext {
     }
   }
 
+  readonly getServerClient = cache(() => createSupabaseServerClient());
+
   readonly readAuthContext = cache(async () => {
-    const supabase = await createSupabaseServerClient();
+    const [supabase, hasAuthCookie] = await Promise.all([
+      this.getServerClient(),
+      hasSupabaseAuthCookie(),
+    ]);
+
+    if (!hasAuthCookie) {
+      return { supabase, user: null, error: null };
+    }
+
+    try {
+      const jwks = await getCachedSupabaseJwks();
+      const { data, error } = await supabase.auth.getClaims(
+        undefined,
+        jwks ? { jwks } : undefined,
+      );
+
+      if (!error && !data?.claims) {
+        return { supabase, user: null, error: null };
+      }
+
+      const claims = data?.claims;
+      if (
+        !error &&
+        claims?.sub &&
+        !claims.is_anonymous &&
+        claims.user_metadata?.email_verified === true
+      ) {
+        const verifiedUser: User = {
+          id: claims.sub,
+          app_metadata: (claims.app_metadata as User["app_metadata"]) ?? {},
+          user_metadata: (claims.user_metadata as User["user_metadata"]) ?? {},
+          aud: typeof claims.aud === "string" ? claims.aud : "authenticated",
+          email: typeof claims.email === "string" ? claims.email : undefined,
+          role: typeof claims.role === "string" ? claims.role : undefined,
+          email_confirmed_at: "verified",
+          confirmed_at: "verified",
+          is_anonymous: false,
+          created_at: "",
+        };
+        return { supabase, user: verifiedUser, error: null };
+      }
+    } catch {
+      // Fall back to GoTrue network verification if local JWKS claim verification cannot complete
+    }
+
     const {
       data: { user },
       error,

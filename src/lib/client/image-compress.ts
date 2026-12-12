@@ -25,11 +25,18 @@ export function isLikelyImageFile(file: File): boolean {
  * tự hạ nén (0.82 -> 0.72) nếu ảnh 48MP-50MP trên điện thoại vẫn vượt ngưỡng 4.6 MB,
  * và lấp nền trắng trước khi xuất JPEG để tránh PNG trong suốt bị đen nền.
  */
+export interface CompressPhotoOptions {
+  maxSide?: number;
+  quality?: number;
+}
+
 export async function compressPhotoInBrowser(
   file: File,
   outputBaseName = "photo",
+  options?: CompressPhotoOptions,
 ): Promise<CompressedPhotoResult> {
-  const maxSide = 2048;
+  const maxSide = options?.maxSide ?? 2048;
+  const primaryQuality = options?.quality ?? 0.9;
 
   const renderToCanvas = (source: CanvasImageSource, srcW: number, srcH: number) => {
     const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
@@ -91,8 +98,8 @@ export async function compressPhotoInBrowser(
     );
 
   const maxTargetBytes = 4.6 * 1024 * 1024;
-  let blob = await encodeAtQuality(0.9);
-  if (blob && blob.size > maxTargetBytes) {
+  let blob = await encodeAtQuality(primaryQuality);
+  if (blob && blob.size > maxTargetBytes && primaryQuality > 0.82) {
     blob = await encodeAtQuality(0.82);
   }
   if (blob && blob.size > maxTargetBytes) {
