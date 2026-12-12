@@ -105,6 +105,33 @@ export interface CreatePlaceInput {
 
 export interface UploadPhotoInput {
   fileBuffer: Buffer;
+  thumbBuffer?: Buffer | null;
+  caption?: string | null;
+  locationLabel?: string | null;
+  locationLat?: number | null;
+  locationLng?: number | null;
+}
+
+export interface CreatePhotoUploadTicketInput {
+  sizeBytes: number;
+  thumbSizeBytes?: number | null;
+}
+
+export interface DirectPhotoUploadTicket {
+  photoId: string;
+  objectKey: string;
+  thumbKey: string | null;
+  uploadUrl: string;
+  thumbUploadUrl: string | null;
+  expiresIn: number;
+}
+
+export interface CommitDirectPhotoInput {
+  photoId: string;
+  objectKey: string;
+  thumbKey?: string | null;
+  width?: number | null;
+  height?: number | null;
   caption?: string | null;
   locationLabel?: string | null;
   locationLat?: number | null;
@@ -165,6 +192,16 @@ export interface DataRepository {
   confirmVisit(groupId: string, pollId: string): Promise<PlaceVisit>;
 
   listPhotoAlbum(groupId: string): Promise<MealAlbumGroup[]>;
+  createDirectPhotoUploadTicket(
+    groupId: string,
+    pollId: string,
+    input: CreatePhotoUploadTicketInput,
+  ): Promise<DirectPhotoUploadTicket>;
+  commitDirectLunchPhoto(
+    groupId: string,
+    pollId: string,
+    input: CommitDirectPhotoInput,
+  ): Promise<LunchPhoto>;
   uploadLunchPhoto(
     groupId: string,
     pollId: string,

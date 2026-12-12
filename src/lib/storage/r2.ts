@@ -62,6 +62,18 @@ export function buildPostPhotoObjectKey(
 }
 
 /**
+ * Quy ước đặt tên ảnh thumbnail (640px) của bài đăng trên R2:
+ *   thumbs/<groupId>/thumb_<pollId>_<photoId>.jpg
+ */
+export function buildPostThumbObjectKey(
+  groupId: string,
+  pollId: string,
+  photoId: string,
+): string {
+  return `thumbs/${groupId}/thumb_${pollId}_${photoId}.jpg`;
+}
+
+/**
  * Quy ước đặt tên ảnh bìa phòng trên R2:
  *   covers/<groupId>/cover_<timestamp>.jpg
  */
@@ -144,4 +156,57 @@ export async function createPresignedR2Url(
     aws: { signQuery: true, datetime },
   });
   return signed.url;
+}
+
+export async function createPresignedR2PutUrl(
+  objectKey: string,
+  contentType: string = "image/jpeg",
+  expiresInSeconds: number = 120,
+): Promise<string> {
+  if (!objectKey) return "";
+  const cfg = getR2Config();
+  if (!cfg) {
+    throw new AppError(
+      "R2_NOT_CONFIGURED",
+      "Chưa cấu hình Cloudflare R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME).",
+      500,
+    );
+  }
+
+  const { client } = getR2Client();
+  const url = new URL(buildR2ObjectUrl(cfg, objectKey));
+  url.searchParams.set("X-Amz-Expires", String(Math.max(30, Math.floor(expiresInSeconds))));
+
+  const signed = await client.sign(
+    new Request(url.toString(), {
+      method: "PUT",
+      headers: {
+        "Content-Type": contentType,
+      },
+    }),
+    { aws: { signQuery: true } },
+  );
+  return signed.url;
+}
+
+export async function headObjectFromR2(
+  objectKey: string,
+): Promise<{ contentLength: number; contentType: string | null } | null> {
+  if (!objectKey) return null;
+  const cfg = getR2Config();
+  if (!cfg) return null;
+
+  const { client } = getR2Client();
+  const url = buildR2ObjectUrl(cfg, objectKey);
+  const res = await client.fetch(url, { method: "HEAD" });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new AppError("R2_HEAD_FAILED", "Không thể xác minh ảnh trên Cloudflare R2.", 502);
+  }
+  const lengthRaw = res.headers.get("content-length");
+  const contentLength = lengthRaw ? Number(lengthRaw) : 0;
+  return {
+    contentLength: Number.isFinite(contentLength) ? contentLength : 0,
+    contentType: res.headers.get("content-type"),
+  };
 }

@@ -1,4 +1,5 @@
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MiB
+export const MAX_THUMB_BYTES = 1024 * 1024; // 1 MiB
 const MAX_DIMENSION = 12000;
 
 export type DetectedImageMime = "image/jpeg" | "image/png" | "image/webp";
@@ -359,4 +360,15 @@ export async function sanitizeAndCompressImage(input: Buffer): Promise<Sanitized
  */
 export async function sanitizeAndCompressAvatar(input: Buffer): Promise<SanitizedImageResult> {
   return sanitizeImageBuffer(input);
+}
+
+/**
+ * Kiểm tra và làm sạch ảnh thumbnail trước khi lưu lên R2.
+ */
+export async function sanitizeThumbnailImage(input: Buffer): Promise<SanitizedImageResult> {
+  const sanitized = sanitizeImageBuffer(input);
+  if (sanitized.sizeBytes > MAX_THUMB_BYTES) {
+    throw new ImageValidationError("Ảnh thu nhỏ vượt quá giới hạn 1 MB.");
+  }
+  return sanitized;
 }

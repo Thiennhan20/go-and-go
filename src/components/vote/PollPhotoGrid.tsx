@@ -63,7 +63,8 @@ export function PollPhotoGrid({
                 <SignedPhotoImage
                   groupId={groupId}
                   photoId={photo.id}
-                  initialUrl={photo.signedUrl}
+                  initialUrl={photo.thumbnailUrl || photo.signedUrl}
+                  fallbackUrl={photo.signedUrl}
                   alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
                   className="h-44 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                 />

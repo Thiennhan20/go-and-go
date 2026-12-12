@@ -6,6 +6,16 @@ export interface CompressedPhotoResult {
   height: number;
 }
 
+export interface CompressPhotoOptions {
+  maxSide?: number;
+  quality?: number;
+}
+
+export interface PreparedPhotoPair {
+  full: CompressedPhotoResult;
+  thumb: CompressedPhotoResult;
+}
+
 const IMAGE_EXTENSION_RE = /\.(jpe?g|png|webp|heic|heif|gif)$/i;
 
 /**
@@ -20,16 +30,96 @@ export function isLikelyImageFile(file: File): boolean {
   return false;
 }
 
+function renderSourceToCanvas(
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  maxSide: number,
+): { canvas: HTMLCanvasElement; width: number; height: number } | null {
+  const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+  const width = Math.max(1, Math.round(srcW * scale));
+  const height = Math.max(1, Math.round(srcH * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#FFFFFF";
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, width, height);
+  return { canvas, width, height };
+}
+
+function encodeCanvasAsJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/jpeg", quality));
+}
+
+async function exportJpegWithinLimit(
+  canvas: HTMLCanvasElement,
+  fileName: string,
+  primaryQuality: number,
+  maxTargetBytes: number,
+): Promise<File | null> {
+  let blob = await encodeCanvasAsJpeg(canvas, primaryQuality);
+  if (blob && blob.size > maxTargetBytes && primaryQuality > 0.82) {
+    blob = await encodeCanvasAsJpeg(canvas, 0.82);
+  }
+  if (blob && blob.size > maxTargetBytes) {
+    blob = await encodeCanvasAsJpeg(canvas, 0.72);
+  }
+  if (!blob) return null;
+  return new File([blob], fileName, { type: "image/jpeg" });
+}
+
+async function decodeImageSource(
+  file: File,
+): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  release: () => void;
+} | null> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        release: () => bitmap.close(),
+      };
+    } catch {
+      // Fallback sang HTMLImageElement nếu trình duyệt từ chối decode bitmap
+    }
+  }
+
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Không đọc được tệp ảnh đã chọn."));
+      el.src = imageUrl;
+    });
+    return {
+      source: img,
+      width: img.width,
+      height: img.height,
+      release: () => URL.revokeObjectURL(imageUrl),
+    };
+  } catch {
+    URL.revokeObjectURL(imageUrl);
+    return null;
+  }
+}
+
 /**
- * Nén ảnh phía trình duyệt giữ nguyên chất lượng cao (Full HD+ 2048px, JPEG 0.90),
+ * Nén ảnh phía trình duyệt giữ nguyên chất lượng cao (mặc định Full HD+ 2048px, JPEG 0.90),
  * tự hạ nén (0.82 -> 0.72) nếu ảnh 48MP-50MP trên điện thoại vẫn vượt ngưỡng 4.6 MB,
  * và lấp nền trắng trước khi xuất JPEG để tránh PNG trong suốt bị đen nền.
  */
-export interface CompressPhotoOptions {
-  maxSide?: number;
-  quality?: number;
-}
-
 export async function compressPhotoInBrowser(
   file: File,
   outputBaseName = "photo",
@@ -38,80 +128,83 @@ export async function compressPhotoInBrowser(
   const maxSide = options?.maxSide ?? 2048;
   const primaryQuality = options?.quality ?? 0.9;
 
-  const renderToCanvas = (source: CanvasImageSource, srcW: number, srcH: number) => {
-    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
-    const width = Math.max(1, Math.round(srcW * scale));
-    const height = Math.max(1, Math.round(srcH * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(0, 0, width, height);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(source, 0, 0, width, height);
-    return { canvas, width, height };
-  };
-
-  let drawn: { canvas: HTMLCanvasElement; width: number; height: number } | null = null;
-
-  if (typeof createImageBitmap === "function") {
-    try {
-      const bitmap = await createImageBitmap(file);
-      try {
-        drawn = renderToCanvas(bitmap, bitmap.width, bitmap.height);
-      } finally {
-        bitmap.close();
-      }
-    } catch {
-      drawn = null;
-    }
-  }
-
-  if (!drawn) {
-    const imageUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Không đọc được tệp ảnh đã chọn."));
-        el.src = imageUrl;
-      });
-      drawn = renderToCanvas(img, img.width, img.height);
-      if (!drawn) {
-        return { file, width: img.width, height: img.height };
-      }
-    } finally {
-      URL.revokeObjectURL(imageUrl);
-    }
-  }
-
-  if (!drawn) {
+  const decoded = await decodeImageSource(file);
+  if (!decoded) {
     return { file, width: 0, height: 0 };
   }
 
-  const encodeAtQuality = (q: number) =>
-    new Promise<Blob | null>((resolve) =>
-      drawn!.canvas.toBlob((b) => resolve(b), "image/jpeg", q),
+  try {
+    const drawn = renderSourceToCanvas(decoded.source, decoded.width, decoded.height, maxSide);
+    if (!drawn) {
+      return { file, width: decoded.width, height: decoded.height };
+    }
+    const compressedFile = await exportJpegWithinLimit(
+      drawn.canvas,
+      `${outputBaseName}.jpg`,
+      primaryQuality,
+      4.6 * 1024 * 1024,
     );
-
-  const maxTargetBytes = 4.6 * 1024 * 1024;
-  let blob = await encodeAtQuality(primaryQuality);
-  if (blob && blob.size > maxTargetBytes && primaryQuality > 0.82) {
-    blob = await encodeAtQuality(0.82);
+    if (!compressedFile) {
+      return { file, width: drawn.width, height: drawn.height };
+    }
+    return { file: compressedFile, width: drawn.width, height: drawn.height };
+  } finally {
+    decoded.release();
   }
-  if (blob && blob.size > maxTargetBytes) {
-    blob = await encodeAtQuality(0.72);
+}
+
+/**
+ * Decode ảnh 1 lần duy nhất để xuất đồng thời:
+ *   - `full`: 2048px @ 0.90 cho Lightbox xem phóng to sắc nét
+ *   - `thumb`: 640px @ 0.78 (~40–70 KB) cho lưới ảnh trong phòng và bảng tin
+ */
+export async function preparePhotoPairInBrowser(
+  file: File,
+  outputBaseName = "photo",
+): Promise<PreparedPhotoPair> {
+  const decoded = await decodeImageSource(file);
+  if (!decoded) {
+    const fallback = { file, width: 0, height: 0 };
+    return { full: fallback, thumb: fallback };
   }
 
-  if (!blob) {
-    return { file, width: drawn.width, height: drawn.height };
-  }
+  try {
+    const fullCanvas = renderSourceToCanvas(decoded.source, decoded.width, decoded.height, 2048);
+    if (!fullCanvas) {
+      const fallback = { file, width: decoded.width, height: decoded.height };
+      return { full: fallback, thumb: fallback };
+    }
 
-  const compressedFile = new File([blob], `${outputBaseName}.jpg`, {
-    type: "image/jpeg",
-  });
-  return { file: compressedFile, width: drawn.width, height: drawn.height };
+    // Downscale trực tiếp từ fullCanvas (<=2048px) xuống 640px nhanh hơn đọc lại ảnh gốc 48MP
+    const thumbCanvas = renderSourceToCanvas(fullCanvas.canvas, fullCanvas.width, fullCanvas.height, 640);
+
+    const [fullFile, thumbFile] = await Promise.all([
+      exportJpegWithinLimit(fullCanvas.canvas, `${outputBaseName}.jpg`, 0.9, 4.6 * 1024 * 1024),
+      thumbCanvas
+        ? exportJpegWithinLimit(
+            thumbCanvas.canvas,
+            `${outputBaseName}-thumb.jpg`,
+            0.78,
+            800 * 1024,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const fullResult: CompressedPhotoResult = {
+      file: fullFile ?? file,
+      width: fullCanvas.width,
+      height: fullCanvas.height,
+    };
+    const thumbResult: CompressedPhotoResult = thumbFile
+      ? {
+          file: thumbFile,
+          width: thumbCanvas?.width ?? fullCanvas.width,
+          height: thumbCanvas?.height ?? fullCanvas.height,
+        }
+      : fullResult;
+
+    return { full: fullResult, thumb: thumbResult };
+  } finally {
+    decoded.release();
+  }
 }

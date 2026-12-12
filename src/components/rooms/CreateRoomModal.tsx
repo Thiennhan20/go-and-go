@@ -13,7 +13,11 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
-import { compressPhotoInBrowser, isLikelyImageFile } from "@/lib/client/image-compress";
+import {
+  type CompressedPhotoResult,
+  compressPhotoInBrowser,
+  isLikelyImageFile,
+} from "@/lib/client/image-compress";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
 import type { Group, RoomVisibility, SessionType } from "@/lib/domain/types";
@@ -27,6 +31,10 @@ interface CreateRoomModalProps {
 export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const preparedCoverRef = useRef<{
+    file: File;
+    promise: Promise<CompressedPhotoResult>;
+  } | null>(null);
 
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
@@ -58,6 +66,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       setGeoMessage(null);
       setLocating(false);
       setSubmitting(false);
+      preparedCoverRef.current = null;
       setCoverFile(null);
       setCoverPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -84,6 +93,13 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
     setCoverFile(file);
     setCoverPreviewUrl(URL.createObjectURL(file));
+    preparedCoverRef.current = {
+      file,
+      promise: compressPhotoInBrowser(file, "cover", {
+        maxSide: 1280,
+        quality: 0.85,
+      }),
+    };
   }
 
   function handleGetCurrentLocation() {
@@ -131,10 +147,13 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     setSubmitting(true);
     setError(null);
     try {
-      const prepared = await compressPhotoInBrowser(coverFile, "cover", {
-        maxSide: 1280,
-        quality: 0.85,
-      });
+      const prepared =
+        preparedCoverRef.current?.file === coverFile
+          ? await preparedCoverRef.current.promise
+          : await compressPhotoInBrowser(coverFile, "cover", {
+              maxSide: 1280,
+              quality: 0.85,
+            });
 
       const formData = new FormData();
       formData.append("name", name.trim());

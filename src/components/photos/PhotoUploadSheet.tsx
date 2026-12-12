@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
-import { compressPhotoInBrowser, isLikelyImageFile } from "@/lib/client/image-compress";
+import {
+  isLikelyImageFile,
+  type PreparedPhotoPair,
+  preparePhotoPairInBrowser,
+} from "@/lib/client/image-compress";
+import { uploadPreparedPhoto } from "@/lib/client/photo-uploader";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -33,11 +38,13 @@ interface QueuedPhotoItem {
   id: string;
   file: File;
   previewUrl: string;
+  preparedPromise: Promise<PreparedPhotoPair>;
   status: "pending" | "uploading" | "done" | "error";
   error?: string;
 }
 
 const MAX_BATCH_FILES = 10;
+const UPLOAD_CONCURRENCY = 2;
 
 export function PhotoUploadSheet({
   open,
@@ -110,10 +117,12 @@ export function PhotoUploadSheet({
         setErrorMessage(`Ảnh "${file.name}" quá lớn (tối đa 15 MB trước khi nén).`);
         continue;
       }
+      const itemId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       next.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: itemId,
         file,
         previewUrl: URL.createObjectURL(file),
+        preparedPromise: preparePhotoPairInBrowser(file, `photo-${itemId}`),
         status: "pending",
       });
     }
@@ -156,45 +165,6 @@ export function PhotoUploadSheet({
     );
   }
 
-  function uploadSinglePhoto(prepared: File): Promise<LunchPhoto> {
-    const formData = new FormData();
-    formData.append("file", prepared);
-    if (caption.trim()) {
-      formData.append("caption", caption.trim());
-    }
-    if (locationLabel.trim()) {
-      formData.append("locationLabel", locationLabel.trim());
-    }
-    if (locationCoords.lat != null && locationCoords.lng != null) {
-      formData.append("locationLat", String(locationCoords.lat));
-      formData.append("locationLng", String(locationCoords.lng));
-    }
-
-    return new Promise<LunchPhoto>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `/api/groups/${groupId}/polls/${pollId}/photos`);
-
-      xhr.onload = () => {
-        try {
-          const parsed = JSON.parse(xhr.responseText || "{}") as {
-            photo?: LunchPhoto;
-            error?: { message?: string };
-          };
-          if (xhr.status >= 200 && xhr.status < 300 && parsed.photo) {
-            resolve(parsed.photo);
-          } else {
-            reject(new Error(parsed.error?.message || "Tải ảnh thất bại."));
-          }
-        } catch {
-          reject(new Error("Phản hồi từ máy chủ không hợp lệ."));
-        }
-      };
-
-      xhr.onerror = () => reject(new Error("Mất kết nối khi tải ảnh."));
-      xhr.send(formData);
-    });
-  }
-
   async function startUpload() {
     const targets = items.filter((it) => it.status === "pending" || it.status === "error");
     if (targets.length === 0) return;
@@ -203,30 +173,72 @@ export function PhotoUploadSheet({
     setErrorMessage(null);
     setProgress(5);
 
-    let failedCount = 0;
-    for (let i = 0; i < targets.length; i += 1) {
-      const target = targets[i];
-      setItems((prev) =>
-        prev.map((it) => (it.id === target.id ? { ...it, status: "uploading", error: undefined } : it)),
-      );
-
-      try {
-        const prepared = await compressPhotoInBrowser(target.file, `photo-${i + 1}`);
-        const uploaded = await uploadSinglePhoto(prepared.file);
-        setItems((prev) =>
-          prev.map((it) => (it.id === target.id ? { ...it, status: "done" } : it)),
-        );
-        onUploaded(uploaded);
-      } catch (err) {
-        failedCount += 1;
-        const msg = err instanceof Error ? err.message : "Tải ảnh thất bại.";
-        setItems((prev) =>
-          prev.map((it) => (it.id === target.id ? { ...it, status: "error", error: msg } : it)),
-        );
+    const progressById = new Map<string, number>();
+    const updateOverallProgress = () => {
+      let sum = 0;
+      for (const t of targets) {
+        sum += progressById.get(t.id) ?? 0;
       }
+      setProgress(Math.max(5, Math.min(100, Math.round((sum / targets.length) * 100))));
+    };
 
-      setProgress(Math.round(((i + 1) / targets.length) * 100));
+    const trimmedCaption = caption.trim();
+    const trimmedLocation = locationLabel.trim();
+    let nextIdx = 0;
+    let failedCount = 0;
+
+    async function runWorker() {
+      while (nextIdx < targets.length) {
+        const current = targets[nextIdx];
+        nextIdx += 1;
+
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === current.id ? { ...it, status: "uploading", error: undefined } : it,
+          ),
+        );
+
+        try {
+          const prepared = await current.preparedPromise;
+          progressById.set(current.id, 0.1);
+          updateOverallProgress();
+
+          const uploaded = await uploadPreparedPhoto({
+            groupId,
+            pollId,
+            prepared,
+            caption: trimmedCaption || undefined,
+            locationLabel: trimmedLocation || undefined,
+            locationLat: locationCoords.lat,
+            locationLng: locationCoords.lng,
+            onProgress: (ratio) => {
+              progressById.set(current.id, 0.1 + ratio * 0.9);
+              updateOverallProgress();
+            },
+          });
+
+          progressById.set(current.id, 1);
+          updateOverallProgress();
+          setItems((prev) =>
+            prev.map((it) => (it.id === current.id ? { ...it, status: "done" } : it)),
+          );
+          onUploaded(uploaded);
+        } catch (err) {
+          failedCount += 1;
+          progressById.set(current.id, 1);
+          updateOverallProgress();
+          const msg = err instanceof Error ? err.message : "Tải ảnh thất bại.";
+          setItems((prev) =>
+            prev.map((it) =>
+              it.id === current.id ? { ...it, status: "error", error: msg } : it,
+            ),
+          );
+        }
+      }
     }
+
+    const workerCount = Math.min(UPLOAD_CONCURRENCY, targets.length);
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
     setUploading(false);
     if (failedCount === 0) {

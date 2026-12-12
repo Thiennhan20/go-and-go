@@ -1,15 +1,29 @@
 import crypto from "node:crypto";
-import { sanitizeAndCompressImage } from "../../domain/image-sanitizer";
+import {
+  MAX_PHOTO_BYTES,
+  MAX_THUMB_BYTES,
+  sanitizeAndCompressImage,
+  sanitizeThumbnailImage,
+} from "../../domain/image-sanitizer";
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
 import { isRoomExpired } from "../../domain/session-types";
 import type { LunchPhoto, MealAlbumGroup, RoomComment } from "../../domain/types";
 import {
   buildPostPhotoObjectKey,
+  buildPostThumbObjectKey,
   createPresignedR2Url,
+  createPresignedR2PutUrl,
   deleteObjectFromR2,
+  headObjectFromR2,
   uploadBufferToR2,
 } from "../../storage/r2";
-import { AppError, type UploadPhotoInput } from "../repository";
+import {
+  AppError,
+  type CommitDirectPhotoInput,
+  type CreatePhotoUploadTicketInput,
+  type DirectPhotoUploadTicket,
+  type UploadPhotoInput,
+} from "../repository";
 import type { SupabaseRepoContext, SupabaseServerClient } from "./context";
 import {
   type DbCommentRow,
@@ -65,7 +79,13 @@ export async function signR2Photos(
 
   return Promise.all(
     rows.map(async (r) => {
-      const signedUrl = await createPresignedR2Url(r.storage_path, POST_PHOTO_URL_TTL);
+      const thumbPath = r.thumbnail_storage_path ?? null;
+      const [signedUrl, thumbnailUrl] = await Promise.all([
+        createPresignedR2Url(r.storage_path, POST_PHOTO_URL_TTL),
+        thumbPath
+          ? createPresignedR2Url(thumbPath, POST_PHOTO_URL_TTL)
+          : Promise.resolve(""),
+      ]);
       const locLabel = r.location_label ?? null;
       const locLat = r.location_lat ?? null;
       const locLng = r.location_lng ?? null;
@@ -92,6 +112,7 @@ export async function signR2Photos(
         uploadedByName: meta?.name || "Thành viên",
         uploadedByAvatarUrl: meta?.avatarUrl ?? null,
         storagePath: r.storage_path,
+        thumbnailStoragePath: thumbPath,
         caption: r.caption,
         locationLabel: locLabel,
         locationLat: locLat,
@@ -103,6 +124,7 @@ export async function signR2Photos(
         height: r.height,
         createdAt: r.created_at,
         signedUrl,
+        thumbnailUrl: thumbnailUrl || signedUrl,
         canDelete: Boolean(viewerId && (viewerIsOwner || r.uploaded_by === viewerId)),
         likeCount: stat.count,
         likedByMe: stat.likedByMe,
@@ -171,13 +193,12 @@ export async function listPhotoAlbum(
     .filter((x): x is MealAlbumGroup => x !== null);
 }
 
-export async function uploadLunchPhoto(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-  pollId: string,
-  input: UploadPhotoInput,
-): Promise<LunchPhoto> {
-  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizePhotoMetadata(input: {
+  caption?: string | null;
+  locationLabel?: string | null;
+}): { caption: string | null; locationLabel: string | null } {
   const caption = input.caption?.trim() || null;
   if (caption && caption.length > 140) {
     throw new AppError("INVALID_CAPTION", "Chú thích tối đa 140 ký tự.", 400);
@@ -186,10 +207,17 @@ export async function uploadLunchPhoto(
   if (locationLabel && locationLabel.length > 160) {
     throw new AppError("INVALID_LOCATION", "Tên địa điểm tối đa 160 ký tự.", 400);
   }
+  return { caption, locationLabel };
+}
 
+async function assertPollAcceptsPhotos(
+  supabase: SupabaseServerClient,
+  groupId: string,
+  pollId: string,
+) {
   const { data: pollData } = await supabase
     .from("daily_polls")
-    .select("*")
+    .select("id, status, expires_at")
     .eq("id", pollId)
     .eq("group_id", groupId)
     .maybeSingle();
@@ -207,16 +235,217 @@ export async function uploadLunchPhoto(
       409,
     );
   }
+}
 
-  const sanitized = await sanitizeAndCompressImage(input.fileBuffer);
+async function insertLunchPhotoWithThumbFallback(
+  supabase: SupabaseServerClient,
+  payload: Record<string, unknown>,
+  thumbKey: string | null,
+): Promise<{ row: DbPhotoRow | null; error: { message?: string; code?: string } | null; droppedThumb: boolean }> {
+  const firstAttempt = await supabase
+    .from("lunch_photos")
+    .insert(thumbKey ? { ...payload, thumbnail_storage_path: thumbKey } : payload)
+    .select("*")
+    .single();
+
+  if (!firstAttempt.error) {
+    return { row: firstAttempt.data as DbPhotoRow, error: null, droppedThumb: false };
+  }
+
+  const errMsg = firstAttempt.error.message || "";
+  const errCode = firstAttempt.error.code || "";
+  if (thumbKey && (errCode === "42703" || errMsg.includes("thumbnail_storage_path"))) {
+    const retry = await supabase
+      .from("lunch_photos")
+      .insert(payload)
+      .select("*")
+      .single();
+    return {
+      row: (retry.data as DbPhotoRow | null) ?? null,
+      error: retry.error,
+      droppedThumb: true,
+    };
+  }
+
+  return { row: null, error: firstAttempt.error, droppedThumb: false };
+}
+
+export async function createDirectPhotoUploadTicket(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  pollId: string,
+  input: CreatePhotoUploadTicketInput,
+): Promise<DirectPhotoUploadTicket> {
+  const { supabase } = await ctx.requireMemberRole(groupId);
+  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > MAX_PHOTO_BYTES) {
+    throw new AppError("INVALID_IMAGE", "Ảnh vượt quá giới hạn 5 MB hoặc không hợp lệ.", 400);
+  }
+  const hasThumb =
+    typeof input.thumbSizeBytes === "number" &&
+    Number.isFinite(input.thumbSizeBytes) &&
+    input.thumbSizeBytes > 0;
+  if (hasThumb && input.thumbSizeBytes! > MAX_THUMB_BYTES) {
+    throw new AppError("INVALID_IMAGE", "Ảnh thu nhỏ vượt quá giới hạn 1 MB.", 400);
+  }
+
+  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+
   const photoId = crypto.randomUUID();
   const objectKey = buildPostPhotoObjectKey(groupId, pollId, photoId);
+  const thumbKey = hasThumb ? buildPostThumbObjectKey(groupId, pollId, photoId) : null;
+  const expiresIn = 120;
 
-  await uploadBufferToR2(objectKey, sanitized.buffer, sanitized.mimeType);
+  const [uploadUrl, thumbUploadUrl] = await Promise.all([
+    createPresignedR2PutUrl(objectKey, "image/jpeg", expiresIn),
+    thumbKey ? createPresignedR2PutUrl(thumbKey, "image/jpeg", expiresIn) : Promise.resolve(null),
+  ]);
 
-  const { data: row, error: insertErr } = await supabase
-    .from("lunch_photos")
-    .insert({
+  return {
+    photoId,
+    objectKey,
+    thumbKey,
+    uploadUrl,
+    thumbUploadUrl,
+    expiresIn,
+  };
+}
+
+export async function commitDirectLunchPhoto(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  pollId: string,
+  input: CommitDirectPhotoInput,
+): Promise<LunchPhoto> {
+  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
+  const { caption, locationLabel } = normalizePhotoMetadata(input);
+
+  if (!UUID_RE.test(input.photoId)) {
+    throw new AppError("INVALID_PHOTO_ID", "Mã ảnh tải lên không hợp lệ.", 400);
+  }
+  const expectedKey = buildPostPhotoObjectKey(groupId, pollId, input.photoId);
+  if (input.objectKey !== expectedKey) {
+    throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn lưu trữ ảnh không khớp.", 400);
+  }
+
+  const expectedThumbKey = input.thumbKey
+    ? buildPostThumbObjectKey(groupId, pollId, input.photoId)
+    : null;
+  if (input.thumbKey && input.thumbKey !== expectedThumbKey) {
+    throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn ảnh thu nhỏ không khớp.", 400);
+  }
+
+  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+
+  const [headFull, headThumb] = await Promise.all([
+    headObjectFromR2(expectedKey),
+    expectedThumbKey ? headObjectFromR2(expectedThumbKey) : Promise.resolve(null),
+  ]);
+
+  if (!headFull || headFull.contentLength <= 0 || headFull.contentLength > MAX_PHOTO_BYTES) {
+    await Promise.all([
+      deleteObjectFromR2(expectedKey).catch(() => {}),
+      expectedThumbKey ? deleteObjectFromR2(expectedThumbKey).catch(() => {}) : Promise.resolve(),
+    ]);
+    throw new AppError("INVALID_IMAGE", "Ảnh tải lên R2 không hợp lệ hoặc vượt quá 5 MB.", 400);
+  }
+
+  const validThumbKey =
+    expectedThumbKey &&
+    headThumb &&
+    headThumb.contentLength > 0 &&
+    headThumb.contentLength <= MAX_THUMB_BYTES
+      ? expectedThumbKey
+      : null;
+
+  if (expectedThumbKey && !validThumbKey) {
+    await deleteObjectFromR2(expectedThumbKey).catch(() => {});
+  }
+
+  const cleanWidth =
+    typeof input.width === "number" && Number.isFinite(input.width) && input.width > 0
+      ? Math.round(input.width)
+      : null;
+  const cleanHeight =
+    typeof input.height === "number" && Number.isFinite(input.height) && input.height > 0
+      ? Math.round(input.height)
+      : null;
+
+  const { row, error: insertErr, droppedThumb } = await insertLunchPhotoWithThumbFallback(
+    supabase,
+    {
+      id: input.photoId,
+      group_id: groupId,
+      poll_id: pollId,
+      uploaded_by: userId,
+      storage_path: expectedKey,
+      caption,
+      location_label: locationLabel,
+      location_lat: input.locationLat ?? null,
+      location_lng: input.locationLng ?? null,
+      mime_type: "image/jpeg",
+      size_bytes: headFull.contentLength,
+      width: cleanWidth,
+      height: cleanHeight,
+    },
+    validThumbKey,
+  );
+
+  if (insertErr || !row) {
+    await Promise.all([
+      deleteObjectFromR2(expectedKey).catch(() => {}),
+      validThumbKey ? deleteObjectFromR2(validThumbKey).catch(() => {}) : Promise.resolve(),
+    ]);
+    throw mapRpcError(insertErr ?? {});
+  }
+
+  if (droppedThumb && validThumbKey) {
+    await deleteObjectFromR2(validThumbKey).catch(() => {});
+  }
+
+  const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
+  const signed = await signR2Photos(
+    supabase,
+    [row],
+    profileMap,
+    userId,
+    role === "owner",
+    [],
+  );
+  return signed[0];
+}
+
+export async function uploadLunchPhoto(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  pollId: string,
+  input: UploadPhotoInput,
+): Promise<LunchPhoto> {
+  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
+  const { caption, locationLabel } = normalizePhotoMetadata(input);
+
+  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+
+  const [sanitized, sanitizedThumb] = await Promise.all([
+    sanitizeAndCompressImage(input.fileBuffer),
+    input.thumbBuffer && input.thumbBuffer.length > 0
+      ? sanitizeThumbnailImage(input.thumbBuffer).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const photoId = crypto.randomUUID();
+  const objectKey = buildPostPhotoObjectKey(groupId, pollId, photoId);
+  const thumbKey = sanitizedThumb ? buildPostThumbObjectKey(groupId, pollId, photoId) : null;
+
+  await Promise.all([
+    uploadBufferToR2(objectKey, sanitized.buffer, sanitized.mimeType),
+    thumbKey && sanitizedThumb
+      ? uploadBufferToR2(thumbKey, sanitizedThumb.buffer, sanitizedThumb.mimeType)
+      : Promise.resolve(),
+  ]);
+
+  const { row, error: insertErr, droppedThumb } = await insertLunchPhotoWithThumbFallback(
+    supabase,
+    {
       id: photoId,
       group_id: groupId,
       poll_id: pollId,
@@ -230,22 +459,30 @@ export async function uploadLunchPhoto(
       size_bytes: sanitized.sizeBytes,
       width: sanitized.width,
       height: sanitized.height,
-    })
-    .select("*")
-    .single();
+    },
+    thumbKey,
+  );
 
-  if (insertErr) {
-    await deleteObjectFromR2(objectKey).catch(() => {});
-    throw mapRpcError(insertErr);
+  if (insertErr || !row) {
+    await Promise.all([
+      deleteObjectFromR2(objectKey).catch(() => {}),
+      thumbKey ? deleteObjectFromR2(thumbKey).catch(() => {}) : Promise.resolve(),
+    ]);
+    throw mapRpcError(insertErr ?? {});
+  }
+
+  if (droppedThumb && thumbKey) {
+    await deleteObjectFromR2(thumbKey).catch(() => {});
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
   const signed = await signR2Photos(
     supabase,
-    [row as DbPhotoRow],
+    [row],
     profileMap,
     userId,
     role === "owner",
+    [],
   );
   return signed[0];
 }
@@ -282,7 +519,7 @@ export async function deleteLunchPhoto(
   const { supabase } = await ctx.requireMemberRole(groupId);
   const { data: row } = await supabase
     .from("lunch_photos")
-    .select("id, storage_path")
+    .select("*")
     .eq("id", photoId)
     .eq("group_id", groupId)
     .maybeSingle();
@@ -291,6 +528,7 @@ export async function deleteLunchPhoto(
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này.", 404);
   }
 
+  const photoRow = row as DbPhotoRow;
   const { error } = await supabase
     .from("lunch_photos")
     .delete()
@@ -298,7 +536,12 @@ export async function deleteLunchPhoto(
     .eq("group_id", groupId);
   if (error) throw mapRpcError(error);
 
-  await deleteObjectFromR2(row.storage_path).catch(() => {});
+  await Promise.all([
+    deleteObjectFromR2(photoRow.storage_path).catch(() => {}),
+    photoRow.thumbnail_storage_path
+      ? deleteObjectFromR2(photoRow.thumbnail_storage_path).catch(() => {})
+      : Promise.resolve(),
+  ]);
 }
 
 export async function togglePhotoLike(

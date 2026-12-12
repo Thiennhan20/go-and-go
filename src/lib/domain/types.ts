@@ -150,6 +150,7 @@ export interface LunchPhoto {
   uploadedByName: string;
   uploadedByAvatarUrl: string | null;
   storagePath: string;
+  thumbnailStoragePath?: string | null;
   caption: string | null;
   locationLabel: string | null;
   locationLat: number | null;
@@ -161,6 +162,7 @@ export interface LunchPhoto {
   height: number | null;
   createdAt: string;
   signedUrl: string;
+  thumbnailUrl?: string;
   canDelete: boolean;
   likeCount: number;
   likedByMe: boolean;

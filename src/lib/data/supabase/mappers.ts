@@ -83,6 +83,7 @@ export interface DbPhotoRow {
   poll_id: string;
   uploaded_by: string;
   storage_path: string;
+  thumbnail_storage_path?: string | null;
   caption: string | null;
   location_label?: string | null;
   location_lat?: number | null;

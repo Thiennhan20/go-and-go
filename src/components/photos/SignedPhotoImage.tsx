@@ -7,6 +7,7 @@ interface SignedPhotoImageProps {
   groupId: string;
   photoId: string;
   initialUrl: string;
+  fallbackUrl?: string;
   alt: string;
   className?: string;
 }
@@ -15,6 +16,7 @@ export function SignedPhotoImage({
   groupId,
   photoId,
   initialUrl,
+  fallbackUrl,
   alt,
   className = "h-48 w-full object-cover",
 }: SignedPhotoImageProps) {
@@ -88,6 +90,10 @@ export function SignedPhotoImage({
         decoding="async"
         onLoad={() => setLoading(false)}
         onError={() => {
+          if (fallbackUrl && src !== fallbackUrl) {
+            setSrc(fallbackUrl);
+            return;
+          }
           setLoading(false);
           setFailed(true);
         }}

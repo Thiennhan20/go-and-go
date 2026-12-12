@@ -166,6 +166,22 @@ export class SupabaseRepository implements DataRepository {
     return socialOps.listPhotoAlbum(this.ctx, groupId);
   }
 
+  createDirectPhotoUploadTicket(
+    groupId: string,
+    pollId: string,
+    input: Parameters<DataRepository["createDirectPhotoUploadTicket"]>[2],
+  ) {
+    return socialOps.createDirectPhotoUploadTicket(this.ctx, groupId, pollId, input);
+  }
+
+  commitDirectLunchPhoto(
+    groupId: string,
+    pollId: string,
+    input: Parameters<DataRepository["commitDirectLunchPhoto"]>[2],
+  ) {
+    return socialOps.commitDirectLunchPhoto(this.ctx, groupId, pollId, input);
+  }
+
   uploadLunchPhoto(
     groupId: string,
     pollId: string,

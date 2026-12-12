@@ -112,7 +112,8 @@ export function FeedClient({ initialItems, initialProfile }: FeedClientProps) {
                   <SignedPhotoImage
                     groupId={item.groupId}
                     photoId={item.photo.id}
-                    initialUrl={item.photo.signedUrl}
+                    initialUrl={item.photo.thumbnailUrl || item.photo.signedUrl}
+                    fallbackUrl={item.photo.signedUrl}
                     alt={item.photo.caption || `Ảnh từ ${item.groupName}`}
                     className="h-52 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                   />
