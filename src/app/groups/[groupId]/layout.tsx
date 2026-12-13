@@ -14,9 +14,8 @@ export default async function GroupLayout({
 }) {
   const { groupId } = await params;
   const repo = getPageRepository();
-  const [profile, myGroups, room] = await Promise.all([
+  const [profile, room] = await Promise.all([
     repo.getCurrentProfile().catch(() => null),
-    repo.listMyGroupSwitcher().catch(() => []),
     repo.getGroupHeader(groupId).catch(() => null),
   ]);
 
@@ -55,7 +54,7 @@ export default async function GroupLayout({
   }
 
   return (
-    <AppShell groupId={groupId} groupName={room.name} myGroups={profile ? myGroups : []} profile={profile}>
+    <AppShell groupId={groupId} groupName={room.name} profile={profile}>
       {children}
     </AppShell>
   );

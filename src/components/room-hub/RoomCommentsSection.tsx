@@ -7,6 +7,10 @@ import type { RoomComment } from "@/lib/domain/types";
 
 interface RoomCommentsSectionProps {
   comments: RoomComment[];
+  totalCount?: number;
+  hasMoreOlder?: boolean;
+  loadingOlder?: boolean;
+  loadOlderError?: string | null;
   isExpired: boolean;
   commentText: string;
   postingComment: boolean;
@@ -14,10 +18,15 @@ interface RoomCommentsSectionProps {
   onCommentTextChange: (value: string) => void;
   onSubmitComment: (e: React.FormEvent) => void;
   onDeleteComment: (commentId: string) => void;
+  onLoadOlder?: () => void;
 }
 
 export function RoomCommentsSection({
   comments,
+  totalCount,
+  hasMoreOlder = false,
+  loadingOlder = false,
+  loadOlderError,
   isExpired,
   commentText,
   postingComment,
@@ -25,13 +34,16 @@ export function RoomCommentsSection({
   onCommentTextChange,
   onSubmitComment,
   onDeleteComment,
+  onLoadOlder,
 }: RoomCommentsSectionProps) {
+  const displayCount = totalCount ?? comments.length;
+
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
       <div className="flex items-center gap-2">
         <MessageCircle className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
         <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-          Bình luận trong phòng ({comments.length})
+          Bình luận trong phòng ({displayCount})
         </h2>
       </div>
 
@@ -40,8 +52,25 @@ export function RoomCommentsSection({
           Chưa có bình luận nào. Nhắn vài dòng hỏi thăm hoặc rủ thêm bạn bè nhé!
         </p>
       ) : (
-        <ul className="space-y-2.5">
-          {comments.map((c) => (
+        <div className="space-y-2.5">
+          {hasMoreOlder && (
+            <div className="text-center">
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={() => onLoadOlder?.()}
+                className="inline-flex min-h-9 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+              >
+                {loadingOlder ? "Đang tải bình luận cũ…" : "Xem bình luận cũ hơn"}
+              </button>
+              {loadOlderError && (
+                <p className="mt-1 text-xs text-[var(--status-danger)]">{loadOlderError}</p>
+              )}
+            </div>
+          )}
+
+          <ul className="space-y-2.5">
+            {comments.map((c) => (
             <li
               key={c.id}
               className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5"
@@ -72,7 +101,8 @@ export function RoomCommentsSection({
               )}
             </li>
           ))}
-        </ul>
+          </ul>
+        </div>
       )}
 
       {!isExpired ? (

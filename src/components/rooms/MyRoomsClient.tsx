@@ -3,39 +3,123 @@
 import { ArrowRight, Clock, Globe, Lock, LogIn, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { AvatarUploadButton } from "@/components/profile/AvatarUploadButton";
 import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
-import { MainShell } from "@/components/shell/MainShell";
+import { useMainProfile } from "@/components/shell/MainProfileContext";
+import { MyRoomsCardsSkeleton } from "@/components/shell/Skeletons";
+import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import { formatRemaining24h, getSessionLabel } from "@/lib/domain/session-types";
 import type { GroupSummary, Profile } from "@/lib/domain/types";
 
 interface MyRoomsClientProps {
   initialProfile: Profile | null;
   initialGroups: GroupSummary[];
+  initialNextCursor: string | null;
+  initialHasMore: boolean;
 }
 
 export function MyRoomsClient({
   initialProfile,
   initialGroups,
+  initialNextCursor,
+  initialHasMore,
 }: MyRoomsClientProps) {
   const router = useRouter();
-  const [profile, setProfile] = useState<Profile | null>(initialProfile);
+  const { profile: ctxProfile, setProfile: setCtxProfile, hydrated } = useMainProfile();
+  const profile = hydrated ? ctxProfile : initialProfile;
+
   const [groups, setGroups] = useState<GroupSummary[]>(initialGroups);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+
   const [displayName, setDisplayName] = useState(initialProfile?.displayName || "");
   const [savingName, setSavingName] = useState(false);
   const [nameNotice, setNameNotice] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
 
+  useEffect(() => {
+    setGroups(initialGroups);
+    setNextCursor(initialNextCursor);
+    setHasMore(initialHasMore);
+  }, [initialGroups, initialNextCursor, initialHasMore]);
+
+  useEffect(() => {
+    setDisplayName(profile?.displayName || "");
+    if (hydrated && !ctxProfile) {
+      setGroups([]);
+      setNextCursor(null);
+      setHasMore(false);
+    }
+  }, [profile?.displayName, hydrated, ctxProfile]);
+
   async function refreshMyGroups() {
-    const res = await fetch("/api/groups", { cache: "no-store" });
+    const res = await fetch("/api/groups?limit=12", { cache: "no-store" });
     if (res.ok) {
-      const json = (await res.json()) as { groups?: GroupSummary[] };
-      if (json.groups) setGroups(json.groups);
+      const json = (await res.json()) as {
+        items?: GroupSummary[];
+        groups?: GroupSummary[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      const items = json.items ?? json.groups ?? [];
+      setGroups(items);
+      setNextCursor(json.nextCursor ?? null);
+      setHasMore(Boolean(json.hasMore));
     }
   }
+
+  const loadMoreGroups = useCallback(async () => {
+    if (!hasMore || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await fetch(
+        `/api/groups?cursor=${encodeURIComponent(nextCursor)}&limit=12`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setLoadMoreError("Không thể tải thêm phòng. Bấm để thử lại.");
+        return;
+      }
+      const json = (await res.json()) as {
+        items?: GroupSummary[];
+        groups?: GroupSummary[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      const incoming = json.items ?? json.groups ?? [];
+      setGroups((prev) => {
+        const seen = new Set(prev.map((g) => g.group.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (!seen.has(item.group.id)) {
+            seen.add(item.group.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setNextCursor(json.nextCursor ?? null);
+      setHasMore(Boolean(json.hasMore));
+    } catch {
+      setLoadMoreError("Mất kết nối khi tải thêm phòng.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [hasMore, nextCursor, loadingMore]);
+
+  const sentinelRef = useInfiniteScroll({
+    hasMore,
+    loading: loadingMore,
+    onLoadMore: () => {
+      void loadMoreGroups();
+    },
+  });
 
   async function handleSaveName(e: React.FormEvent) {
     e.preventDefault();
@@ -50,7 +134,7 @@ export function MyRoomsClient({
       });
       const json = await res.json().catch(() => ({}));
       if (res.ok && json.profile) {
-        setProfile(json.profile as Profile);
+        setCtxProfile(json.profile as Profile);
         setNameNotice("Đã lưu tên hiển thị.");
         router.refresh();
       }
@@ -60,19 +144,12 @@ export function MyRoomsClient({
   }
 
   return (
-    <MainShell
-      profile={profile}
-      onProfileChanged={(p) => {
-        setProfile(p);
-        setDisplayName(p?.displayName || "");
-        if (!p) setGroups([]);
-      }}
-    >
+    <>
       <div className="space-y-5">
         <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-2xl font-bold tracking-[-0.02em]">Hồ sơ & Phòng của tôi</h1>
+              <h1 className="text-2xl font-bold tracking-[-0.02em]">Hồ sơ &amp; Phòng của tôi</h1>
               <p className="mt-1 text-sm text-[var(--ink-secondary)]">
                 Quản lý ảnh đại diện (R2), tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
               </p>
@@ -119,7 +196,7 @@ export function MyRoomsClient({
                 <AvatarUploadButton
                   profile={profile}
                   onUpdated={(updated) => {
-                    setProfile(updated);
+                    setCtxProfile(updated);
                     router.refresh();
                   }}
                 />
@@ -182,67 +259,95 @@ export function MyRoomsClient({
                 </div>
               </div>
             ) : (
-              <ul className="grid gap-3 sm:grid-cols-2">
-                {groups.map((item) => {
-                  const remaining = formatRemaining24h(item.group.expiresAt);
-                  const isPrivate = item.group.visibility === "private";
-                  return (
-                    <li
-                      key={item.group.id}
-                      className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4"
-                    >
-                      <Link
-                        href={`/groups/${item.group.id}/today`}
-                        className="flex flex-col justify-between gap-3"
+              <div className="space-y-4">
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {groups.map((item) => {
+                    const remaining = formatRemaining24h(item.group.expiresAt);
+                    const isPrivate = item.group.visibility === "private";
+                    return (
+                      <li
+                        key={item.group.id}
+                        className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4"
                       >
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                  isPrivate
-                                    ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
-                                    : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
-                                }`}
-                              >
-                                {isPrivate ? (
-                                  <Lock className="h-3 w-3" aria-hidden="true" />
-                                ) : (
-                                  <Globe className="h-3 w-3" aria-hidden="true" />
-                                )}
-                                <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
-                              </span>
-                              <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
-                                {getSessionLabel(item.group.sessionType)}
+                        <Link
+                          href={`/groups/${item.group.id}/today`}
+                          className="flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                    isPrivate
+                                      ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
+                                      : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
+                                  }`}
+                                >
+                                  {isPrivate ? (
+                                    <Lock className="h-3 w-3" aria-hidden="true" />
+                                  ) : (
+                                    <Globe className="h-3 w-3" aria-hidden="true" />
+                                  )}
+                                  <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
+                                </span>
+                                <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                                  {getSessionLabel(item.group.sessionType)}
+                                </span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
+                                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{remaining.label}</span>
                               </span>
                             </div>
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
-                              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{remaining.label}</span>
-                            </span>
+
+                            <h2 className="text-base font-bold text-[var(--ink-primary)]">
+                              {item.group.name}
+                            </h2>
                           </div>
 
-                          <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                            {item.group.name}
-                          </h2>
-                        </div>
+                          <div className="flex items-center justify-between border-t border-[var(--border-paper)] pt-2.5 text-xs text-[var(--ink-secondary)]">
+                            <span className="inline-flex items-center gap-1.5 tabular-nums">
+                              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                              {item.memberCount} thành viên ·{" "}
+                              {item.role === "owner" ? "Chủ phòng" : "Thành viên"}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-brick)]">
+                              <span>Mở phòng</span>
+                              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            </span>
+                          </div>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
 
-                        <div className="flex items-center justify-between border-t border-[var(--border-paper)] pt-2.5 text-xs text-[var(--ink-secondary)]">
-                          <span className="inline-flex items-center gap-1.5 tabular-nums">
-                            <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                            {item.memberCount} thành viên ·{" "}
-                            {item.role === "owner" ? "Chủ phòng" : "Thành viên"}
-                          </span>
-                          <span className="inline-flex items-center gap-1 font-semibold text-[var(--accent-brick)]">
-                            <span>Mở phòng</span>
-                            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          </span>
-                        </div>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+                {loadingMore && <MyRoomsCardsSkeleton count={2} />}
+
+                {loadMoreError && (
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreGroups()}
+                      className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      {loadMoreError}
+                    </button>
+                  </div>
+                )}
+
+                {hasMore && !loadingMore && !loadMoreError && (
+                  <div ref={sentinelRef} className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreGroups()}
+                      className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      Xem thêm phòng
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </>
         )}
@@ -252,7 +357,7 @@ export function MyRoomsClient({
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         onSuccess={async (p) => {
-          setProfile(p);
+          setCtxProfile(p);
           setDisplayName(p.displayName || "");
           await refreshMyGroups();
           router.refresh();
@@ -267,6 +372,6 @@ export function MyRoomsClient({
           router.refresh();
         }}
       />
-    </MainShell>
+    </>
   );
 }

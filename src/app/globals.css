@@ -271,24 +271,6 @@
   color: var(--snow-crystal);
 }
 
-@keyframes seasonal-splash-progress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-html[data-splash="done"] .seasonal-splash-root {
-  display: none !important;
-}
-
-.seasonal-splash-bar {
-  transform-origin: left center;
-  animation: seasonal-splash-progress 2000ms ease-out forwards;
-}
-
 @keyframes pin-gentle-float {
   0%,
   100% {
@@ -310,10 +292,6 @@ html[data-splash="done"] .seasonal-splash-root {
 
   .seasonal-snowflake {
     display: none;
-  }
-
-  .seasonal-splash-bar {
-    animation-duration: 900ms;
   }
 
   .animate-pin-float {

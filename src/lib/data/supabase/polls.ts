@@ -1,3 +1,4 @@
+import { encodeTimeIdCursor } from "../../domain/pagination";
 import { rankNominations } from "../../domain/ranking";
 import { isRoomExpired } from "../../domain/session-types";
 import { getVietnamDateString } from "../../domain/timezone";
@@ -238,16 +239,26 @@ export async function getTodayPoll(
       pollDetail: null,
       photos: [],
       comments: [],
+      photosNextCursor: null,
+      photosHasMore: false,
+      totalPhotoCount: 0,
+      commentsNextCursor: null,
+      commentsHasMore: false,
+      totalCommentCount: 0,
     };
   }
+
+  const PHOTO_PAGE_LIMIT = 12;
+  const COMMENT_PAGE_LIMIT = 20;
 
   const [
     group,
     { count: memberCount },
     { data: pollsData },
     { data: photosData },
-    { data: likesData, error: likesErr },
+    { count: totalPhotoCount },
     { data: commentsData, error: commentsErr },
+    { count: totalCommentCount },
     { data: placesData },
     { data: nomsData },
     { data: votesData },
@@ -268,13 +279,24 @@ export async function getTodayPoll(
       .from("lunch_photos")
       .select("*")
       .eq("group_id", groupId)
-      .order("created_at", { ascending: false }),
-    supabase.from("photo_likes").select("photo_id, user_id").eq("group_id", groupId),
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(PHOTO_PAGE_LIMIT + 1),
+    supabase
+      .from("lunch_photos")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId),
     supabase
       .from("room_comments")
       .select("*")
       .eq("group_id", groupId)
-      .order("created_at", { ascending: true }),
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(COMMENT_PAGE_LIMIT + 1),
+    supabase
+      .from("room_comments")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId),
     supabase.from("group_places").select("*").eq("group_id", groupId),
     supabase
       .from("poll_nominations")
@@ -294,8 +316,27 @@ export async function getTodayPoll(
     (p) => p.status === "open" && p.expires_at && isRoomExpired(p.expires_at),
   );
 
-  const photoRows = (photosData ?? []) as DbPhotoRow[];
-  const commentRows = !commentsErr && commentsData ? (commentsData as DbCommentRow[]) : [];
+  const rawPhotoRows = (photosData ?? []) as DbPhotoRow[];
+  const photosHasMore = rawPhotoRows.length > PHOTO_PAGE_LIMIT;
+  const photoRows = photosHasMore ? rawPhotoRows.slice(0, PHOTO_PAGE_LIMIT) : rawPhotoRows;
+  const lastPhotoRow = photoRows[photoRows.length - 1];
+  const photosNextCursor =
+    photosHasMore && lastPhotoRow
+      ? encodeTimeIdCursor(lastPhotoRow.created_at, lastPhotoRow.id)
+      : null;
+
+  const rawCommentDesc = !commentsErr && commentsData ? (commentsData as DbCommentRow[]) : [];
+  const commentsHasMore = rawCommentDesc.length > COMMENT_PAGE_LIMIT;
+  const commentRowsDesc = commentsHasMore
+    ? rawCommentDesc.slice(0, COMMENT_PAGE_LIMIT)
+    : rawCommentDesc;
+  const commentRows = [...commentRowsDesc].reverse();
+  const oldestCommentRow = commentRows[0];
+  const commentsNextCursor =
+    commentsHasMore && oldestCommentRow
+      ? encodeTimeIdCursor(oldestCommentRow.created_at, oldestCommentRow.id)
+      : null;
+
   const nomRows = pollRow
     ? ((nomsData ?? []) as DbNominationRow[]).filter((n) => n.poll_id === pollRow.id)
     : [];
@@ -323,7 +364,6 @@ export async function getTodayPoll(
     allProfiles,
     userId,
     role === "owner",
-    !likesErr && likesData ? (likesData as PhotoLikeRow[]) : undefined,
   );
 
   const resolvedMemberCount = memberCount ?? 1;
@@ -367,6 +407,12 @@ export async function getTodayPoll(
     pollDetail,
     photos,
     comments,
+    photosNextCursor,
+    photosHasMore,
+    totalPhotoCount: totalPhotoCount ?? photos.length,
+    commentsNextCursor,
+    commentsHasMore,
+    totalCommentCount: totalCommentCount ?? comments.length,
   };
 }
 

@@ -9,6 +9,7 @@ import type { Profile } from "@/lib/domain/types";
 
 interface AccountMenuProps {
   profile: Profile | null;
+  loading?: boolean;
   onLogin: () => void;
   onLoggedOut: () => void;
 }
@@ -16,9 +17,18 @@ interface AccountMenuProps {
 const BUTTON_CLASS =
   "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-10 sm:w-10";
 
-export function AccountMenu({ profile, onLogin, onLoggedOut }: AccountMenuProps) {
+export function AccountMenu({ profile, loading = false, onLogin, onLoggedOut }: AccountMenuProps) {
   if (profile) {
     return <AccountDropdown key={profile.id} profile={profile} onLoggedOut={onLoggedOut} />;
+  }
+
+  if (loading) {
+    return (
+      <span
+        aria-label="Đang kiểm tra tài khoản"
+        className="inline-flex h-9 w-9 shrink-0 animate-pulse rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] sm:h-10 sm:w-10"
+      />
+    );
   }
 
   return (

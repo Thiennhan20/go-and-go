@@ -23,6 +23,7 @@ build/
 .vercel/
 .supabase/
 .wrangler/
+graphify-out/
 
 # Logs & OS files
 *.log

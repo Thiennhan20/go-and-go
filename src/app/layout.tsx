@@ -3,7 +3,6 @@ import { Be_Vietnam_Pro } from "next/font/google";
 import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { SeasonalOverlay } from "@/components/theme/SeasonalOverlay";
-import { SeasonalSplash } from "@/components/theme/SeasonalSplash";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { getPostHogPublicConfig } from "@/lib/env";
 import { resolveScheduledSeason } from "@/lib/theme/seasonal";
@@ -75,7 +74,7 @@ export const viewport: Viewport = {
   ],
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem("go-and-go-theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}d.dataset.theme=t;d.style.colorScheme=t;var season=d.dataset.season||"none";if(season==="none"||sessionStorage.getItem("go-and-go-splash-seen:"+season)==="1"){d.dataset.splash="done";}else{d.dataset.splash="show";}}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem("go-and-go-theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}d.dataset.theme=t;d.style.colorScheme=t;}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -90,7 +89,6 @@ export default function RootLayout({
       lang="vi"
       className={beVietnamPro.variable}
       data-season={initialSeason}
-      data-splash={initialSeason === "none" ? "done" : "show"}
       suppressHydrationWarning
     >
       <head>
@@ -103,7 +101,6 @@ export default function RootLayout({
         />
         <ThemeProvider initialSeason={initialSeason}>
           <SeasonalOverlay season={initialSeason} />
-          <SeasonalSplash initialSeason={initialSeason} />
           <OfflineBanner />
           {children}
         </ThemeProvider>

@@ -5,9 +5,14 @@ import {
   sanitizeAndCompressImage,
   sanitizeThumbnailImage,
 } from "../../domain/image-sanitizer";
+import {
+  clampPageLimit,
+  decodeTimeIdCursor,
+  encodeTimeIdCursor,
+} from "../../domain/pagination";
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
 import { isRoomExpired } from "../../domain/session-types";
-import type { LunchPhoto, MealAlbumGroup, RoomComment } from "../../domain/types";
+import type { LunchPhoto, MealAlbumGroup, PaginatedResult, RoomComment } from "../../domain/types";
 import { invalidatePublicCaches } from "../../redis/app-cache";
 import {
   buildPostPhotoObjectKey,
@@ -22,7 +27,9 @@ import {
   AppError,
   type CommitDirectPhotoInput,
   type CreatePhotoUploadTicketInput,
+  type CursorPageOptions,
   type DirectPhotoUploadTicket,
+  type RoomCommentsPageOptions,
   type UploadPhotoInput,
 } from "../repository";
 import type { SupabaseRepoContext, SupabaseServerClient } from "./context";
@@ -192,6 +199,50 @@ export async function listPhotoAlbum(
       };
     })
     .filter((x): x is MealAlbumGroup => x !== null);
+}
+
+export async function listRoomPhotosPage(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  options: CursorPageOptions = {},
+): Promise<PaginatedResult<LunchPhoto>> {
+  const { supabase, userId, role, isMember } = await ctx.getReadableGroupContext(groupId);
+  if (!isMember) return { items: [], nextCursor: null, hasMore: false };
+
+  const limit = clampPageLimit(options.limit, 12, 30);
+  const cursor = decodeTimeIdCursor(options.cursor);
+
+  let query = supabase.from("lunch_photos").select("*").eq("group_id", groupId);
+  if (cursor) {
+    query = query.or(
+      `created_at.lt."${cursor.ts}",and(created_at.eq."${cursor.ts}",id.lt."${cursor.id}")`,
+    );
+  }
+
+  const { data: photosData, error } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+
+  if (error) throw mapRpcError(error);
+
+  const rawRows = (photosData ?? []) as DbPhotoRow[];
+  const hasMore = rawRows.length > limit;
+  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const lastRow = pageRows[pageRows.length - 1];
+  const nextCursor =
+    hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
+
+  if (pageRows.length === 0) {
+    return { items: [], nextCursor: null, hasMore: false };
+  }
+
+  const profileMap = await ctx.fetchProfileMetaMap(
+    supabase,
+    pageRows.map((p) => p.uploaded_by),
+  );
+  const items = await signR2Photos(supabase, pageRows, profileMap, userId, role === "owner");
+  return { items, nextCursor, hasMore };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -605,6 +656,25 @@ export async function togglePhotoLike(
   return { liked, likeCount: count ?? 0 };
 }
 
+function mapRoomCommentRow(
+  row: DbCommentRow,
+  profileMap: Map<string, ProfileMeta>,
+  userId: string | null,
+  role: string | null,
+): RoomComment {
+  const meta = profileMap.get(row.user_id);
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    userId: row.user_id,
+    authorName: meta?.name || "Thành viên",
+    authorAvatarUrl: meta?.avatarUrl ?? null,
+    content: row.content,
+    createdAt: row.created_at,
+    canDelete: Boolean(userId && (role === "owner" || row.user_id === userId)),
+  };
+}
+
 export async function listRoomComments(
   ctx: SupabaseRepoContext,
   groupId: string,
@@ -623,19 +693,50 @@ export async function listRoomComments(
     rows.map((r) => r.user_id),
   );
 
-  return rows.map((c) => {
-    const meta = profileMap.get(c.user_id);
-    return {
-      id: c.id,
-      groupId: c.group_id,
-      userId: c.user_id,
-      authorName: meta?.name || "Thành viên",
-      authorAvatarUrl: meta?.avatarUrl ?? null,
-      content: c.content,
-      createdAt: c.created_at,
-      canDelete: role === "owner" || c.user_id === userId,
-    };
-  });
+  return rows.map((c) => mapRoomCommentRow(c, profileMap, userId, role));
+}
+
+export async function listRoomCommentsPage(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  options: RoomCommentsPageOptions = {},
+): Promise<PaginatedResult<RoomComment>> {
+  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
+  const limit = clampPageLimit(options.limit, 20, 50);
+  const before = decodeTimeIdCursor(options.before);
+
+  let query = supabase.from("room_comments").select("*").eq("group_id", groupId);
+  if (before) {
+    query = query.or(
+      `created_at.lt."${before.ts}",and(created_at.eq."${before.ts}",id.lt."${before.id}")`,
+    );
+  }
+
+  const { data, error } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+
+  if (error) throw mapRpcError(error);
+
+  const rawRows = (data ?? []) as DbCommentRow[];
+  const hasMore = rawRows.length > limit;
+  const descRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const ascRows = [...descRows].reverse();
+  const oldestRow = ascRows[0];
+  const nextCursor =
+    hasMore && oldestRow ? encodeTimeIdCursor(oldestRow.created_at, oldestRow.id) : null;
+
+  if (ascRows.length === 0) {
+    return { items: [], nextCursor: null, hasMore: false };
+  }
+
+  const profileMap = await ctx.fetchProfileMetaMap(
+    supabase,
+    ascRows.map((r) => r.user_id),
+  );
+  const items = ascRows.map((c) => mapRoomCommentRow(c, profileMap, userId, role));
+  return { items, nextCursor, hasMore };
 }
 
 export async function addRoomComment(

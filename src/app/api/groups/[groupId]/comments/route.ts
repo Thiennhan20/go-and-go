@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { clampPageLimit } from "@/lib/domain/pagination";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
 
@@ -12,12 +13,22 @@ const addCommentSchema = z.object({
 });
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ groupId: string }> },
 ) {
   try {
     const { groupId } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const before = searchParams.get("before");
+    const rawLimit = searchParams.get("limit");
     const repo = getRepository();
+
+    if (before !== null || rawLimit !== null) {
+      const limit = clampPageLimit(rawLimit, 20, 50);
+      const page = await repo.listRoomCommentsPage(groupId, { before, limit });
+      return noStoreJson(page);
+    }
+
     const comments = await repo.listRoomComments(groupId);
     return noStoreJson({ comments });
   } catch (err) {

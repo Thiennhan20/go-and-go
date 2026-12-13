@@ -2,24 +2,87 @@
 
 import { ArrowRight, Camera, ExternalLink, Heart, MapPin } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PhotoLightbox } from "@/components/photos/PhotoLightbox";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
-import { MainShell } from "@/components/shell/MainShell";
+import { FeedGridSkeleton } from "@/components/shell/Skeletons";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import { getSessionLabel } from "@/lib/domain/session-types";
 import { formatVietnamDateLabel, formatVietnamTime } from "@/lib/domain/timezone";
-import type { Profile, PublicPhotoFeedItem } from "@/lib/domain/types";
+import type { PublicPhotoFeedItem } from "@/lib/domain/types";
 
 interface FeedClientProps {
   initialItems: PublicPhotoFeedItem[];
-  initialProfile: Profile | null;
+  initialNextCursor: string | null;
+  initialHasMore: boolean;
 }
 
-export function FeedClient({ initialItems, initialProfile }: FeedClientProps) {
+export function FeedClient({
+  initialItems,
+  initialNextCursor,
+  initialHasMore,
+}: FeedClientProps) {
   const [items, setItems] = useState<PublicPhotoFeedItem[]>(initialItems);
-  const [profile, setProfile] = useState<Profile | null>(initialProfile);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setItems(initialItems);
+    setNextCursor(initialNextCursor);
+    setHasMore(initialHasMore);
+  }, [initialItems, initialNextCursor, initialHasMore]);
+
+  const loadMore = useCallback(async () => {
+    if (!hasMore || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await fetch(
+        `/api/feed/photos?cursor=${encodeURIComponent(nextCursor)}&limit=12`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setLoadMoreError("Không thể tải thêm ảnh. Bấm để thử lại.");
+        return;
+      }
+      const json = (await res.json()) as {
+        items?: PublicPhotoFeedItem[];
+        photos?: PublicPhotoFeedItem[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      const incoming = json.items ?? json.photos ?? [];
+      setItems((prev) => {
+        const seen = new Set(prev.map((i) => i.photo.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (!seen.has(item.photo.id)) {
+            seen.add(item.photo.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setNextCursor(json.nextCursor ?? null);
+      setHasMore(Boolean(json.hasMore));
+    } catch {
+      setLoadMoreError("Mất kết nối khi tải thêm ảnh.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [hasMore, nextCursor, loadingMore]);
+
+  const sentinelRef = useInfiniteScroll({
+    hasMore,
+    loading: loadingMore,
+    onLoadMore: () => {
+      void loadMore();
+    },
+  });
 
   const allPhotos = items.map((i) => i.photo);
 
@@ -74,30 +137,23 @@ export function FeedClient({ initialItems, initialProfile }: FeedClientProps) {
   }
 
   return (
-    <MainShell profile={profile} onProfileChanged={setProfile}>
-      <div className="space-y-5">
-        <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <h1 className="text-2xl font-bold tracking-[-0.02em]">Ảnh vui chơi & định vị</h1>
-          <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Khoảnh khắc ăn uống, cà phê và tụ tập kèm địa điểm được chia sẻ từ các phòng công khai.
+    <>
+      {items.length === 0 ? (
+        <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
+          <Camera className="mx-auto h-8 w-8 text-[var(--ink-muted)]" aria-hidden="true" />
+          <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng bạn tham gia</h2>
+          <p className="text-sm text-[var(--ink-secondary)]">
+            Hãy tham gia hoặc tạo một phòng ở sảnh chờ để mở khóa album ảnh, thả tim và đăng ảnh check-in.
           </p>
-        </section>
-
-        {items.length === 0 ? (
-          <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
-            <Camera className="mx-auto h-8 w-8 text-[var(--ink-muted)]" aria-hidden="true" />
-            <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng bạn tham gia</h2>
-            <p className="text-sm text-[var(--ink-secondary)]">
-              Hãy tham gia hoặc tạo một phòng ở sảnh chờ để mở khóa album ảnh, thả tim và đăng ảnh check-in.
-            </p>
-            <Link
-              href="/"
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white"
-            >
-              <span>Xem sảnh phòng chờ</span>
-            </Link>
-          </div>
-        ) : (
+          <Link
+            href="/"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white"
+          >
+            <span>Xem sảnh phòng chờ</span>
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item, idx) => (
               <article
@@ -192,8 +248,40 @@ export function FeedClient({ initialItems, initialProfile }: FeedClientProps) {
               </article>
             ))}
           </div>
-        )}
-      </div>
+
+          {loadingMore && <FeedGridSkeleton count={3} />}
+
+          {loadMoreError && (
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                {loadMoreError}
+              </button>
+            </div>
+          )}
+
+          {hasMore && !loadingMore && !loadMoreError && (
+            <div ref={sentinelRef} className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                Xem thêm ảnh
+              </button>
+            </div>
+          )}
+
+          {!hasMore && (
+            <p className="pt-1 text-center text-xs text-[var(--ink-muted)]">
+              Đã hiển thị hết ảnh vui chơi hiện có.
+            </p>
+          )}
+        </div>
+      )}
 
       <PhotoLightbox
         photos={allPhotos}
@@ -203,6 +291,6 @@ export function FeedClient({ initialItems, initialProfile }: FeedClientProps) {
         onDelete={handleDeletePhoto}
         onToggleLike={handleToggleLike}
       />
-    </MainShell>
+    </>
   );
 }

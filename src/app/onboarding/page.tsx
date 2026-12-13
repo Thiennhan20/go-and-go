@@ -30,7 +30,13 @@ export default async function OnboardingPage({
         : "/login?next=/onboarding",
     );
   }
-  const groups = await repo.listMyGroups();
-  return <OnboardingClient profile={profile} existingGroups={groups} nextPath={nextPath} />;
+  const groupsPage = await repo.listMyGroupsPage({ limit: 12 });
+  return (
+    <OnboardingClient
+      profile={profile}
+      existingGroups={groupsPage.items}
+      nextPath={nextPath}
+    />
+  );
 }
 

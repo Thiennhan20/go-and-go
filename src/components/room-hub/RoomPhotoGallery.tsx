@@ -3,36 +3,57 @@
 import { Camera, Heart, ImagePlus, MapPin } from "lucide-react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import { formatVietnamTime } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
 
 interface RoomPhotoGalleryProps {
   groupId: string;
   photos: LunchPhoto[];
+  totalCount?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadMoreError?: string | null;
   isExpired: boolean;
   canUpload: boolean;
   likingPhotoIds: Record<string, boolean>;
   onOpenUpload: () => void;
   onSelectPhotoIndex: (idx: number) => void;
   onToggleLike: (photoId: string) => void;
+  onLoadMore?: () => void;
 }
 
 export function RoomPhotoGallery({
   groupId,
   photos,
+  totalCount,
+  hasMore = false,
+  loadingMore = false,
+  loadMoreError,
   isExpired,
   canUpload,
   likingPhotoIds,
   onOpenUpload,
   onSelectPhotoIndex,
   onToggleLike,
+  onLoadMore,
 }: RoomPhotoGalleryProps) {
+  const sentinelRef = useInfiniteScroll({
+    hasMore: Boolean(hasMore),
+    loading: Boolean(loadingMore),
+    onLoadMore: () => {
+      onLoadMore?.();
+    },
+  });
+
+  const displayCount = totalCount ?? photos.length;
+
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-            Khoảnh khắc trong phòng ({photos.length})
+            Khoảnh khắc trong phòng ({displayCount})
           </h2>
           <p className="text-xs text-[var(--ink-secondary)]">
             Đăng nhiều ảnh tùy thích và thả tim cho từng bức hình của nhóm.
@@ -137,6 +158,47 @@ export function RoomPhotoGallery({
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {loadingMore && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 animate-pulse">
+          {[0, 1, 2].map((idx) => (
+            <div
+              key={idx}
+              className="overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
+            >
+              <div className="h-48 w-full bg-[var(--bg-subtle)]" />
+              <div className="space-y-2 p-3">
+                <div className="h-4 w-28 rounded-lg bg-[var(--bg-subtle)]" />
+                <div className="h-3.5 w-3/4 rounded-lg bg-[var(--bg-subtle)]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {loadMoreError && (
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => onLoadMore?.()}
+            className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+          >
+            {loadMoreError}
+          </button>
+        </div>
+      )}
+
+      {hasMore && !loadingMore && !loadMoreError && (
+        <div ref={sentinelRef} className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => onLoadMore?.()}
+            className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-4 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+          >
+            Xem thêm ảnh
+          </button>
         </div>
       )}
     </section>

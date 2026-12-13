@@ -1,7 +1,31 @@
+import { Suspense } from "react";
+import { VoteTabSkeleton } from "@/components/shell/Skeletons";
 import { VoteClient } from "@/components/vote/VoteClient";
 import { getPageRepository } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
+
+async function VoteDataLoader({
+  groupId,
+  pollId,
+}: {
+  groupId: string;
+  pollId?: string;
+}) {
+  const repo = getPageRepository();
+  const [todayData, viewingPollDetail] = await Promise.all([
+    repo.getTodayPoll(groupId),
+    pollId ? repo.getPollDetail(groupId, pollId).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  return (
+    <VoteClient
+      groupId={groupId}
+      initialData={todayData}
+      viewingPollDetail={todayData.isMember ? viewingPollDetail : null}
+    />
+  );
+}
 
 export default async function GroupVotePage({
   params,
@@ -13,19 +37,9 @@ export default async function GroupVotePage({
   const { groupId } = await params;
   const { pollId } = await searchParams;
 
-  const repo = getPageRepository();
-  const todayData = await repo.getTodayPoll(groupId);
-  const viewingPollDetail =
-    todayData.isMember && pollId
-      ? await repo.getPollDetail(groupId, pollId).catch(() => null)
-      : null;
-
   return (
-    <VoteClient
-      groupId={groupId}
-      initialData={todayData}
-      viewingPollDetail={viewingPollDetail}
-    />
+    <Suspense fallback={<VoteTabSkeleton />}>
+      <VoteDataLoader groupId={groupId} pollId={pollId} />
+    </Suspense>
   );
 }
-

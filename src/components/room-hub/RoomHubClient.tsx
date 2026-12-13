@@ -28,6 +28,30 @@ interface RoomHubClientProps {
 export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const router = useRouter();
   const [data, setData] = useState<TodayPollPayload>(initialData);
+  const [photosNextCursor, setPhotosNextCursor] = useState<string | null>(
+    initialData.photosNextCursor ?? null,
+  );
+  const [photosHasMore, setPhotosHasMore] = useState<boolean>(
+    Boolean(initialData.photosHasMore),
+  );
+  const [totalPhotoCount, setTotalPhotoCount] = useState<number>(
+    initialData.totalPhotoCount ?? initialData.photos.length,
+  );
+  const [loadingMorePhotos, setLoadingMorePhotos] = useState(false);
+  const [photosLoadError, setPhotosLoadError] = useState<string | null>(null);
+
+  const [commentsNextCursor, setCommentsNextCursor] = useState<string | null>(
+    initialData.commentsNextCursor ?? null,
+  );
+  const [commentsHasMore, setCommentsHasMore] = useState<boolean>(
+    Boolean(initialData.commentsHasMore),
+  );
+  const [totalCommentCount, setTotalCommentCount] = useState<number>(
+    initialData.totalCommentCount ?? initialData.comments.length,
+  );
+  const [loadingOlderComments, setLoadingOlderComments] = useState(false);
+  const [commentsLoadError, setCommentsLoadError] = useState<string | null>(null);
+
   const [uploadOpen, setUploadOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -44,7 +68,32 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       const res = await fetch(`/api/groups/${groupId}/polls/today`, { cache: "no-store" });
       if (res.ok) {
         const next = (await res.json()) as TodayPollPayload;
-        setData(next);
+        setData((prev) => {
+          const freshPhotoIds = new Set(next.photos.map((p) => p.id));
+          const oldestFreshPhotoAt =
+            next.photos.length > 0 ? next.photos[next.photos.length - 1].createdAt : null;
+          const preservedOlderPhotos = oldestFreshPhotoAt
+            ? prev.photos.filter(
+                (p) => !freshPhotoIds.has(p.id) && p.createdAt <= oldestFreshPhotoAt,
+              )
+            : [];
+
+          const freshCommentIds = new Set(next.comments.map((c) => c.id));
+          const oldestFreshCommentAt = next.comments[0]?.createdAt ?? null;
+          const preservedOlderComments = oldestFreshCommentAt
+            ? prev.comments.filter(
+                (c) => !freshCommentIds.has(c.id) && c.createdAt <= oldestFreshCommentAt,
+              )
+            : [];
+
+          return {
+            ...next,
+            photos: [...next.photos, ...preservedOlderPhotos],
+            comments: [...preservedOlderComments, ...next.comments],
+          };
+        });
+        if (next.totalPhotoCount !== undefined) setTotalPhotoCount(next.totalPhotoCount);
+        if (next.totalCommentCount !== undefined) setTotalCommentCount(next.totalCommentCount);
       }
     } catch {
       // Sẽ đồng bộ lại khi mạng ổn định
@@ -53,7 +102,85 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
 
   useEffect(() => {
     setData(initialData);
+    setPhotosNextCursor(initialData.photosNextCursor ?? null);
+    setPhotosHasMore(Boolean(initialData.photosHasMore));
+    setTotalPhotoCount(initialData.totalPhotoCount ?? initialData.photos.length);
+    setCommentsNextCursor(initialData.commentsNextCursor ?? null);
+    setCommentsHasMore(Boolean(initialData.commentsHasMore));
+    setTotalCommentCount(initialData.totalCommentCount ?? initialData.comments.length);
   }, [initialData]);
+
+  const loadMorePhotos = useCallback(async () => {
+    if (!photosHasMore || !photosNextCursor || loadingMorePhotos) return;
+    setLoadingMorePhotos(true);
+    setPhotosLoadError(null);
+    try {
+      const res = await fetch(
+        `/api/groups/${groupId}/photos?mode=flat&cursor=${encodeURIComponent(photosNextCursor)}&limit=12`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setPhotosLoadError("Không thể tải thêm ảnh. Bấm để thử lại.");
+        return;
+      }
+      const json = (await res.json()) as {
+        items?: LunchPhoto[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      const incoming = json.items ?? [];
+      setData((prev) => {
+        const seen = new Set(prev.photos.map((p) => p.id));
+        const merged = [...prev.photos];
+        for (const p of incoming) {
+          if (!seen.has(p.id)) {
+            seen.add(p.id);
+            merged.push(p);
+          }
+        }
+        return { ...prev, photos: merged };
+      });
+      setPhotosNextCursor(json.nextCursor ?? null);
+      setPhotosHasMore(Boolean(json.hasMore));
+    } catch {
+      setPhotosLoadError("Mất kết nối khi tải thêm ảnh.");
+    } finally {
+      setLoadingMorePhotos(false);
+    }
+  }, [groupId, photosHasMore, photosNextCursor, loadingMorePhotos]);
+
+  const loadOlderComments = useCallback(async () => {
+    if (!commentsHasMore || !commentsNextCursor || loadingOlderComments) return;
+    setLoadingOlderComments(true);
+    setCommentsLoadError(null);
+    try {
+      const res = await fetch(
+        `/api/groups/${groupId}/comments?before=${encodeURIComponent(commentsNextCursor)}&limit=20`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setCommentsLoadError("Không thể tải thêm bình luận.");
+        return;
+      }
+      const json = (await res.json()) as {
+        items?: RoomComment[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      const incoming = json.items ?? [];
+      setData((prev) => {
+        const seen = new Set(prev.comments.map((c) => c.id));
+        const olderUnique = incoming.filter((c) => !seen.has(c.id));
+        return { ...prev, comments: [...olderUnique, ...prev.comments] };
+      });
+      setCommentsNextCursor(json.nextCursor ?? null);
+      setCommentsHasMore(Boolean(json.hasMore));
+    } catch {
+      setCommentsLoadError("Mất kết nối khi tải bình luận cũ.");
+    } finally {
+      setLoadingOlderComments(false);
+    }
+  }, [groupId, commentsHasMore, commentsNextCursor, loadingOlderComments]);
 
   useGroupRealtime(groupId, refreshRoom, data.isMember);
 
@@ -174,6 +301,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       ...prev,
       photos: prev.photos.filter((p) => p.id !== photoId),
     }));
+    setTotalPhotoCount((c) => Math.max(0, c - 1));
   }
 
   async function handleSubmitComment(e: React.FormEvent) {
@@ -197,12 +325,16 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       const created = json.comment as RoomComment;
       trackEvent("comment_posted");
       setCommentText("");
-      setData((prev) => ({
-        ...prev,
-        comments: prev.comments.some((c) => c.id === created.id)
-          ? prev.comments
-          : [...prev.comments, created],
-      }));
+      let added = false;
+      setData((prev) => {
+        if (prev.comments.some((c) => c.id === created.id)) return prev;
+        added = true;
+        return {
+          ...prev,
+          comments: [...prev.comments, created],
+        };
+      });
+      if (added) setTotalCommentCount((c) => c + 1);
     } catch {
       setErrorMessage("Mất kết nối khi gửi bình luận.");
     } finally {
@@ -227,16 +359,22 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         ...prev,
         comments: prev.comments.filter((c) => c.id !== commentId),
       }));
+      setTotalCommentCount((c) => Math.max(0, c - 1));
     } finally {
       setDeletingCommentId(null);
     }
   }
 
   function handleUploadedPhoto(photo: LunchPhoto) {
-    setData((prev) => ({
-      ...prev,
-      photos: [photo, ...prev.photos.filter((p) => p.id !== photo.id)],
-    }));
+    let added = false;
+    setData((prev) => {
+      if (!prev.photos.some((p) => p.id === photo.id)) added = true;
+      return {
+        ...prev,
+        photos: [photo, ...prev.photos.filter((p) => p.id !== photo.id)],
+      };
+    });
+    if (added) setTotalPhotoCount((c) => c + 1);
   }
 
   return (
@@ -331,16 +469,25 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           <RoomPhotoGallery
             groupId={groupId}
             photos={data.photos}
+            totalCount={totalPhotoCount}
+            hasMore={photosHasMore}
+            loadingMore={loadingMorePhotos}
+            loadMoreError={photosLoadError}
             isExpired={data.isExpired}
             canUpload={Boolean(!data.isExpired && activePollId)}
             likingPhotoIds={likingPhotoIds}
             onOpenUpload={() => setUploadOpen(true)}
             onSelectPhotoIndex={setLightboxIndex}
             onToggleLike={(photoId) => void handleToggleLike(photoId)}
+            onLoadMore={() => void loadMorePhotos()}
           />
 
           <RoomCommentsSection
             comments={data.comments}
+            totalCount={totalCommentCount}
+            hasMoreOlder={commentsHasMore}
+            loadingOlder={loadingOlderComments}
+            loadOlderError={commentsLoadError}
             isExpired={data.isExpired}
             commentText={commentText}
             postingComment={postingComment}
@@ -348,6 +495,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
             onCommentTextChange={setCommentText}
             onSubmitComment={handleSubmitComment}
             onDeleteComment={(commentId) => void handleDeleteComment(commentId)}
+            onLoadOlder={() => void loadOlderComments()}
           />
         </>
       )}

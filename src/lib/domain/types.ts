@@ -193,6 +193,12 @@ export interface PollDetail {
   isReadOnly: boolean;
 }
 
+export interface PaginatedResult<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export interface TodayPollPayload {
   vietnamDate: string;
   group: Group;
@@ -205,6 +211,12 @@ export interface TodayPollPayload {
   pollDetail: PollDetail | null;
   photos: LunchPhoto[];
   comments: RoomComment[];
+  photosNextCursor?: string | null;
+  photosHasMore?: boolean;
+  totalPhotoCount?: number;
+  commentsNextCursor?: string | null;
+  commentsHasMore?: boolean;
+  totalCommentCount?: number;
 }
 
 export interface PollHistoryItem {

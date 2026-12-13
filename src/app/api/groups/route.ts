@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { clampPageLimit } from "@/lib/domain/pagination";
 import { noStoreJson } from "@/lib/security/http";
 
 const createGroupSchema = z.object({
@@ -36,11 +37,26 @@ function parseOptionalString(raw: FormDataEntryValue | null): string | null {
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const { searchParams } = new URL(req.url);
+    const mode = searchParams.get("mode");
     const repo = getRepository();
-    const groups = await repo.listMyGroups();
-    return noStoreJson({ groups });
+
+    if (mode === "switcher") {
+      const groups = await repo.listMyGroupSwitcher();
+      return noStoreJson({ groups });
+    }
+
+    const cursor = searchParams.get("cursor");
+    const limit = clampPageLimit(searchParams.get("limit"), 12, 30);
+    const page = await repo.listMyGroupsPage({ cursor, limit });
+    return noStoreJson({
+      items: page.items,
+      groups: page.items,
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    });
   } catch (err) {
     return handleApiError(err);
   }

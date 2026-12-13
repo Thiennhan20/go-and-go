@@ -15,11 +15,12 @@ import { ThemeControls } from "@/components/theme/ThemeControls";
 import type { GroupSwitcherItem, Profile } from "@/lib/domain/types";
 import { AccountMenu } from "./AccountMenu";
 import { NavigationIcon } from "./NavigationIcon";
+import { SiteFooter } from "./SiteFooter";
 
 interface AppShellProps {
   groupId: string;
   groupName: string;
-  myGroups: GroupSwitcherItem[];
+  myGroups?: GroupSwitcherItem[];
   profile: Profile | null;
   children: React.ReactNode;
 }
@@ -27,20 +28,46 @@ interface AppShellProps {
 export function AppShell({
   groupId,
   groupName,
-  myGroups,
+  myGroups: initialGroups,
   profile: initialProfile,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(initialProfile);
+  const [myGroups, setMyGroups] = useState<GroupSwitcherItem[]>(initialGroups ?? []);
+  const [switcherLoaded, setSwitcherLoaded] = useState(Boolean(initialGroups && initialGroups.length > 0));
+  const [loadingSwitcher, setLoadingSwitcher] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const roomMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setProfile(initialProfile);
+    if (!initialProfile) {
+      setMyGroups([]);
+      setSwitcherLoaded(false);
+    }
   }, [initialProfile]);
+
+  async function loadSwitcherGroups() {
+    if (!profile || switcherLoaded || loadingSwitcher) return;
+    setLoadingSwitcher(true);
+    try {
+      const res = await fetch("/api/groups?mode=switcher", { cache: "no-store" });
+      if (res.ok) {
+        const json = (await res.json()) as { groups?: GroupSwitcherItem[] };
+        if (Array.isArray(json.groups)) {
+          setMyGroups(json.groups);
+        }
+        setSwitcherLoaded(true);
+      }
+    } catch {
+      // Sẽ thử lại ở lần mở menu tiếp theo
+    } finally {
+      setLoadingSwitcher(false);
+    }
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -81,7 +108,7 @@ export function AppShell({
   ];
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
+    <div className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-0">
       <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95 md:backdrop-blur-sm">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -103,7 +130,13 @@ export function AppShell({
             >
               <button
                 type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  const nextOpen = !menuOpen;
+                  setMenuOpen(nextOpen);
+                  if (nextOpen) {
+                    void loadSwitcherGroups();
+                  }
+                }}
                 aria-expanded={menuOpen}
                 className="flex min-h-11 max-w-[180px] items-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-3 text-left text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] sm:max-w-[250px]"
               >
@@ -121,7 +154,16 @@ export function AppShell({
                     ← Sảnh phòng chờ công khai
                   </Link>
 
-                  {profile && myGroups.length > 0 && (
+                  {profile && loadingSwitcher && (
+                    <>
+                      <div className="my-1.5 border-t border-[var(--border-paper)]" />
+                      <div className="px-2.5 py-2 text-xs text-[var(--ink-muted)]">
+                        Đang tải danh sách phòng…
+                      </div>
+                    </>
+                  )}
+
+                  {profile && !loadingSwitcher && myGroups.length > 0 && (
                     <>
                       <div className="my-1.5 border-t border-[var(--border-paper)]" />
                       <div className="px-2.5 py-1 text-xs font-semibold text-[var(--ink-muted)]">
@@ -188,9 +230,11 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 pt-5 pb-6">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-6">
         <AuthProfileContext.Provider value={setProfile}>{children}</AuthProfileContext.Provider>
       </main>
+
+      <SiteFooter />
 
       <nav
         aria-label="Điều hướng điện thoại"

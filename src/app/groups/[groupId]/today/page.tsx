@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { RoomHubClient } from "@/components/room-hub/RoomHubClient";
+import { RoomHubSkeleton } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +53,11 @@ export async function generateMetadata({
   }
 }
 
+async function TodayDataLoader({ groupId }: { groupId: string }) {
+  const todayData = await getPageRepository().getTodayPoll(groupId);
+  return <RoomHubClient groupId={groupId} initialData={todayData} />;
+}
+
 export default async function GroupTodayPage({
   params,
   searchParams,
@@ -64,7 +71,9 @@ export default async function GroupTodayPage({
     redirect(`/groups/${groupId}/vote?pollId=${encodeURIComponent(pollId)}`);
   }
 
-  const todayData = await getPageRepository().getTodayPoll(groupId);
-
-  return <RoomHubClient groupId={groupId} initialData={todayData} />;
+  return (
+    <Suspense fallback={<RoomHubSkeleton />}>
+      <TodayDataLoader groupId={groupId} />
+    </Suspense>
+  );
 }

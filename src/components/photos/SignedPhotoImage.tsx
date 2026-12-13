@@ -1,7 +1,7 @@
 "use client";
 
 import { ImageOff, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface SignedPhotoImageProps {
   groupId: string;
@@ -20,6 +20,7 @@ export function SignedPhotoImage({
   alt,
   className = "h-48 w-full object-cover",
 }: SignedPhotoImageProps) {
+  const imgRef = useRef<HTMLImageElement>(null);
   const [src, setSrc] = useState(initialUrl);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -28,8 +29,18 @@ export function SignedPhotoImage({
   useEffect(() => {
     setSrc(initialUrl);
     setFailed(false);
-    setLoading(true);
+    const img = imgRef.current;
+    const alreadyReady =
+      Boolean(img) && img!.src === initialUrl && img!.complete && img!.naturalWidth > 0;
+    setLoading(!alreadyReady);
   }, [initialUrl]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoading(false);
+    }
+  }, [src]);
 
   async function handleRetry() {
     setRetrying(true);
@@ -84,6 +95,7 @@ export function SignedPhotoImage({
         />
       )}
       <img
+        ref={imgRef}
         src={src}
         alt={alt}
         loading="lazy"

@@ -1,1 +1,1 @@
-export { PageLoading as default } from "@/components/shell/PageLoading";
+export { RoomHubSkeleton as default } from "@/components/shell/Skeletons";

@@ -2,19 +2,20 @@
 
 import { AlertTriangle, Plus, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
-import { MainShell } from "@/components/shell/MainShell";
+import { useMainProfile } from "@/components/shell/MainProfileContext";
+import { LobbyCardsSkeleton } from "@/components/shell/Skeletons";
+import { trackEvent } from "@/lib/analytics/client";
 import {
   consumePendingAuthAction,
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
-import { trackEvent } from "@/lib/analytics/client";
+import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import type {
   LobbyRoomCard as LobbyRoomCardData,
-  Profile,
   RoomVisibility,
   SessionType,
 } from "@/lib/domain/types";
@@ -23,25 +24,61 @@ import { LobbyRoomCard } from "./LobbyRoomCard";
 
 interface LobbyClientProps {
   initialRooms: LobbyRoomCardData[];
-  initialProfile: Profile | null;
+  initialNextCursor: string | null;
+  initialHasMore: boolean;
   supabaseConfigured: boolean;
   r2Configured: boolean;
 }
 
+const DEFAULT_FILTER_SIG = JSON.stringify({
+  q: "",
+  session: "all",
+  visibility: "all",
+  showExpired: false,
+});
+
+function buildLobbyUrl(params: {
+  cursor?: string | null;
+  q: string;
+  session: SessionType | "all";
+  visibility: RoomVisibility | "all";
+  showExpired: boolean;
+  includeProfile?: boolean;
+}): string {
+  const sp = new URLSearchParams();
+  sp.set("limit", "8");
+  sp.set("includeProfile", params.includeProfile ? "1" : "0");
+  if (params.cursor) sp.set("cursor", params.cursor);
+  if (params.q) sp.set("q", params.q);
+  if (params.session !== "all") sp.set("session", params.session);
+  if (params.visibility !== "all") sp.set("visibility", params.visibility);
+  if (params.showExpired) sp.set("showExpired", "1");
+  return `/api/rooms?${sp.toString()}`;
+}
+
 export function LobbyClient({
   initialRooms,
-  initialProfile,
+  initialNextCursor,
+  initialHasMore,
   supabaseConfigured,
   r2Configured,
 }: LobbyClientProps) {
   const router = useRouter();
+  const { profile, setProfile } = useMainProfile();
+
   const [rooms, setRooms] = useState<LobbyRoomCardData[]>(initialRooms);
-  const [profile, setProfile] = useState<Profile | null>(initialProfile);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
 
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [sessionFilter, setSessionFilter] = useState<SessionType | "all">("all");
   const [visibilityFilter, setVisibilityFilter] = useState<RoomVisibility | "all">("all");
   const [showExpired, setShowExpired] = useState(false);
+
+  const [loadingFilters, setLoadingFilters] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
   const [authOpen, setAuthOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
@@ -50,16 +87,151 @@ export function LobbyClient({
   const [createOpen, setCreateOpen] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const resumedRef = useRef(false);
 
-  async function refreshRooms() {
-    const res = await fetch("/api/rooms", { cache: "no-store" });
-    if (res.ok) {
-      const json = (await res.json()) as { rooms?: LobbyRoomCardData[]; profile?: Profile | null };
-      if (json.rooms) setRooms(json.rooms);
-      if (json.profile !== undefined) setProfile(json.profile);
+  const resumedRef = useRef(false);
+  const prevFilterSigRef = useRef(DEFAULT_FILTER_SIG);
+  const filterAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const filterSig = JSON.stringify({
+    q: debouncedQuery.trim(),
+    session: sessionFilter,
+    visibility: visibilityFilter,
+    showExpired,
+  });
+
+  const fetchFilteredFirstPage = useCallback(
+    async (opts: { includeProfile?: boolean } = {}) => {
+      filterAbortRef.current?.abort();
+      const controller = new AbortController();
+      filterAbortRef.current = controller;
+
+      setLoadingFilters(true);
+      setLoadMoreError(null);
+      try {
+        const res = await fetch(
+          buildLobbyUrl({
+            q: debouncedQuery.trim(),
+            session: sessionFilter,
+            visibility: visibilityFilter,
+            showExpired,
+            includeProfile: opts.includeProfile,
+          }),
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          items?: LobbyRoomCardData[];
+          rooms?: LobbyRoomCardData[];
+          nextCursor?: string | null;
+          hasMore?: boolean;
+        };
+        const nextItems = json.items ?? json.rooms ?? [];
+        setRooms(nextItems);
+        setNextCursor(json.nextCursor ?? null);
+        setHasMore(Boolean(json.hasMore));
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      } finally {
+        if (filterAbortRef.current === controller) {
+          setLoadingFilters(false);
+        }
+      }
+    },
+    [debouncedQuery, sessionFilter, visibilityFilter, showExpired],
+  );
+
+  useEffect(() => {
+    if (filterSig === DEFAULT_FILTER_SIG) {
+      setRooms(initialRooms);
+      setNextCursor(initialNextCursor);
+      setHasMore(initialHasMore);
     }
-  }
+  }, [initialRooms, initialNextCursor, initialHasMore, filterSig]);
+
+  useEffect(() => {
+    if (filterSig === prevFilterSigRef.current) return;
+    prevFilterSigRef.current = filterSig;
+    void fetchFilteredFirstPage();
+  }, [filterSig, fetchFilteredFirstPage]);
+
+  useEffect(() => {
+    return () => filterAbortRef.current?.abort();
+  }, []);
+
+  const loadMoreRooms = useCallback(async () => {
+    if (!hasMore || !nextCursor || loadingMore || loadingFilters) return;
+    const cursorSnapshot = nextCursor;
+    const activeSig = filterSig;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const res = await fetch(
+        buildLobbyUrl({
+          cursor: cursorSnapshot,
+          q: debouncedQuery.trim(),
+          session: sessionFilter,
+          visibility: visibilityFilter,
+          showExpired,
+          includeProfile: false,
+        }),
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setLoadMoreError("Không thể tải thêm phòng. Bấm để thử lại.");
+        return;
+      }
+      const json = (await res.json()) as {
+        items?: LobbyRoomCardData[];
+        rooms?: LobbyRoomCardData[];
+        nextCursor?: string | null;
+        hasMore?: boolean;
+      };
+      if (prevFilterSigRef.current !== activeSig) return;
+      const incoming = json.items ?? json.rooms ?? [];
+      setRooms((prev) => {
+        const seen = new Set(prev.map((r) => r.group.id));
+        const merged = [...prev];
+        for (const item of incoming) {
+          if (!seen.has(item.group.id)) {
+            seen.add(item.group.id);
+            merged.push(item);
+          }
+        }
+        return merged;
+      });
+      setNextCursor(json.nextCursor ?? null);
+      setHasMore(Boolean(json.hasMore));
+    } catch {
+      setLoadMoreError("Mất kết nối khi tải thêm phòng.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [
+    hasMore,
+    nextCursor,
+    loadingMore,
+    loadingFilters,
+    filterSig,
+    debouncedQuery,
+    sessionFilter,
+    visibilityFilter,
+    showExpired,
+  ]);
+
+  const sentinelRef = useInfiniteScroll({
+    hasMore,
+    loading: loadingMore || loadingFilters,
+    onLoadMore: () => {
+      void loadMoreRooms();
+    },
+  });
 
   const executeJoin = useCallback(
     async (groupId: string) => {
@@ -125,22 +297,8 @@ export function LobbyClient({
     setCreateOpen(true);
   }
 
-  const filteredRooms = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return rooms.filter((r) => {
-      if (!showExpired && r.isExpired) return false;
-      if (sessionFilter !== "all" && r.group.sessionType !== sessionFilter) return false;
-      if (visibilityFilter !== "all" && r.group.visibility !== visibilityFilter) return false;
-      if (q) {
-        const hay = `${r.group.name} ${r.group.description || ""} ${r.group.meetingLabel || ""} ${r.creatorName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [rooms, showExpired, sessionFilter, visibilityFilter, query]);
-
   return (
-    <MainShell profile={profile} onProfileChanged={setProfile}>
+    <>
       <div className="space-y-5">
         {(!supabaseConfigured || !r2Configured) && (
           <div
@@ -203,12 +361,14 @@ export function LobbyClient({
           </div>
         )}
 
-        {filteredRooms.length === 0 ? (
+        {loadingFilters ? (
+          <LobbyCardsSkeleton count={4} />
+        ) : rooms.length === 0 ? (
           <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
             <Sparkles className="mx-auto h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
-            <h2 className="text-lg font-bold">Chưa có phòng nào đang mở</h2>
+            <h2 className="text-lg font-bold">Chưa có phòng nào phù hợp</h2>
             <p className="text-sm text-[var(--ink-secondary)]">
-              Hãy mở phòng 24 giờ đầu tiên để rủ bạn bè đi ăn, uống cà phê hoặc tụ tập cuối ngày.
+              Hãy thử đổi bộ lọc hoặc mở phòng 24 giờ để rủ bạn bè đi ăn, uống cà phê hoặc tụ tập cuối ngày.
             </p>
             <button
               type="button"
@@ -220,17 +380,51 @@ export function LobbyClient({
             </button>
           </section>
         ) : (
-          <ul className="grid gap-4 sm:grid-cols-2">
-            {filteredRooms.map((room, idx) => (
-              <LobbyRoomCard
-                key={room.group.id}
-                room={room}
-                index={idx}
-                joiningId={joiningId}
-                onJoinClick={handleJoinClick}
-              />
-            ))}
-          </ul>
+          <div className="space-y-4">
+            <ul className="grid gap-4 sm:grid-cols-2">
+              {rooms.map((room, idx) => (
+                <LobbyRoomCard
+                  key={room.group.id}
+                  room={room}
+                  index={idx}
+                  joiningId={joiningId}
+                  onJoinClick={handleJoinClick}
+                />
+              ))}
+            </ul>
+
+            {loadingMore && <LobbyCardsSkeleton count={2} />}
+
+            {loadMoreError && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => void loadMoreRooms()}
+                  className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  {loadMoreError}
+                </button>
+              </div>
+            )}
+
+            {hasMore && !loadingMore && !loadMoreError && (
+              <div ref={sentinelRef} className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => void loadMoreRooms()}
+                  className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  Xem thêm phòng
+                </button>
+              </div>
+            )}
+
+            {!hasMore && (
+              <p className="pt-1 text-center text-xs text-[var(--ink-muted)]">
+                Đã hiển thị hết các phòng hiện có.
+              </p>
+            )}
+          </div>
         )}
       </div>
 
@@ -264,9 +458,9 @@ export function LobbyClient({
             await executeJoin(action.groupId);
           } else if (action?.type === "create") {
             setCreateOpen(true);
-            await refreshRooms();
+            await fetchFilteredFirstPage();
           } else {
-            await refreshRooms();
+            await fetchFilteredFirstPage();
           }
         }}
       />
@@ -278,6 +472,6 @@ export function LobbyClient({
           router.push(`/groups/${group.id}/today`);
         }}
       />
-    </MainShell>
+    </>
   );
 }

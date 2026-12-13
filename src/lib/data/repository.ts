@@ -11,6 +11,7 @@ import type {
   LobbyRoomCard,
   LunchPhoto,
   MealAlbumGroup,
+  PaginatedResult,
   PlaceCategory,
   PlaceSource,
   PlaceVisit,
@@ -138,6 +139,25 @@ export interface CommitDirectPhotoInput {
   locationLng?: number | null;
 }
 
+export interface ListLobbyRoomsOptions {
+  cursor?: string | null;
+  limit?: number;
+  q?: string | null;
+  session?: SessionType | "all";
+  visibility?: RoomVisibility | "all";
+  showExpired?: boolean;
+}
+
+export interface CursorPageOptions {
+  cursor?: string | null;
+  limit?: number;
+}
+
+export interface RoomCommentsPageOptions {
+  before?: string | null;
+  limit?: number;
+}
+
 export interface DataRepository {
   requestOtp(email: string, nextPath?: string): Promise<RequestOtpResult>;
   verifyOtp(email: string, token: string): Promise<VerifyOtpResult>;
@@ -159,8 +179,11 @@ export interface DataRepository {
   joinPublicGroup(groupId: string): Promise<{ groupId: string }>;
 
   listLobbyRooms(): Promise<LobbyRoomCard[]>;
+  listLobbyRoomsPage(options?: ListLobbyRoomsOptions): Promise<PaginatedResult<LobbyRoomCard>>;
   listPublicPhotoFeed(): Promise<PublicPhotoFeedItem[]>;
+  listPublicPhotoFeedPage(options?: CursorPageOptions): Promise<PaginatedResult<PublicPhotoFeedItem>>;
   listMyGroups(): Promise<GroupSummary[]>;
+  listMyGroupsPage(options?: CursorPageOptions): Promise<PaginatedResult<GroupSummary>>;
   listMyGroupSwitcher(): Promise<GroupSwitcherItem[]>;
   verifyPlacesAccess(groupId: string): Promise<{ userId: string }>;
   getGroupHeader(groupId: string): Promise<Pick<Group, "name" | "description">>;
@@ -192,6 +215,7 @@ export interface DataRepository {
   confirmVisit(groupId: string, pollId: string): Promise<PlaceVisit>;
 
   listPhotoAlbum(groupId: string): Promise<MealAlbumGroup[]>;
+  listRoomPhotosPage(groupId: string, options?: CursorPageOptions): Promise<PaginatedResult<LunchPhoto>>;
   createDirectPhotoUploadTicket(
     groupId: string,
     pollId: string,
@@ -215,6 +239,10 @@ export interface DataRepository {
     photoId: string,
   ): Promise<{ liked: boolean; likeCount: number }>;
   listRoomComments(groupId: string): Promise<RoomComment[]>;
+  listRoomCommentsPage(
+    groupId: string,
+    options?: RoomCommentsPageOptions,
+  ): Promise<PaginatedResult<RoomComment>>;
   addRoomComment(groupId: string, content: string): Promise<RoomComment>;
   deleteRoomComment(groupId: string, commentId: string): Promise<void>;
 }

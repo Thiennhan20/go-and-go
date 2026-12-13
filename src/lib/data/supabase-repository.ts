@@ -1,5 +1,10 @@
 import { cache } from "react";
-import type { DataRepository } from "./repository";
+import type {
+  CursorPageOptions,
+  DataRepository,
+  ListLobbyRoomsOptions,
+  RoomCommentsPageOptions,
+} from "./repository";
 import * as authOps from "./supabase/auth";
 import { SupabaseRepoContext } from "./supabase/context";
 import * as placeOps from "./supabase/places";
@@ -80,8 +85,16 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.listLobbyRooms(this.ctx);
   }
 
+  listLobbyRoomsPage(options?: ListLobbyRoomsOptions) {
+    return roomOps.listLobbyRoomsPage(this.ctx, options);
+  }
+
   listPublicPhotoFeed() {
     return roomOps.listPublicPhotoFeed(this.ctx);
+  }
+
+  listPublicPhotoFeedPage(options?: CursorPageOptions) {
+    return roomOps.listPublicPhotoFeedPage(this.ctx, options);
   }
 
   listMyGroupSwitcher() {
@@ -90,6 +103,10 @@ export class SupabaseRepository implements DataRepository {
 
   listMyGroups() {
     return roomOps.listMyGroups(this.ctx);
+  }
+
+  listMyGroupsPage(options?: CursorPageOptions) {
+    return roomOps.listMyGroupsPage(this.ctx, options);
   }
 
   verifyPlacesAccess(groupId: string) {
@@ -166,6 +183,10 @@ export class SupabaseRepository implements DataRepository {
     return socialOps.listPhotoAlbum(this.ctx, groupId);
   }
 
+  listRoomPhotosPage(groupId: string, options?: CursorPageOptions) {
+    return socialOps.listRoomPhotosPage(this.ctx, groupId, options);
+  }
+
   createDirectPhotoUploadTicket(
     groupId: string,
     pollId: string,
@@ -204,6 +225,10 @@ export class SupabaseRepository implements DataRepository {
 
   listRoomComments(groupId: string) {
     return socialOps.listRoomComments(this.ctx, groupId);
+  }
+
+  listRoomCommentsPage(groupId: string, options?: RoomCommentsPageOptions) {
+    return socialOps.listRoomCommentsPage(this.ctx, groupId, options);
   }
 
   addRoomComment(groupId: string, content: string) {
