@@ -8,6 +8,7 @@ import {
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
 import { isRoomExpired } from "../../domain/session-types";
 import type { LunchPhoto, MealAlbumGroup, RoomComment } from "../../domain/types";
+import { invalidatePublicCaches } from "../../redis/app-cache";
 import {
   buildPostPhotoObjectKey,
   buildPostThumbObjectKey,
@@ -403,14 +404,10 @@ export async function commitDirectLunchPhoto(
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
-  const signed = await signR2Photos(
-    supabase,
-    [row],
-    profileMap,
-    userId,
-    role === "owner",
-    [],
-  );
+  const [signed] = await Promise.all([
+    signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+  ]);
   return signed[0];
 }
 
@@ -476,14 +473,10 @@ export async function uploadLunchPhoto(
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
-  const signed = await signR2Photos(
-    supabase,
-    [row],
-    profileMap,
-    userId,
-    role === "owner",
-    [],
-  );
+  const [signed] = await Promise.all([
+    signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+  ]);
   return signed[0];
 }
 
@@ -541,6 +534,7 @@ export async function deleteLunchPhoto(
     photoRow.thumbnail_storage_path
       ? deleteObjectFromR2(photoRow.thumbnail_storage_path).catch(() => {})
       : Promise.resolve(),
+    invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
 }
 
@@ -600,10 +594,13 @@ export async function togglePhotoLike(
     liked = true;
   }
 
-  const { count } = await supabase
-    .from("photo_likes")
-    .select("*", { count: "exact", head: true })
-    .eq("photo_id", photoId);
+  const [{ count }] = await Promise.all([
+    supabase
+      .from("photo_likes")
+      .select("*", { count: "exact", head: true })
+      .eq("photo_id", photoId),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+  ]);
 
   return { liked, likeCount: count ?? 0 };
 }
@@ -677,7 +674,10 @@ export async function addRoomComment(
 
   if (error) throw mapRpcError(error);
   const row = data as DbCommentRow;
-  const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
+  const [profileMap] = await Promise.all([
+    ctx.fetchProfileMetaMap(supabase, [userId]),
+    invalidatePublicCaches({ lobby: true }),
+  ]);
   const meta = profileMap.get(userId);
 
   return {
@@ -715,5 +715,6 @@ export async function deleteRoomComment(
     .eq("id", commentId)
     .eq("group_id", groupId);
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true });
 }
 

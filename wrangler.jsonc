@@ -21,7 +21,8 @@
     "NEXT_PUBLIC_SITE_URL": "https://thiennhan.cv",
     "NEXT_PUBLIC_SUPABASE_URL": "https://xwqwpshrldzhnwwadytb.supabase.co",
     "R2_ACCOUNT_ID": "edec42259af3e7651dab57f3f9d2890d",
-    "R2_BUCKET_NAME": "go-and-go-media"
+    "R2_BUCKET_NAME": "go-and-go-media",
+    "UPSTASH_REDIS_REST_URL": "https://suitable-condor-199370.upstash.io"
   }
 }
 

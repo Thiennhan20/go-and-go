@@ -17,6 +17,16 @@ import type {
   SessionType,
 } from "../../domain/types";
 import { isSupabaseConfigured } from "../../env";
+import {
+  type CachedLobbyBasePayload,
+  type CachedLobbyPollSummary,
+  type CachedLobbyStats,
+  getCachedLobbyBase,
+  getCachedUserPhotoFeed,
+  invalidatePublicCaches,
+  setCachedLobbyBase,
+  setCachedUserPhotoFeed,
+} from "../../redis/app-cache";
 import { buildCoverObjectKey, deleteObjectFromR2, uploadBufferToR2 } from "../../storage/r2";
 import { createSupabaseServerClient } from "../../supabase/server";
 import { AppError, type CreateGroupInput, type UpdateGroupInput } from "../repository";
@@ -60,6 +70,7 @@ export async function joinGroupByInvite(
     p_token: token,
   });
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true, feed: true });
   return { groupId: data as string };
 }
 
@@ -72,70 +83,53 @@ export async function joinPublicGroup(
     p_group_id: groupId,
   });
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true, feed: true });
   return { groupId: data as string };
 }
 
-export async function listLobbyRooms(ctx: SupabaseRepoContext): Promise<LobbyRoomCard[]> {
-  if (!isSupabaseConfigured()) return [];
-  const supabase = await ctx.getServerClient();
-  const [{ user }, { data: groupsData, error }] = await Promise.all([
-    ctx.readAuthContext(),
-    supabase
-      .from("groups")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(30),
-  ]);
+async function fetchLobbyBaseData(
+  ctx: SupabaseRepoContext,
+  supabase: Awaited<ReturnType<typeof ctx.getServerClient>>,
+): Promise<CachedLobbyBasePayload> {
+  const { data: groupsData, error } = await supabase
+    .from("groups")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(30);
 
   if (error) throw mapRpcError(error);
   const rawGroups = ((groupsData ?? []) as DbGroupRow[]).map((r) => mapGroup(r));
-  if (rawGroups.length === 0) return [];
+  if (rawGroups.length === 0) {
+    return { groups: [], creators: [], latestPolls: [], stats: [] };
+  }
 
   const groupIds = rawGroups.map((group) => group.id);
   const creatorIds = rawGroups.map((group) => group.createdBy);
 
-  const [
-    groups,
-    profileMap,
-    { data: myMemberships },
-    { data: pollsData },
-    { data: statsData, error: statsErr },
-  ] = await Promise.all([
-    Promise.all(rawGroups.map((group) => signGroupCover(group))),
-    ctx.fetchProfileMetaMap(supabase, creatorIds),
-    user
-      ? supabase
-          .from("group_members")
-          .select("group_id, role")
-          .eq("user_id", user.id)
-          .in("group_id", groupIds)
-      : Promise.resolve({ data: [] as Array<{ group_id: string; role: string }> }),
-    supabase
-      .from("daily_polls")
-      .select("group_id, status, expires_at, created_at")
-      .in("group_id", groupIds)
-      .order("created_at", { ascending: false }),
-    supabase.rpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
-  ]);
+  const [groups, profileMap, { data: pollsData }, { data: statsData, error: statsErr }] =
+    await Promise.all([
+      Promise.all(rawGroups.map((group) => signGroupCover(group))),
+      ctx.fetchProfileMetaMap(supabase, creatorIds),
+      supabase
+        .from("daily_polls")
+        .select("group_id, status, expires_at, created_at")
+        .in("group_id", groupIds)
+        .order("created_at", { ascending: false }),
+      supabase.rpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
+    ]);
 
-  const myRoleByGroup = new Map<string, GroupRole>();
-  for (const m of myMemberships ?? []) {
-    myRoleByGroup.set(m.group_id as string, m.role as GroupRole);
-  }
-
-  const latestPollByGroup = new Map<string, Pick<DbPollRow, "status" | "expires_at">>();
+  const latestPolls: Array<[string, CachedLobbyPollSummary]> = [];
+  const seenPollGroups = new Set<string>();
   for (const p of (pollsData ?? []) as Array<
     Pick<DbPollRow, "group_id" | "status" | "expires_at">
   >) {
-    if (!latestPollByGroup.has(p.group_id)) {
-      latestPollByGroup.set(p.group_id, p);
+    if (!seenPollGroups.has(p.group_id)) {
+      seenPollGroups.add(p.group_id);
+      latestPolls.push([p.group_id, { status: p.status, expiresAt: p.expires_at ?? null }]);
     }
   }
 
-  const statsMap = new Map<
-    string,
-    { memberCount: number; photoCount: number; likeCount: number; commentCount: number }
-  >();
+  const stats: Array<[string, CachedLobbyStats]> = [];
   if (!statsErr && Array.isArray(statsData)) {
     for (const row of statsData as Array<{
       group_id: string;
@@ -144,16 +138,60 @@ export async function listLobbyRooms(ctx: SupabaseRepoContext): Promise<LobbyRoo
       like_count: number | string;
       comment_count: number | string;
     }>) {
-      statsMap.set(row.group_id, {
-        memberCount: Number(row.member_count ?? 0),
-        photoCount: Number(row.photo_count ?? 0),
-        likeCount: Number(row.like_count ?? 0),
-        commentCount: Number(row.comment_count ?? 0),
-      });
+      stats.push([
+        row.group_id,
+        {
+          memberCount: Number(row.member_count ?? 0),
+          photoCount: Number(row.photo_count ?? 0),
+          likeCount: Number(row.like_count ?? 0),
+          commentCount: Number(row.comment_count ?? 0),
+        },
+      ]);
     }
   }
 
-  const cards: LobbyRoomCard[] = groups.map((group) => {
+  return {
+    groups,
+    creators: Array.from(profileMap.entries()),
+    latestPolls,
+    stats,
+  };
+}
+
+export async function listLobbyRooms(ctx: SupabaseRepoContext): Promise<LobbyRoomCard[]> {
+  if (!isSupabaseConfigured()) return [];
+  const [{ supabase, user }, cachedBase] = await Promise.all([
+    ctx.readAuthContext(),
+    getCachedLobbyBase(),
+  ]);
+
+  let base = cachedBase;
+  if (!base) {
+    base = await fetchLobbyBaseData(ctx, supabase);
+    await setCachedLobbyBase(base);
+  }
+
+  if (base.groups.length === 0) return [];
+
+  const groupIds = base.groups.map((group) => group.id);
+  const { data: myMemberships } = user
+    ? await supabase
+        .from("group_members")
+        .select("group_id, role")
+        .eq("user_id", user.id)
+        .in("group_id", groupIds)
+    : { data: [] as Array<{ group_id: string; role: string }> };
+
+  const myRoleByGroup = new Map<string, GroupRole>();
+  for (const m of myMemberships ?? []) {
+    myRoleByGroup.set(m.group_id as string, m.role as GroupRole);
+  }
+
+  const profileMap = new Map(base.creators);
+  const latestPollByGroup = new Map(base.latestPolls);
+  const statsMap = new Map(base.stats);
+
+  const cards: LobbyRoomCard[] = base.groups.map((group) => {
     const myRole = myRoleByGroup.get(group.id) ?? null;
     const isMember = myRole !== null;
     const expired = isRoomExpired(group.expiresAt);
@@ -184,8 +222,8 @@ export async function listLobbyRooms(ctx: SupabaseRepoContext): Promise<LobbyRoo
     const latestPoll = latestPollByGroup.get(group.id) ?? null;
     const activeStatus = latestPoll
       ? latestPoll.status === "open" &&
-        latestPoll.expires_at &&
-        isRoomExpired(latestPoll.expires_at)
+        latestPoll.expiresAt &&
+        isRoomExpired(latestPoll.expiresAt)
         ? "expired"
         : latestPoll.status
       : "none";
@@ -221,6 +259,9 @@ export async function listPublicPhotoFeed(
   const { supabase, user } = await ctx.readAuthContext();
   if (!user) return [];
 
+  const cachedFeed = await getCachedUserPhotoFeed(user.id);
+  if (cachedFeed) return cachedFeed;
+
   const { data: memberships } = await supabase
     .from("group_members")
     .select("group_id")
@@ -229,7 +270,10 @@ export async function listPublicPhotoFeed(
   const joinedIds = Array.from(
     new Set((memberships ?? []).map((m) => m.group_id as string).filter(Boolean)),
   );
-  if (joinedIds.length === 0) return [];
+  if (joinedIds.length === 0) {
+    await setCachedUserPhotoFeed(user.id, []);
+    return [];
+  }
 
   const { data: publicGroupsData } = await supabase
     .from("groups")
@@ -242,7 +286,10 @@ export async function listPublicPhotoFeed(
     name: string;
     session_type: SessionType;
   }>;
-  if (groups.length === 0) return [];
+  if (groups.length === 0) {
+    await setCachedUserPhotoFeed(user.id, []);
+    return [];
+  }
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   const { data: photosData } = await supabase
@@ -253,13 +300,16 @@ export async function listPublicPhotoFeed(
     .limit(60);
 
   const rows = (photosData ?? []) as DbPhotoRow[];
-  if (rows.length === 0) return [];
+  if (rows.length === 0) {
+    await setCachedUserPhotoFeed(user.id, []);
+    return [];
+  }
 
   const uploaderIds = rows.map((r) => r.uploaded_by);
   const profileMap = await ctx.fetchProfileMetaMap(supabase, uploaderIds);
 
   const signed = await signR2Photos(supabase, rows, profileMap, user.id, false);
-  return signed.map((photo) => {
+  const feedItems = signed.map((photo) => {
     const grp = groupMap.get(photo.groupId)!;
     return {
       photo,
@@ -269,6 +319,9 @@ export async function listPublicPhotoFeed(
       pollDate: getVietnamDateString(new Date(photo.createdAt)),
     };
   });
+
+  await setCachedUserPhotoFeed(user.id, feedItems);
+  return feedItems;
 }
 
 export async function listMyGroupSwitcher(
@@ -389,6 +442,7 @@ export async function createGroup(
     throw uploadOutcome.reason;
   }
 
+  await invalidatePublicCaches({ lobby: true });
   return signGroupCover(mapGroup(createdRow));
 }
 
@@ -583,6 +637,7 @@ export async function updateGroup(
     .select("*")
     .single();
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true, feed: true });
   return signGroupCover(mapGroup(data as DbGroupRow));
 }
 
@@ -654,5 +709,6 @@ export async function removeMember(
     .eq("group_id", groupId)
     .eq("user_id", targetUserId);
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true, feed: true });
 }
 

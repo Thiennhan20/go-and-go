@@ -23,8 +23,10 @@ export async function POST(req: Request) {
     const repo = getRepository();
     const { userId } = await repo.verifyPlacesAccess(input.groupId);
 
-    const userLimit = checkSlidingRateLimit(`places:user:${userId}`, 15, 60_000);
-    const groupLimit = checkSlidingRateLimit(`places:group:${input.groupId}`, 40, 60_000);
+    const [userLimit, groupLimit] = await Promise.all([
+      checkSlidingRateLimit(`places:user:${userId}`, 15, 60_000),
+      checkSlidingRateLimit(`places:group:${input.groupId}`, 40, 60_000),
+    ]);
     if (!userLimit.allowed || !groupLimit.allowed) {
       const retryAfter = Math.max(userLimit.retryAfterSeconds, groupLimit.retryAfterSeconds);
       return NextResponse.json(

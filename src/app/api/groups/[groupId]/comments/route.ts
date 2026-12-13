@@ -32,7 +32,7 @@ export async function POST(
   try {
     const { groupId } = await context.params;
     const ip = getClientIp(req);
-    const limit = checkSlidingRateLimit(`room:comment:${ip}:${groupId}`, 30, 60_000);
+    const limit = await checkSlidingRateLimit(`room:comment:${ip}:${groupId}`, 30, 60_000);
     if (!limit.allowed) {
       return noStoreJson(
         {

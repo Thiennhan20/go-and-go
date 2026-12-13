@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   const safeNext = sanitizeInternalNextPath(requestUrl.searchParams.get("next"));
 
   const ip = getClientIp(request);
-  const limit = checkSlidingRateLimit(`auth:oauth:ip:${ip}`, 20, 15 * 60_000);
+  const limit = await checkSlidingRateLimit(`auth:oauth:ip:${ip}`, 20, 15 * 60_000);
   if (!limit.allowed) {
     return redirectNoStore(
       `${origin}/login?next=${encodeURIComponent(safeNext)}&auth_error=oauth_failed`,

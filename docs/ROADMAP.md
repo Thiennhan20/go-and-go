@@ -26,13 +26,14 @@
 
 ## Giai đoạn 2 — Làm tiếp theo khi mở rộng user: Rate limit phân tán, Cache & Giám sát
 
-**Trạng thái tổng quan:** ⏳ CHƯA BẮT ĐẦU (`0/2` hạng mục)
+**Trạng thái tổng quan:** Đang triển khai (`2.1` đã xong code & gắn key Upstash, chờ push deploy; `2.2` chưa làm)
 
-### 2.1. Upstash Redis (Rate limit toàn cầu + Cache) — ⏳ CHƯA LÀM
-- *Kiểm tra code hiện tại:* [src/lib/domain/rate-limit.ts](../src/lib/domain/rate-limit.ts) đang lưu `Map` trong RAM từng Cloudflare Worker isolate, nên khi traffic tăng qua nhiều edge location sẽ không cộng dồn chính xác.
-- [ ] Tạo database Upstash Redis (Free tier, chọn vùng gần Singapore/APAC) và cài `@upstash/redis` (REST HTTP, chạy chuẩn Cloudflare Workers).
-- [ ] Thay/nâng cấp `checkSlidingRateLimit` dùng Upstash Redis cho các route nhạy cảm (`/api/auth/*`, `/api/places/search`, tạo phòng/upload).
-- [ ] Thêm lớp cache nhẹ trên Redis (sảnh phòng công khai, feed ảnh hoặc token/metadata hay đọc lặp).
+### 2.1. Upstash Redis (Rate limit toàn cầu + Cache) — ✅ ĐÃ XONG CODE & GẮN KEY
+- *Kiểm tra code hiện tại:* Đã cài `@upstash/redis` ([src/lib/redis/client.ts](../src/lib/redis/client.ts), [src/lib/redis/app-cache.ts](../src/lib/redis/app-cache.ts)) và nâng cấp [src/lib/domain/rate-limit.ts](../src/lib/domain/rate-limit.ts) dùng Lua sliding window toàn cầu (tự fallback về RAM khi chưa gắn key).
+- [x] Cài `@upstash/redis` (`@upstash/redis/cloudflare` chạy chuẩn Node.js & Cloudflare Workers, timeout `1200ms`).
+- [x] Nâng cấp `checkSlidingRateLimit` dùng Upstash Redis cho toàn bộ 12 API route nhạy cảm (`/api/auth/*`, `/api/places/search`, bình luận, thả tim).
+- [x] Thêm cache Redis an toàn theo quyền riêng tư cho sảnh phòng ([listLobbyRooms](../src/lib/data/supabase/rooms.ts)), feed ảnh theo user ([listPublicPhotoFeed](../src/lib/data/supabase/rooms.ts)) và chi tiết Google Places ([getPlaceDetailsBatch](../src/lib/google/places-server.ts)), tự xóa/tăng version cache khi có thay đổi.
+- [x] **Thao tác trên Upstash & Cloudflare:** Đã tạo Redis Database trên Upstash (`suitable-condor-199370.upstash.io`), nạp `UPSTASH_REDIS_REST_URL` (đồng bộ vào [wrangler.jsonc](../wrangler.jsonc)) + `UPSTASH_REDIS_REST_TOKEN` (Secret) trên Cloudflare Workers (`go-and-go`).
 
 ### 2.2. UptimeRobot & PostHog (Giám sát & Đo lường hành vi) — ⏳ CHƯA LÀM
 - *Kiểm tra code hiện tại:* Chưa có cấu hình monitoring hay product analytics trong repo.

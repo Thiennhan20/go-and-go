@@ -9,6 +9,7 @@ import type {
   PlacesSearchResponse,
 } from "../domain/types";
 import { hasGooglePlacesKey } from "../env";
+import { redisMGetJson, redisSetManyJson } from "../redis/client";
 
 const PLACES_BASE_URL = "https://places.googleapis.com/v1";
 
@@ -56,6 +57,11 @@ export interface HydratedGoogleDetails {
 }
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const REDIS_DETAILS_TTL_SECONDS = 30 * 60;
+
+function buildPlaceDetailCacheKey(placeId: string): string {
+  return `cache:places:detail:v1:${placeId}`;
+}
 
 const globalForPlacesCache = globalThis as unknown as {
   __tddGooglePlacesCache?: Map<
@@ -295,22 +301,42 @@ export async function getPlaceDetailsBatch(
 
   const cache = getDetailsCache();
   const now = Date.now();
-  const missingIds: string[] = [];
+  const ramMissingIds: string[] = [];
 
   for (const id of uniqueIds) {
     const cached = cache.get(id);
     if (cached && cached.expiresAt > now) {
       result.set(id, cached.details);
     } else {
-      missingIds.push(id);
+      ramMissingIds.push(id);
     }
   }
+
+  if (ramMissingIds.length === 0) {
+    return result;
+  }
+
+  const redisCachedValues = await redisMGetJson<HydratedGoogleDetails>(
+    ramMissingIds.map(buildPlaceDetailCacheKey),
+  );
+  const missingIds: string[] = [];
+  ramMissingIds.forEach((id, index) => {
+    const hit = redisCachedValues[index];
+    if (hit && hit.googlePlaceId && hit.name) {
+      cache.set(id, { expiresAt: now + CACHE_TTL_MS, details: hit });
+      result.set(id, hit);
+    } else {
+      missingIds.push(id);
+    }
+  });
 
   if (missingIds.length === 0) {
     return result;
   }
 
   const apiKey = process.env.GOOGLE_PLACES_API_KEY!;
+  const fetchedForRedis: Array<{ key: string; value: HydratedGoogleDetails; ttlSeconds: number }> =
+    [];
   await Promise.all(
     missingIds.map(async (placeId) => {
       try {
@@ -340,11 +366,20 @@ export async function getPlaceDetailsBatch(
         };
         cache.set(placeId, { expiresAt: now + CACHE_TTL_MS, details });
         result.set(placeId, details);
+        fetchedForRedis.push({
+          key: buildPlaceDetailCacheKey(placeId),
+          value: details,
+          ttlSeconds: REDIS_DETAILS_TTL_SECONDS,
+        });
       } catch {
         // Bỏ qua lỗi mạng tạm thời, giao diện sẽ hiển thị fallback an toàn với Place ID
       }
     }),
   );
+
+  if (fetchedForRedis.length > 0) {
+    await redisSetManyJson(fetchedForRedis);
+  }
 
   return result;
 }

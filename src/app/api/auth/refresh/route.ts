@@ -5,7 +5,7 @@ import { getClientIp, noStoreJson } from "@/lib/security/http";
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const ipLimit = checkSlidingRateLimit(`auth:refresh:ip:${ip}`, 30, 15 * 60_000);
+    const ipLimit = await checkSlidingRateLimit(`auth:refresh:ip:${ip}`, 30, 15 * 60_000);
     if (!ipLimit.allowed) {
       return noStoreJson(
         {

@@ -11,6 +11,7 @@ import type {
   RoomComment,
   TodayPollPayload,
 } from "../../domain/types";
+import { invalidatePublicCaches } from "../../redis/app-cache";
 import { AppError, type CreatePlaceInput } from "../repository";
 import type { SupabaseRepoContext, SupabaseServerClient } from "./context";
 import {
@@ -432,6 +433,7 @@ export async function openDailyPoll(
     p_group_id: groupId,
   });
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true });
   return mapPoll(data as DbPollRow);
 }
 
@@ -482,6 +484,7 @@ export async function finalizePoll(
     p_manual_nomination_id: manualNominationId ?? null,
   });
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true });
   return loadPollDetailDirect(ctx, supabase, groupId, pollId, userId, role);
 }
 

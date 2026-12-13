@@ -15,8 +15,10 @@ export async function POST(req: Request) {
 
     const ip = getClientIp(req);
     const normalizedEmail = email.toLowerCase();
-    const ipLimit = checkSlidingRateLimit(`auth:login:ip:${ip}`, 15, 15 * 60_000);
-    const emailLimit = checkSlidingRateLimit(`auth:login:email:${normalizedEmail}`, 8, 15 * 60_000);
+    const [ipLimit, emailLimit] = await Promise.all([
+      checkSlidingRateLimit(`auth:login:ip:${ip}`, 15, 15 * 60_000),
+      checkSlidingRateLimit(`auth:login:email:${normalizedEmail}`, 8, 15 * 60_000),
+    ]);
 
     if (!ipLimit.allowed || !emailLimit.allowed) {
       const retryAfter = Math.max(ipLimit.retryAfterSeconds, emailLimit.retryAfterSeconds);
