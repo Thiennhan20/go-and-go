@@ -2,6 +2,7 @@
 
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
+import { trackEvent } from "@/lib/analytics/client";
 
 interface GoogleAuthButtonProps {
   nextPath?: string;
@@ -48,6 +49,7 @@ export function GoogleAuthButton({
   function handleGoogleSignIn() {
     if (disabled || redirecting || inAppBrowser) return;
     setRedirecting(true);
+    trackEvent("auth_google_clicked");
     onBeforeRedirect?.();
 
     const resolvedNext =

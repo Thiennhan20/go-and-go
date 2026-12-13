@@ -1,0 +1,50 @@
+import { isSupabaseConfigured } from "@/lib/env";
+import { getRedisClient } from "@/lib/redis/client";
+import { noStoreJson } from "@/lib/security/http";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+type DependencyStatus = "ok" | "unconfigured" | "degraded" | "error";
+
+export async function GET() {
+  const startedAt = Date.now();
+
+  const [supabaseStatus, redisStatus] = await Promise.all([
+    (async (): Promise<DependencyStatus> => {
+      if (!isSupabaseConfigured()) return "unconfigured";
+      try {
+        const supabase = await createSupabaseServerClient();
+        const { error } = await supabase.from("groups").select("id").limit(1);
+        return error ? "error" : "ok";
+      } catch {
+        return "error";
+      }
+    })(),
+    (async (): Promise<DependencyStatus> => {
+      const redis = getRedisClient();
+      if (!redis) return "unconfigured";
+      try {
+        const pong = await redis.ping();
+        return pong === "PONG" ? "ok" : "degraded";
+      } catch {
+        return "degraded";
+      }
+    })(),
+  ]);
+
+  const healthy = supabaseStatus !== "error";
+  return noStoreJson(
+    {
+      ok: healthy,
+      status: healthy ? "ok" : "unhealthy",
+      checks: {
+        app: "ok",
+        supabase: supabaseStatus,
+        redis: redisStatus,
+      },
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      timestamp: new Date().toISOString(),
+    },
+    { status: healthy ? 200 : 503 },
+  );
+}
+

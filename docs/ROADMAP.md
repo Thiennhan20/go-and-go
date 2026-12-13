@@ -26,19 +26,21 @@
 
 ## Giai đoạn 2 — Làm tiếp theo khi mở rộng user: Rate limit phân tán, Cache & Giám sát
 
-**Trạng thái tổng quan:** Đang triển khai (`2.1` đã xong code & gắn key Upstash, chờ push deploy; `2.2` chưa làm)
+**Trạng thái tổng quan:** Đã hoàn thiện code Giai đoạn 2 (`2.1` Upstash Redis đã chạy thật; `2.2` UptimeRobot & PostHog đã xong code, chờ cấu hình monitor & key)
 
-### 2.1. Upstash Redis (Rate limit toàn cầu + Cache) — ✅ ĐÃ XONG CODE & GẮN KEY
+### 2.1. Upstash Redis (Rate limit toàn cầu + Cache) — ✅ ĐÃ XONG & CHẠY THẬT
 - *Kiểm tra code hiện tại:* Đã cài `@upstash/redis` ([src/lib/redis/client.ts](../src/lib/redis/client.ts), [src/lib/redis/app-cache.ts](../src/lib/redis/app-cache.ts)) và nâng cấp [src/lib/domain/rate-limit.ts](../src/lib/domain/rate-limit.ts) dùng Lua sliding window toàn cầu (tự fallback về RAM khi chưa gắn key).
 - [x] Cài `@upstash/redis` (`@upstash/redis/cloudflare` chạy chuẩn Node.js & Cloudflare Workers, timeout `1200ms`).
 - [x] Nâng cấp `checkSlidingRateLimit` dùng Upstash Redis cho toàn bộ 12 API route nhạy cảm (`/api/auth/*`, `/api/places/search`, bình luận, thả tim).
 - [x] Thêm cache Redis an toàn theo quyền riêng tư cho sảnh phòng ([listLobbyRooms](../src/lib/data/supabase/rooms.ts)), feed ảnh theo user ([listPublicPhotoFeed](../src/lib/data/supabase/rooms.ts)) và chi tiết Google Places ([getPlaceDetailsBatch](../src/lib/google/places-server.ts)), tự xóa/tăng version cache khi có thay đổi.
-- [x] **Thao tác trên Upstash & Cloudflare:** Đã tạo Redis Database trên Upstash (`suitable-condor-199370.upstash.io`), nạp `UPSTASH_REDIS_REST_URL` (đồng bộ vào [wrangler.jsonc](../wrangler.jsonc)) + `UPSTASH_REDIS_REST_TOKEN` (Secret) trên Cloudflare Workers (`go-and-go`).
+- [x] **Thao tác trên Upstash & Cloudflare:** Đã tạo Redis Database trên Upstash (`suitable-condor-199370.upstash.io`), nạp `UPSTASH_REDIS_REST_URL` (đồng bộ vào [wrangler.jsonc](../wrangler.jsonc)) + `UPSTASH_REDIS_REST_TOKEN` (Secret) trên Cloudflare Workers (`go-and-go`) và đã kiểm thử chạy thật trên `thiennhan.cv`.
 
-### 2.2. UptimeRobot & PostHog (Giám sát & Đo lường hành vi) — ⏳ CHƯA LÀM
-- *Kiểm tra code hiện tại:* Chưa có cấu hình monitoring hay product analytics trong repo.
-- [ ] **UptimeRobot (Free):** Thiết lập ping 5 phút/lần vào `https://thiennhan.cv` (nhận cảnh báo Telegram / Email nếu web hoặc Worker gặp sự cố).
-- [ ] **PostHog (Free tier):** Gắn tracking ẩn danh các luồng chính (mở phòng 24h, tham gia phòng, bình chọn, up ảnh, tỷ lệ hoàn tất xác nhận email/Google) — tuân thủ không gửi dữ liệu nhạy cảm.
+### 2.2. UptimeRobot & PostHog (Giám sát & Đo lường hành vi) — ✅ ĐÃ XONG CODE, CHỜ CẤU HÌNH
+- *Đã có trong code:*
+  - Tạo endpoint kiểm tra sức khỏe [src/app/api/health/route.ts](../src/app/api/health/route.ts) (`GET /api/health`, `no-store`) kiểm tra đồng thời app, Supabase Postgres và Upstash Redis `PING`.
+  - Cài `posthog-js` (`posthog-js/no-external`), tạo [src/lib/analytics/client.ts](../src/lib/analytics/client.ts) + [PostHogProvider.tsx](../src/components/analytics/PostHogProvider.tsx) (nạp bất đồng bộ sau hydration, tự che invite token và query nhạy cảm, chỉ `identify` theo `userId` ẩn danh, không gửi email/tên/mật khẩu) và gắn 14 sự kiện luồng chính (Auth, tạo/vào phòng, mở/đề xuất/bình chọn/chốt phiên, đăng/thả tim ảnh, bình luận).
+- [ ] **UptimeRobot (Free):** Thiết lập monitor HTTP(s) ping 5 phút/lần vào `https://thiennhan.cv/api/health` (kiểm tra `200 OK` hoặc từ khóa `"ok":true`, nhận cảnh báo Email/Telegram khi sự cố).
+- [ ] **PostHog (Free tier):** Tạo Project trên PostHog → nạp `NEXT_PUBLIC_POSTHOG_KEY` (Build & Runtime) và `NEXT_PUBLIC_POSTHOG_HOST` lên Cloudflare Workers (`go-and-go`) để bắt đầu ghi nhận số liệu thực tế.
 
 ---
 

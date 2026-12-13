@@ -11,6 +11,7 @@ import {
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
+import { trackEvent } from "@/lib/analytics/client";
 import type {
   LobbyRoomCard as LobbyRoomCardData,
   Profile,
@@ -76,6 +77,7 @@ export function LobbyClient({
           setErrorMessage(data.error?.message || "Không thể tham gia phòng này.");
           return;
         }
+        trackEvent("room_joined", { via: "public_lobby" });
         router.push(`/groups/${groupId}/today`);
         router.refresh();
       } finally {

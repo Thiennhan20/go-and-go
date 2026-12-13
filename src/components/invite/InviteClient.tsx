@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Users, UtensilsCrossed 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { trackEvent } from "@/lib/analytics/client";
 import type { InvitePreview, Profile } from "@/lib/domain/types";
 
 interface InviteClientProps {
@@ -50,6 +51,7 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
         return;
       }
 
+      trackEvent("room_joined", { via: "invite" });
       router.push(`/groups/${data.groupId}/today`);
     } catch {
       setError("Mất kết nối. Vui lòng thử lại.");

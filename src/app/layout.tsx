@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
+import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { SeasonalOverlay } from "@/components/theme/SeasonalOverlay";
 import { SeasonalSplash } from "@/components/theme/SeasonalSplash";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
+import { getPostHogPublicConfig } from "@/lib/env";
 import { resolveScheduledSeason } from "@/lib/theme/seasonal";
 import "./globals.css";
 
@@ -81,6 +83,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const initialSeason = resolveScheduledSeason();
+  const posthogConfig = getPostHogPublicConfig();
 
   return (
     <html
@@ -94,6 +97,10 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-dvh antialiased">
+        <PostHogProvider
+          initialKey={posthogConfig?.key || ""}
+          initialHost={posthogConfig?.host || ""}
+        />
         <ThemeProvider initialSeason={initialSeason}>
           <SeasonalOverlay season={initialSeason} />
           <SeasonalSplash initialSeason={initialSeason} />

@@ -19,6 +19,7 @@ import {
   isLikelyImageFile,
 } from "@/lib/client/image-compress";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
+import { trackEvent } from "@/lib/analytics/client";
 import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
 import type { Group, RoomVisibility, SessionType } from "@/lib/domain/types";
 
@@ -184,6 +185,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       setDescription("");
       setMeetingLabel("");
       setMeetingCoords({ lat: null, lng: null });
+      trackEvent("room_created", { visibility, session_type: sessionType });
       onCreated(data.group);
       onClose();
     } catch {

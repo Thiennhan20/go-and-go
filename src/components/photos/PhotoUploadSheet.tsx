@@ -19,6 +19,7 @@ import {
   preparePhotoPairInBrowser,
 } from "@/lib/client/image-compress";
 import { uploadPreparedPhoto } from "@/lib/client/photo-uploader";
+import { trackEvent } from "@/lib/analytics/client";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -222,6 +223,9 @@ export function PhotoUploadSheet({
           setItems((prev) =>
             prev.map((it) => (it.id === current.id ? { ...it, status: "done" } : it)),
           );
+          trackEvent("photo_uploaded", {
+            has_location: Boolean(trimmedLocation || locationCoords.lat != null),
+          });
           onUploaded(uploaded);
         } catch (err) {
           failedCount += 1;

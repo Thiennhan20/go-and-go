@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ManualPlaceModal } from "@/components/places/ManualPlaceModal";
+import { trackEvent } from "@/lib/analytics/client";
 import type {
   ExplorePlaceResult,
   Group,
@@ -260,6 +261,7 @@ export function ExploreClient({
         return;
       }
       setPollDetail(json.pollDetail);
+      trackEvent("place_nominated", { source: "google", category: item.category });
       setActionMessage(`Đã đề xuất "${item.name}" vào phòng.`);
     } finally {
       setNominatingKey(null);
@@ -303,6 +305,7 @@ export function ExploreClient({
         return;
       }
       setPollDetail(json.pollDetail);
+      trackEvent("place_nominated", { source: place.source, category: place.category });
       setActionMessage(`Đã đề xuất "${place.displayName}" vào phòng.`);
     } finally {
       setNominatingKey(null);
@@ -331,6 +334,7 @@ export function ExploreClient({
         throw new Error(json.error?.message || "Không thể đề xuất địa điểm thủ công.");
       }
       setPollDetail(json.pollDetail);
+      trackEvent("place_nominated", { source: "manual", category: input.category });
       setActionMessage(`Đã thêm và đề xuất "${input.manualName}" vào phòng.`);
     } else {
       const res = await fetch(`/api/groups/${groupId}/places`, {

@@ -4,6 +4,7 @@ import { LogIn, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { identifyAnalyticsUser, resetAnalyticsUser } from "@/lib/analytics/client";
 import type { Profile } from "@/lib/domain/types";
 
 interface AccountMenuProps {
@@ -49,6 +50,10 @@ function AccountDropdown({
   const accountName = profile.displayName?.trim() || profile.email;
 
   useEffect(() => {
+    identifyAnalyticsUser(profile.id, profile.authProvider);
+  }, [profile.id, profile.authProvider]);
+
+  useEffect(() => {
     if (!open) return;
 
     function handleOutsidePointerDown(event: PointerEvent) {
@@ -81,6 +86,7 @@ function AccountDropdown({
         setLogoutError(true);
         return;
       }
+      resetAnalyticsUser();
       setOpen(false);
       onLoggedOut();
     } catch {

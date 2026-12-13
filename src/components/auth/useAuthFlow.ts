@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { identifyAnalyticsUser, trackEvent } from "@/lib/analytics/client";
 import type { Profile } from "@/lib/domain/types";
 
 export type AuthMode = "login" | "register" | "verify_notice" | "forgot" | "reset" | "name";
@@ -191,6 +192,9 @@ export function useAuthFlow({
   const completeProfileSignIn = useCallback(
     async (profile: Profile | undefined, needsDisplayName?: boolean) => {
       pendingVerifyCredentialsRef.current = null;
+      if (profile?.id) {
+        identifyAnalyticsUser(profile.id, profile.authProvider);
+      }
       if (needsDisplayName || !profile?.displayName?.trim()) {
         setMode("name");
         setError(null);
@@ -268,6 +272,7 @@ export function useAuthFlow({
         const data = await res.json();
         const profile = data.profile as Profile | null;
         if (profile) {
+          trackEvent("auth_email_verified", { via: "session_poll" });
           await completeProfileSignIn(profile);
           return;
         }
@@ -277,6 +282,7 @@ export function useAuthFlow({
       if (manual && pendingCreds) {
         const { ok, data: loginData } = await requestPasswordSignIn(pendingCreds);
         if (ok) {
+          trackEvent("auth_email_verified", { via: "cross_device_check" });
           await completeProfileSignIn(loginData.profile, loginData.needsDisplayName);
           return;
         }
@@ -356,6 +362,7 @@ export function useAuthFlow({
         setError(data.error?.message || "Email hoặc mật khẩu chưa đúng.");
         return;
       }
+      trackEvent("auth_login_succeeded", { method: "email" });
       await completeProfileSignIn(data.profile, data.needsDisplayName);
     } catch {
       setError("Lỗi kết nối. Vui lòng thử lại.");
@@ -406,6 +413,7 @@ export function useAuthFlow({
         email: email.trim().toLowerCase(),
         password,
       };
+      trackEvent("auth_register_submitted", { method: "email" });
       resetTurnstile();
       setPassword("");
       setConfirmPassword("");
@@ -515,6 +523,7 @@ export function useAuthFlow({
         setError(data.error?.message || "Không thể đổi mật khẩu. Vui lòng đăng nhập lại.");
         return;
       }
+      trackEvent("auth_password_reset_completed");
       await onSignedInRef.current();
     } catch {
       setError("Lỗi kết nối khi đổi mật khẩu.");

@@ -112,3 +112,28 @@ export function getUpstashRedisConfig(): UpstashRedisConfig | null {
 export function isUpstashRedisConfigured(): boolean {
   return getUpstashRedisConfig() !== null;
 }
+
+export interface PostHogPublicConfig {
+  key: string;
+  host: string;
+}
+
+export function getPostHogPublicConfig(): PostHogPublicConfig | null {
+  const key =
+    process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() || process.env.POSTHOG_KEY?.trim() || "";
+  if (!key) {
+    return null;
+  }
+  const host =
+    process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() ||
+    process.env.POSTHOG_HOST?.trim() ||
+    "https://us.i.posthog.com";
+  return {
+    key,
+    host: host.replace(/\/+$/, ""),
+  };
+}
+
+export function isPostHogConfigured(): boolean {
+  return getPostHogPublicConfig() !== null;
+}

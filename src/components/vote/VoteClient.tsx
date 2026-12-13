@@ -13,6 +13,7 @@ import {
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
+import { trackEvent } from "@/lib/analytics/client";
 import { formatVietnamDateLabel } from "@/lib/domain/timezone";
 import type { PlaceCategory, PollDetail, TodayPollPayload } from "@/lib/domain/types";
 import { FinalizedPlaceCard } from "./FinalizedPlaceCard";
@@ -201,6 +202,7 @@ export function VoteClient({
         setErrorMessage(json.error?.message || "Không thể mở phiên mới.");
         return;
       }
+      trackEvent("poll_opened");
       await refreshToday();
     } catch {
       setErrorMessage("Mất kết nối. Vui lòng thử lại.");
@@ -233,6 +235,7 @@ export function VoteClient({
     if (!res.ok) {
       throw new Error(json.error?.message || "Không thể thêm địa điểm vào phòng.");
     }
+    trackEvent("place_nominated", { source: "manual", category: input.category });
     setData((prev) => ({ ...prev, pollDetail: json.pollDetail }));
   }
 
@@ -287,6 +290,7 @@ export function VoteClient({
         await refreshToday();
         return;
       }
+      trackEvent("vote_toggled", { selected: nextSelected });
       setData((prev) => ({ ...prev, pollDetail: json.pollDetail }));
     } catch {
       setErrorMessage("Mạng chập chờn, đang đồng bộ lại phiếu từ máy chủ...");
@@ -321,6 +325,7 @@ export function VoteClient({
         return;
       }
       setConfirmFinalizeOpen(false);
+      trackEvent("poll_finalized", { manual: Boolean(manualNomId) });
       setData((prev) => ({ ...prev, pollDetail: json.pollDetail }));
     } catch {
       setErrorMessage("Mất kết nối khi chốt địa điểm. Vui lòng thử lại.");

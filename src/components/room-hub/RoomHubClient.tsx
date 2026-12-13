@@ -13,6 +13,7 @@ import {
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
+import { trackEvent } from "@/lib/analytics/client";
 import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
 import type { LunchPhoto, RoomComment, TodayPollPayload } from "@/lib/domain/types";
 import { RoomCommentsSection } from "./RoomCommentsSection";
@@ -82,6 +83,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         return false;
       }
       await refreshRoom();
+      trackEvent("room_joined", { via: "room_hub" });
       router.refresh();
       return true;
     } catch {
@@ -140,11 +142,13 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         await refreshRoom();
         return;
       }
+      const liked = Boolean(json.liked);
+      trackEvent("photo_liked", { liked });
       setData((prev) => ({
         ...prev,
         photos: prev.photos.map((ph) =>
           ph.id === photoId
-            ? { ...ph, likedByMe: Boolean(json.liked), likeCount: Number(json.likeCount ?? 0) }
+            ? { ...ph, likedByMe: liked, likeCount: Number(json.likeCount ?? 0) }
             : ph,
         ),
       }));
@@ -191,6 +195,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         return;
       }
       const created = json.comment as RoomComment;
+      trackEvent("comment_posted");
       setCommentText("");
       setData((prev) => ({
         ...prev,
