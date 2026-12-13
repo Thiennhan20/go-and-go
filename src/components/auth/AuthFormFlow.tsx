@@ -2,6 +2,7 @@
 
 import { CheckCircle2, Eye, EyeOff, Lock, Mail, RefreshCw, UserCheck } from "lucide-react";
 import { GoogleAuthButton } from "./GoogleAuthButton";
+import { TurnstileWidget } from "./TurnstileWidget";
 import type { useAuthFlow } from "./useAuthFlow";
 
 interface AuthFormFlowProps {
@@ -37,6 +38,9 @@ export function AuthFormFlow({
     checkingSession,
     resending,
     needsVerificationHelp,
+    turnstileSiteKey,
+    turnstileResetNonce,
+    setTurnstileToken,
     notice,
     error,
     switchTab,
@@ -168,15 +172,25 @@ export function AuthFormFlow({
             >
               <p>{error}</p>
               {needsVerificationHelp && (
-                <button
-                  type="button"
-                  disabled={resending}
-                  onClick={() => void handleResendVerification()}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold underline disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${resending ? "animate-spin" : ""}`} />
-                  <span>{resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}</span>
-                </button>
+                <div className="space-y-2.5 pt-1">
+                  {turnstileSiteKey && (
+                    <TurnstileWidget
+                      siteKey={turnstileSiteKey}
+                      action="resend"
+                      resetNonce={turnstileResetNonce}
+                      onTokenChange={setTurnstileToken}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={resending}
+                    onClick={() => void handleResendVerification()}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold underline disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${resending ? "animate-spin" : ""}`} />
+                    <span>{resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}</span>
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -282,6 +296,15 @@ export function AuthFormFlow({
             </div>
           )}
 
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              action="register"
+              resetNonce={turnstileResetNonce}
+              onTokenChange={setTurnstileToken}
+            />
+          )}
+
           <button
             type="submit"
             disabled={loading}
@@ -348,6 +371,16 @@ export function AuthFormFlow({
             >
               {checkingSession ? "Đang kiểm tra..." : "Tôi đã xác nhận email"}
             </button>
+            {turnstileSiteKey && (
+              <div className="pt-1">
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  action="resend"
+                  resetNonce={turnstileResetNonce}
+                  onTokenChange={setTurnstileToken}
+                />
+              </div>
+            )}
             <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
@@ -409,6 +442,15 @@ export function AuthFormFlow({
             >
               {error}
             </div>
+          )}
+
+          {turnstileSiteKey && (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              action="forgot"
+              resetNonce={turnstileResetNonce}
+              onTokenChange={setTurnstileToken}
+            />
           )}
 
           <div className="flex flex-col gap-2">

@@ -5,6 +5,8 @@ import type { Profile } from "@/lib/domain/types";
 
 export type AuthMode = "login" | "register" | "verify_notice" | "forgot" | "reset" | "name";
 
+const BUILD_TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() || "";
+
 export function validateClientPassword(pw: string): string | null {
   if (pw.length < 8) return "Mật khẩu cần tối thiểu 8 ký tự.";
   if (pw.length > 128) return "Mật khẩu tối đa 128 ký tự.";
@@ -40,13 +42,37 @@ export function useAuthFlow({
   const [checkingSession, setCheckingSession] = useState(false);
   const [resending, setResending] = useState(false);
   const [needsVerificationHelp, setNeedsVerificationHelp] = useState(false);
+  const [runtimeTurnstileSiteKey, setRuntimeTurnstileSiteKey] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(initialError);
+
+  const turnstileSiteKey = runtimeTurnstileSiteKey || BUILD_TURNSTILE_SITE_KEY;
 
   const checkingRef = useRef(false);
   const pendingVerifyCredentialsRef = useRef<{ email: string; password: string } | null>(null);
   const onSignedInRef = useRef(onSignedIn);
   const getNextPathRef = useRef(getNextPath);
+
+  const resetTurnstile = useCallback(() => {
+    setTurnstileToken(null);
+    setTurnstileResetNonce((prev) => prev + 1);
+  }, []);
+
+  const handleTurnstileFailure = useCallback(
+    (
+      data: { error?: { code?: string; message?: string; siteKey?: string } },
+      fallbackMessage: string,
+    ) => {
+      if (data.error?.code === "CAPTCHA_REQUIRED" && data.error.siteKey) {
+        setRuntimeTurnstileSiteKey(data.error.siteKey);
+      }
+      resetTurnstile();
+      setError(data.error?.message || fallbackMessage);
+    },
+    [resetTurnstile],
+  );
 
   useEffect(() => {
     onSignedInRef.current = onSignedIn;
@@ -85,6 +111,7 @@ export function useAuthFlow({
 
   const resetAll = useCallback((nextInitialMode: AuthMode = "login", nextError: string | null = null) => {
     pendingVerifyCredentialsRef.current = null;
+    resetTurnstile();
     setMode(nextInitialMode);
     setEmail("");
     setPassword("");
@@ -98,24 +125,26 @@ export function useAuthFlow({
     setNotice(null);
     setError(nextError);
     checkingRef.current = false;
-  }, []);
+  }, [resetTurnstile]);
 
   const switchTab = useCallback((nextTab: "login" | "register") => {
     pendingVerifyCredentialsRef.current = null;
+    resetTurnstile();
     setMode(nextTab);
     setPassword("");
     setConfirmPassword("");
     setError(null);
     setNotice(null);
     setNeedsVerificationHelp(false);
-  }, []);
+  }, [resetTurnstile]);
 
   const openForgot = useCallback(() => {
     pendingVerifyCredentialsRef.current = null;
+    resetTurnstile();
     setMode("forgot");
     setError(null);
     setNotice(null);
-  }, []);
+  }, [resetTurnstile]);
 
   const checkSession = useCallback(async (manual: boolean) => {
     if (checkingRef.current) return;
@@ -240,6 +269,10 @@ export function useAuthFlow({
       setError(pwErr);
       return;
     }
+    if (turnstileSiteKey && !turnstileToken) {
+      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật bên dưới rồi thử lại.");
+      return;
+    }
 
     setLoading(true);
     try {
@@ -251,21 +284,24 @@ export function useAuthFlow({
           password,
           displayName: displayName.trim(),
           next: getNextPathRef.current(),
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error?.message || "Không thể đăng ký tài khoản lúc này.");
+        handleTurnstileFailure(data, "Không thể đăng ký tài khoản lúc này.");
         return;
       }
       pendingVerifyCredentialsRef.current = {
         email: email.trim().toLowerCase(),
         password,
       };
+      resetTurnstile();
       setPassword("");
       setConfirmPassword("");
       setMode("verify_notice");
     } catch {
+      resetTurnstile();
       setError("Lỗi kết nối. Vui lòng thử lại.");
     } finally {
       setLoading(false);
@@ -274,6 +310,10 @@ export function useAuthFlow({
 
   async function handleResendVerification() {
     if (!email.trim()) return;
+    if (turnstileSiteKey && !turnstileToken) {
+      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật trước khi gửi lại email.");
+      return;
+    }
     setResending(true);
     setError(null);
     setNotice(null);
@@ -281,15 +321,21 @@ export function useAuthFlow({
       const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, next: getNextPathRef.current() }),
+        body: JSON.stringify({
+          email,
+          next: getNextPathRef.current(),
+          ...(turnstileToken ? { turnstileToken } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error?.message || "Không thể gửi lại email kích hoạt.");
+        handleTurnstileFailure(data, "Không thể gửi lại email kích hoạt.");
         return;
       }
+      resetTurnstile();
       setNotice(`Đã gửi lại email kích hoạt tới ${email}. Vui lòng kiểm tra hộp thư.`);
     } catch {
+      resetTurnstile();
       setError("Lỗi kết nối khi gửi lại email.");
     } finally {
       setResending(false);
@@ -298,6 +344,10 @@ export function useAuthFlow({
 
   async function handleForgotPassword(e: React.FormEvent) {
     e.preventDefault();
+    if (turnstileSiteKey && !turnstileToken) {
+      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật bên dưới rồi thử lại.");
+      return;
+    }
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -305,17 +355,22 @@ export function useAuthFlow({
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({
+          email,
+          ...(turnstileToken ? { turnstileToken } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error?.message || "Không thể gửi link đặt lại mật khẩu.");
+        handleTurnstileFailure(data, "Không thể gửi link đặt lại mật khẩu.");
         return;
       }
+      resetTurnstile();
       setNotice(
         "Nếu email tồn tại và đã kích hoạt, link đặt lại mật khẩu đã được gửi tới hộp thư của bạn.",
       );
     } catch {
+      resetTurnstile();
       setError("Lỗi kết nối. Vui lòng thử lại.");
     } finally {
       setLoading(false);
@@ -397,6 +452,9 @@ export function useAuthFlow({
     checkingSession,
     resending,
     needsVerificationHelp,
+    turnstileSiteKey,
+    turnstileResetNonce,
+    setTurnstileToken,
     notice,
     error,
     resetAll,

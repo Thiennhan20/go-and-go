@@ -2,15 +2,17 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
+import { enforceTurnstileIfConfigured } from "@/lib/security/turnstile";
 
 const forgotSchema = z.object({
   email: z.string().trim().email("Vui lòng nhập email hợp lệ.").max(254),
+  turnstileToken: z.string().max(4096).optional(),
 });
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { email } = forgotSchema.parse(body);
+    const { email, turnstileToken } = forgotSchema.parse(body);
 
     const ip = getClientIp(req);
     const normalizedEmail = email.toLowerCase();
@@ -29,6 +31,13 @@ export async function POST(req: Request) {
         { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
+
+    const turnstileError = await enforceTurnstileIfConfigured({
+      request: req,
+      token: turnstileToken,
+      expectedAction: "forgot",
+    });
+    if (turnstileError) return turnstileError;
 
     const repo = getRepository();
     const result = await repo.requestPasswordReset(normalizedEmail);

@@ -64,3 +64,29 @@ export function isSeparateGoogleOAuthConfigured(): boolean {
     isSupabaseConfigured() && getSupabaseServiceRoleKey() && getGoogleOAuthConfig(),
   );
 }
+
+export interface TurnstileConfig {
+  siteKey: string;
+  secretKey: string;
+}
+
+export function getTurnstileSiteKey(): string {
+  return (
+    process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ||
+    process.env.TURNSTILE_SITE_KEY?.trim() ||
+    ""
+  );
+}
+
+export function getTurnstileConfig(): TurnstileConfig | null {
+  const siteKey = getTurnstileSiteKey();
+  const secretKey = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!siteKey || !secretKey) {
+    return null;
+  }
+  return { siteKey, secretKey };
+}
+
+export function isTurnstileConfigured(): boolean {
+  return getTurnstileConfig() !== null;
+}

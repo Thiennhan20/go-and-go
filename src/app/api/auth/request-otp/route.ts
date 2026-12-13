@@ -2,16 +2,18 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
+import { enforceTurnstileIfConfigured } from "@/lib/security/turnstile";
 
 const requestOtpSchema = z.object({
   email: z.string().trim().email("Vui lòng nhập email hợp lệ.").max(254),
   next: z.string().max(500).optional(),
+  turnstileToken: z.string().max(4096).optional(),
 });
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { email, next } = requestOtpSchema.parse(body);
+    const { email, next, turnstileToken } = requestOtpSchema.parse(body);
 
     const ip = getClientIp(req);
     const normalizedEmail = email.toLowerCase();
@@ -30,6 +32,13 @@ export async function POST(req: Request) {
         { status: 429, headers: { "Retry-After": String(retryAfter) } },
       );
     }
+
+    const turnstileError = await enforceTurnstileIfConfigured({
+      request: req,
+      token: turnstileToken,
+      expectedAction: "otp",
+    });
+    if (turnstileError) return turnstileError;
 
     const repo = getRepository();
     const result = await repo.requestOtp(normalizedEmail, next);
