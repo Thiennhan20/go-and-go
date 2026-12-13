@@ -17,6 +17,9 @@
       "service": "go-and-go"
     }
   ],
+  "placement": {
+    "mode": "smart"
+  },
   "vars": {
     "NEXT_PUBLIC_SITE_URL": "https://thiennhan.cv",
     "NEXT_PUBLIC_SUPABASE_URL": "https://xwqwpshrldzhnwwadytb.supabase.co",

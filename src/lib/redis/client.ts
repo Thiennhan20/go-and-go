@@ -104,6 +104,17 @@ export async function redisDeleteKeys(...keys: string[]): Promise<void> {
   }
 }
 
+export async function redisGetTtl(key: string): Promise<number | null> {
+  const redis = getRedisClient();
+  if (!redis) return null;
+  try {
+    const ttl = await redis.ttl(key);
+    return typeof ttl === "number" ? ttl : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function redisGetNamespaceVersion(versionKey: string): Promise<number> {
   const redis = getRedisClient();
   if (!redis) return 0;

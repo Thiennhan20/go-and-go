@@ -50,6 +50,28 @@ import { hydratePlaces } from "./places";
 
 export type PhotoLikeRow = { photo_id: string; user_id: string };
 
+export type DbPhotoWithLikesRow = DbPhotoRow & {
+  photo_likes?: Array<{ user_id: string }> | null;
+};
+
+export function extractEmbeddedPhotoLikes(
+  rows: DbPhotoWithLikesRow[],
+): PhotoLikeRow[] | undefined {
+  if (rows.length === 0) return [];
+  const extracted: PhotoLikeRow[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row.photo_likes)) {
+      return undefined;
+    }
+    for (const like of row.photo_likes) {
+      if (like && typeof like.user_id === "string") {
+        extracted.push({ photo_id: row.id, user_id: like.user_id });
+      }
+    }
+  }
+  return extracted;
+}
+
 export async function signR2Photos(
   supabase: SupabaseServerClient,
   rows: DbPhotoRow[],
@@ -212,7 +234,10 @@ export async function listRoomPhotosPage(
   const limit = clampPageLimit(options.limit, 12, 30);
   const cursor = decodeTimeIdCursor(options.cursor);
 
-  let query = supabase.from("lunch_photos").select("*").eq("group_id", groupId);
+  let query = supabase
+    .from("lunch_photos")
+    .select("*, photo_likes(user_id)")
+    .eq("group_id", groupId);
   if (cursor) {
     query = query.or(
       `created_at.lt."${cursor.ts}",and(created_at.eq."${cursor.ts}",id.lt."${cursor.id}")`,
@@ -226,7 +251,7 @@ export async function listRoomPhotosPage(
 
   if (error) throw mapRpcError(error);
 
-  const rawRows = (photosData ?? []) as DbPhotoRow[];
+  const rawRows = (photosData ?? []) as DbPhotoWithLikesRow[];
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
   const lastRow = pageRows[pageRows.length - 1];
@@ -241,7 +266,14 @@ export async function listRoomPhotosPage(
     supabase,
     pageRows.map((p) => p.uploaded_by),
   );
-  const items = await signR2Photos(supabase, pageRows, profileMap, userId, role === "owner");
+  const items = await signR2Photos(
+    supabase,
+    pageRows,
+    profileMap,
+    userId,
+    role === "owner",
+    extractEmbeddedPhotoLikes(pageRows),
+  );
   return { items, nextCursor, hasMore };
 }
 

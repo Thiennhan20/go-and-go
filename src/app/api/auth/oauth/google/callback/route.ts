@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isSeparateGoogleOAuthConfigured, isSupabaseConfigured } from "@/lib/env";
+import { invalidateUserProfileCache } from "@/lib/redis/app-cache";
 import {
   clearGoogleOAuthCookie,
   exchangeGoogleCodeForUser,
@@ -229,15 +230,20 @@ export async function GET(request: NextRequest) {
 
     if (profileSaveError && importedAvatarKey) {
       await deleteObjectFromR2(importedAvatarKey).catch(() => {});
-    } else if (!profileSaveError && importedAvatarKey) {
-      await admin.auth.admin
-        .updateUserById(authedUser.id, {
-          user_metadata: {
-            ...authedMeta,
-            google_avatar_imported: true,
-          },
-        })
-        .catch(() => {});
+    } else if (!profileSaveError) {
+      await Promise.all([
+        invalidateUserProfileCache(authedUser.id),
+        importedAvatarKey
+          ? admin.auth.admin
+              .updateUserById(authedUser.id, {
+                user_metadata: {
+                  ...authedMeta,
+                  google_avatar_imported: true,
+                },
+              })
+              .catch(() => {})
+          : Promise.resolve(),
+      ]);
     }
 
     let destination = safeNext;

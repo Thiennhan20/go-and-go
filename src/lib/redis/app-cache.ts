@@ -1,19 +1,23 @@
-import type { Group, PaginatedResult, PublicPhotoFeedItem } from "../domain/types";
+import type { Group, PaginatedResult, Profile, PublicPhotoFeedItem } from "../domain/types";
 import type { ProfileMeta } from "../data/supabase/mappers";
 import {
   redisBumpNamespaceVersion,
   redisDeleteKeys,
   redisGetJson,
   redisGetNamespaceVersion,
+  redisGetTtl,
+  redisMGetJson,
   redisSetJson,
 } from "./client";
 
 const LOBBY_BASE_CACHE_KEY = "cache:lobby:base:v1";
 const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v2:p1:lim8";
-const LOBBY_CACHE_TTL_SECONDS = 25;
+const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";
-const FEED_CACHE_TTL_SECONDS = 25;
+const FEED_CACHE_TTL_SECONDS = 300;
+
+const PROFILE_CACHE_TTL_SECONDS = 300;
 
 export interface CachedLobbyStats {
   memberCount: number;
@@ -59,12 +63,42 @@ export async function invalidateLobbyCache(): Promise<void> {
   await redisDeleteKeys(LOBBY_BASE_CACHE_KEY, LOBBY_PAGE1_CACHE_KEY);
 }
 
+export async function getLobbyPage1RemainingTtl(): Promise<number | null> {
+  return redisGetTtl(LOBBY_PAGE1_CACHE_KEY);
+}
+
+function buildUserProfileCacheKey(userId: string): string {
+  return `cache:profile:v1:${userId}`;
+}
+
+export async function getCachedUserProfile(userId: string): Promise<Profile | null> {
+  return redisGetJson<Profile>(buildUserProfileCacheKey(userId));
+}
+
+export async function setCachedUserProfile(profile: Profile): Promise<void> {
+  await redisSetJson(buildUserProfileCacheKey(profile.id), profile, PROFILE_CACHE_TTL_SECONDS);
+}
+
+export async function invalidateUserProfileCache(userId: string): Promise<void> {
+  await redisDeleteKeys(buildUserProfileCacheKey(userId));
+}
+
+interface CachedVersionedFeedPage1 {
+  version: number;
+  page: PaginatedResult<PublicPhotoFeedItem>;
+}
+
+function parseNamespaceVersion(raw: unknown): number {
+  const parsed = Number(raw ?? 0);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
 function buildUserFeedCacheKey(version: number, userId: string): string {
   return `cache:feed:v${version}:user:${userId}`;
 }
 
-function buildUserFeedPage1CacheKey(version: number, userId: string): string {
-  return `cache:feed:v${version}:user:${userId}:p1:lim12`;
+function buildUserFeedPage1EnvelopeKey(userId: string): string {
+  return `cache:feed:p1:lim12:user:${userId}`;
 }
 
 export async function getCachedUserPhotoFeed(userId: string): Promise<PublicPhotoFeedItem[] | null> {
@@ -83,10 +117,20 @@ export async function setCachedUserPhotoFeed(
 export async function getCachedUserPhotoFeedPage1(
   userId: string,
 ): Promise<PaginatedResult<PublicPhotoFeedItem> | null> {
-  const version = await redisGetNamespaceVersion(FEED_VERSION_KEY);
-  return redisGetJson<PaginatedResult<PublicPhotoFeedItem>>(
-    buildUserFeedPage1CacheKey(version, userId),
-  );
+  const [rawVersion, rawEnvelope] = await redisMGetJson<
+    number | string | CachedVersionedFeedPage1
+  >([FEED_VERSION_KEY, buildUserFeedPage1EnvelopeKey(userId)]);
+
+  if (!rawEnvelope || typeof rawEnvelope !== "object" || !("page" in rawEnvelope)) {
+    return null;
+  }
+
+  const currentVersion = parseNamespaceVersion(rawVersion);
+  if (rawEnvelope.version !== currentVersion) {
+    return null;
+  }
+
+  return rawEnvelope.page;
 }
 
 export async function setCachedUserPhotoFeedPage1(
@@ -94,9 +138,10 @@ export async function setCachedUserPhotoFeedPage1(
   page: PaginatedResult<PublicPhotoFeedItem>,
 ): Promise<void> {
   const version = await redisGetNamespaceVersion(FEED_VERSION_KEY);
+  const envelope: CachedVersionedFeedPage1 = { version, page };
   await redisSetJson(
-    buildUserFeedPage1CacheKey(version, userId),
-    page,
+    buildUserFeedPage1EnvelopeKey(userId),
+    envelope,
     FEED_CACHE_TTL_SECONDS,
   );
 }

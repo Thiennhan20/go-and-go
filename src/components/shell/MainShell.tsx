@@ -11,7 +11,6 @@ import type { Profile } from "@/lib/domain/types";
 import { AccountMenu } from "./AccountMenu";
 import { MainProfileContext } from "./MainProfileContext";
 import { NavigationIcon } from "./NavigationIcon";
-import { SiteFooter } from "./SiteFooter";
 
 interface MainShellProps {
   profile?: Profile | null;
@@ -92,7 +91,7 @@ export function MainShell({
     <MainProfileContext.Provider value={profileContextValue}>
       <AuthProfileContext.Provider value={updateProfile}>
         {profileSync}
-        <div className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-0">
+        <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
           <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95 md:backdrop-blur-sm">
             <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
               <Link
@@ -141,9 +140,7 @@ export function MainShell({
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-6">{children}</main>
-
-          <SiteFooter />
+          <main className="mx-auto max-w-5xl px-4 pt-5 pb-6">{children}</main>
 
           <nav
             aria-label="Điều hướng điện thoại"

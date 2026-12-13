@@ -3,6 +3,8 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Group, GroupRole, Profile } from "../../domain/types";
 import { getSiteUrl, isSupabaseConfigured } from "../../env";
+import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cache";
+import { runInBackground } from "../../server/background";
 import { createPresignedR2Url } from "../../storage/r2";
 import { createSupabaseServerClient } from "../../supabase/server";
 import {
@@ -186,6 +188,16 @@ export class SupabaseRepoContext {
     user: User,
     fallbackEmail?: string,
   ): Promise<Profile> {
+    const metaDisplayName = extractUserDisplayName(user);
+    const cachedProfile = await getCachedUserProfile(user.id);
+    if (
+      cachedProfile &&
+      (cachedProfile.displayName.trim() || !metaDisplayName) &&
+      (!fallbackEmail || cachedProfile.email.trim())
+    ) {
+      return cachedProfile;
+    }
+
     const { data: profileRow } = await supabase
       .from("profiles")
       .select("*")
@@ -203,7 +215,6 @@ export class SupabaseRepoContext {
     );
 
     let displayName = (profileRow?.display_name as string | null) ?? "";
-    const metaDisplayName = extractUserDisplayName(user);
 
     if (!displayName.trim() && metaDisplayName) {
       const { data: synced } = await supabase
@@ -226,7 +237,7 @@ export class SupabaseRepoContext {
     const avatarKey = (profileRow?.avatar_key as string | null) ?? null;
     const avatarUrl = avatarKey ? await createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : null;
 
-    return {
+    const profile: Profile = {
       id: user.id,
       email: contactEmail,
       displayName,
@@ -234,6 +245,10 @@ export class SupabaseRepoContext {
       authProvider,
       createdAt: profileRow?.created_at ?? new Date().toISOString(),
     };
+
+    runInBackground(() => setCachedUserProfile(profile));
+
+    return profile;
   }
 
   async fetchProfileMetaMap(

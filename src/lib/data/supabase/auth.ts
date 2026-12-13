@@ -1,7 +1,7 @@
 import { sanitizeAndCompressAvatar } from "../../domain/image-sanitizer";
 import type { Profile } from "../../domain/types";
 import { isSupabaseConfigured } from "../../env";
-import { invalidatePublicCaches } from "../../redis/app-cache";
+import { invalidatePublicCaches, invalidateUserProfileCache } from "../../redis/app-cache";
 import {
   buildAvatarObjectKey,
   createPresignedR2Url,
@@ -321,6 +321,7 @@ export async function updateDisplayName(
   const avatarKey = (data.avatar_key as string | null) ?? null;
   const [avatarUrl] = await Promise.all([
     avatarKey ? createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : Promise.resolve(null),
+    invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
 
@@ -375,6 +376,7 @@ export async function uploadAvatar(
 
   const [avatarUrl] = await Promise.all([
     createPresignedR2Url(newAvatarKey, AVATAR_URL_TTL),
+    invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
   return {
@@ -411,10 +413,14 @@ export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
   if (oldKey) {
     await Promise.all([
       deleteObjectFromR2(oldKey).catch(() => {}),
+      invalidateUserProfileCache(user.id),
       invalidatePublicCaches({ lobby: true, feed: true }),
     ]);
   } else {
-    await invalidatePublicCaches({ lobby: true, feed: true });
+    await Promise.all([
+      invalidateUserProfileCache(user.id),
+      invalidatePublicCaches({ lobby: true, feed: true }),
+    ]);
   }
 
   return {

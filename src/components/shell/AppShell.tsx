@@ -15,7 +15,6 @@ import { ThemeControls } from "@/components/theme/ThemeControls";
 import type { GroupSwitcherItem, Profile } from "@/lib/domain/types";
 import { AccountMenu } from "./AccountMenu";
 import { NavigationIcon } from "./NavigationIcon";
-import { SiteFooter } from "./SiteFooter";
 
 interface AppShellProps {
   groupId: string;
@@ -108,7 +107,7 @@ export function AppShell({
   ];
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-0">
+    <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
       <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95 md:backdrop-blur-sm">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -230,11 +229,9 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-6">
+      <main className="mx-auto max-w-5xl px-4 pt-5 pb-6">
         <AuthProfileContext.Provider value={setProfile}>{children}</AuthProfileContext.Provider>
       </main>
-
-      <SiteFooter />
 
       <nav
         aria-label="Điều hướng điện thoại"

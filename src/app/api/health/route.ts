@@ -1,6 +1,9 @@
+import { SupabaseRepoContext } from "@/lib/data/supabase/context";
+import { warmLobbyPage1CacheIfStale } from "@/lib/data/supabase/rooms";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getRedisClient } from "@/lib/redis/client";
 import { noStoreJson } from "@/lib/security/http";
+import { runInBackground } from "@/lib/server/background";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 type DependencyStatus = "ok" | "unconfigured" | "degraded" | "error";
@@ -30,6 +33,11 @@ export async function GET() {
       }
     })(),
   ]);
+
+  if (supabaseStatus === "ok" && redisStatus === "ok") {
+    const repoCtx = new SupabaseRepoContext();
+    runInBackground(() => warmLobbyPage1CacheIfStale(repoCtx));
+  }
 
   const healthy = supabaseStatus !== "error";
   return noStoreJson(

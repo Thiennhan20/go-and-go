@@ -1,7 +1,6 @@
 import { Camera, Compass, FolderHeart } from "lucide-react";
 import Link from "next/link";
 import { PageLoading } from "@/components/shell/PageLoading";
-import { SiteFooter } from "@/components/shell/SiteFooter";
 import { BrandMark } from "@/components/ui/BrandMark";
 
 const NAV_ITEMS = [
@@ -12,7 +11,7 @@ const NAV_ITEMS = [
 
 export default function Loading() {
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-0">
+    <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
       <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
           <Link
@@ -49,11 +48,9 @@ export default function Loading() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-5 pb-6">
+      <main className="mx-auto max-w-5xl px-4 pt-5 pb-6">
         <PageLoading />
       </main>
-
-      <SiteFooter />
 
       <nav
         aria-label="Điều hướng điện thoại"

@@ -32,7 +32,12 @@ import {
   signGroupCover,
 } from "./mappers";
 import { createOrGetPlace, hydratePlaces } from "./places";
-import { type PhotoLikeRow, signR2Photos } from "./social-photos";
+import {
+  type DbPhotoWithLikesRow,
+  extractEmbeddedPhotoLikes,
+  type PhotoLikeRow,
+  signR2Photos,
+} from "./social-photos";
 
 export function buildLastVisitMap(visits: DbVisitRow[]): Map<string, string> {
   const lastVisitMap = new Map<string, string>();
@@ -277,7 +282,7 @@ export async function getTodayPoll(
       .limit(5),
     supabase
       .from("lunch_photos")
-      .select("*")
+      .select("*, photo_likes(user_id)")
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -316,7 +321,7 @@ export async function getTodayPoll(
     (p) => p.status === "open" && p.expires_at && isRoomExpired(p.expires_at),
   );
 
-  const rawPhotoRows = (photosData ?? []) as DbPhotoRow[];
+  const rawPhotoRows = (photosData ?? []) as DbPhotoWithLikesRow[];
   const photosHasMore = rawPhotoRows.length > PHOTO_PAGE_LIMIT;
   const photoRows = photosHasMore ? rawPhotoRows.slice(0, PHOTO_PAGE_LIMIT) : rawPhotoRows;
   const lastPhotoRow = photoRows[photoRows.length - 1];
@@ -364,6 +369,7 @@ export async function getTodayPoll(
     allProfiles,
     userId,
     role === "owner",
+    extractEmbeddedPhotoLikes(photoRows),
   );
 
   const resolvedMemberCount = memberCount ?? 1;

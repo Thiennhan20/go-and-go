@@ -32,12 +32,14 @@ import {
   getCachedLobbyPage1,
   getCachedUserPhotoFeed,
   getCachedUserPhotoFeedPage1,
+  getLobbyPage1RemainingTtl,
   invalidatePublicCaches,
   setCachedLobbyBase,
   setCachedLobbyPage1,
   setCachedUserPhotoFeed,
   setCachedUserPhotoFeedPage1,
 } from "../../redis/app-cache";
+import { runInBackground } from "../../server/background";
 import { buildCoverObjectKey, deleteObjectFromR2, uploadBufferToR2 } from "../../storage/r2";
 import { createSupabaseServerClient } from "../../supabase/server";
 import {
@@ -66,7 +68,11 @@ import {
 } from "./mappers";
 import { hydratePlaces } from "./places";
 import { assembleRankedNominations, buildLastVisitMap } from "./polls";
-import { signR2Photos } from "./social-photos";
+import {
+  type DbPhotoWithLikesRow,
+  extractEmbeddedPhotoLikes,
+  signR2Photos,
+} from "./social-photos";
 
 export async function previewInvite(token: string): Promise<InvitePreview> {
   if (!isSupabaseConfigured()) return { status: "not_found" };
@@ -183,21 +189,31 @@ async function fetchLobbyBaseData(
   return hydrateLobbyBaseFromGroups(ctx, supabase, rawGroups);
 }
 
+async function fetchUserMembershipsForGroups(
+  supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
+  userId: string | null,
+  groupIds: string[],
+): Promise<Array<{ group_id: string; role: string }>> {
+  if (!userId || groupIds.length === 0) return [];
+  const { data } = await supabase
+    .from("group_members")
+    .select("group_id, role")
+    .eq("user_id", userId)
+    .in("group_id", groupIds);
+  return (data ?? []) as Array<{ group_id: string; role: string }>;
+}
+
 async function assembleLobbyCards(
   supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
   userId: string | null,
   base: CachedLobbyBasePayload,
+  preloadedMemberships?: Array<{ group_id: string; role: string }>,
 ): Promise<LobbyRoomCard[]> {
   if (base.groups.length === 0) return [];
 
   const groupIds = base.groups.map((group) => group.id);
-  const { data: myMemberships } = userId
-    ? await supabase
-        .from("group_members")
-        .select("group_id, role")
-        .eq("user_id", userId)
-        .in("group_id", groupIds)
-    : { data: [] as Array<{ group_id: string; role: string }> };
+  const myMemberships =
+    preloadedMemberships ?? (await fetchUserMembershipsForGroups(supabase, userId, groupIds));
 
   const myRoleByGroup = new Map<string, GroupRole>();
   for (const m of myMemberships ?? []) {
@@ -305,7 +321,13 @@ export async function listLobbyRoomsPage(
   ]);
 
   if (cachedPage1) {
-    const items = await assembleLobbyCards(supabase, user?.id ?? null, cachedPage1);
+    const activeGroups = !showExpired
+      ? cachedPage1.groups.filter((g) => !isRoomExpired(g.expiresAt))
+      : cachedPage1.groups;
+    const items = await assembleLobbyCards(supabase, user?.id ?? null, {
+      ...cachedPage1,
+      groups: activeGroups,
+    });
     return {
       items,
       nextCursor: cachedPage1.nextCursor,
@@ -346,26 +368,65 @@ export async function listLobbyRoomsPage(
   const nextCursor =
     hasMore && lastGroup ? encodeTimeIdCursor(lastGroup.createdAt, lastGroup.id) : null;
 
-  const base = await hydrateLobbyBaseFromGroups(ctx, supabase, pageGroups);
+  const pageGroupIds = pageGroups.map((g) => g.id);
+  const [base, memberships] = await Promise.all([
+    hydrateLobbyBaseFromGroups(ctx, supabase, pageGroups),
+    fetchUserMembershipsForGroups(supabase, user?.id ?? null, pageGroupIds),
+  ]);
   if (isDefaultPage1) {
-    await setCachedLobbyPage1({ ...base, nextCursor, hasMore });
+    runInBackground(() => setCachedLobbyPage1({ ...base, nextCursor, hasMore }));
   }
 
-  const items = await assembleLobbyCards(supabase, user?.id ?? null, base);
+  const items = await assembleLobbyCards(supabase, user?.id ?? null, base, memberships);
   return { items, nextCursor, hasMore };
+}
+
+export async function warmLobbyPage1CacheIfStale(ctx: SupabaseRepoContext): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const remainingTtl = await getLobbyPage1RemainingTtl();
+  if (remainingTtl === null || remainingTtl > 90) return;
+
+  const limit = 8;
+  const supabase = await ctx.getServerClient();
+  const { data: groupsData, error } = await supabase
+    .from("groups")
+    .select("*")
+    .gt("expires_at", new Date().toISOString())
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+
+  if (error) return;
+
+  const allFetched = ((groupsData ?? []) as DbGroupRow[]).map((r) => mapGroup(r));
+  const hasMore = allFetched.length > limit;
+  const pageGroups = hasMore ? allFetched.slice(0, limit) : allFetched;
+  const lastGroup = pageGroups[pageGroups.length - 1];
+  const nextCursor =
+    hasMore && lastGroup ? encodeTimeIdCursor(lastGroup.createdAt, lastGroup.id) : null;
+
+  const base = await hydrateLobbyBaseFromGroups(ctx, supabase, pageGroups);
+  await setCachedLobbyPage1({ ...base, nextCursor, hasMore });
 }
 
 async function hydrateFeedItemsForRows(
   ctx: SupabaseRepoContext,
   supabase: Awaited<ReturnType<typeof ctx.getServerClient>>,
-  rows: DbPhotoRow[],
+  rows: DbPhotoWithLikesRow[],
   groupMap: Map<string, { id: string; name: string; session_type: SessionType }>,
   userId: string,
 ): Promise<PublicPhotoFeedItem[]> {
   if (rows.length === 0) return [];
   const uploaderIds = rows.map((r) => r.uploaded_by);
   const profileMap = await ctx.fetchProfileMetaMap(supabase, uploaderIds);
-  const signed = await signR2Photos(supabase, rows, profileMap, userId, false);
+  const signed = await signR2Photos(
+    supabase,
+    rows,
+    profileMap,
+    userId,
+    false,
+    extractEmbeddedPhotoLikes(rows),
+  );
   return signed.map((photo) => {
     const grp = groupMap.get(photo.groupId)!;
     return {
@@ -382,27 +443,34 @@ async function fetchViewerJoinedPublicGroups(
   supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
   userId: string,
 ): Promise<Array<{ id: string; name: string; session_type: SessionType }>> {
-  const { data: memberships } = await supabase
+  const { data: joinedData, error } = await supabase
     .from("group_members")
-    .select("group_id")
-    .eq("user_id", userId);
+    .select("group_id, groups!inner(id, name, session_type, visibility)")
+    .eq("user_id", userId)
+    .eq("groups.visibility", "public");
 
-  const joinedIds = Array.from(
-    new Set((memberships ?? []).map((m) => m.group_id as string).filter(Boolean)),
-  );
-  if (joinedIds.length === 0) return [];
+  if (error || !joinedData) return [];
 
-  const { data: publicGroupsData } = await supabase
-    .from("groups")
-    .select("id, name, session_type")
-    .eq("visibility", "public")
-    .in("id", joinedIds);
-
-  return (publicGroupsData ?? []) as Array<{
-    id: string;
-    name: string;
-    session_type: SessionType;
-  }>;
+  const seen = new Set<string>();
+  const result: Array<{ id: string; name: string; session_type: SessionType }> = [];
+  for (const row of joinedData as unknown as Array<{
+    group_id: string;
+    groups:
+      | { id: string; name: string; session_type: SessionType }
+      | Array<{ id: string; name: string; session_type: SessionType }>
+      | null;
+  }>) {
+    const grp = Array.isArray(row.groups) ? row.groups[0] : row.groups;
+    if (grp && grp.id && !seen.has(grp.id)) {
+      seen.add(grp.id);
+      result.push({
+        id: grp.id,
+        name: grp.name,
+        session_type: grp.session_type,
+      });
+    }
+  }
+  return result;
 }
 
 export async function listPublicPhotoFeed(
@@ -459,14 +527,14 @@ export async function listPublicPhotoFeedPage(
   const groups = await fetchViewerJoinedPublicGroups(supabase, user.id);
   if (groups.length === 0) {
     const emptyPage = { items: [], nextCursor: null, hasMore: false };
-    if (isDefaultPage1) await setCachedUserPhotoFeedPage1(user.id, emptyPage);
+    if (isDefaultPage1) runInBackground(() => setCachedUserPhotoFeedPage1(user.id, emptyPage));
     return emptyPage;
   }
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
   let query = supabase
     .from("lunch_photos")
-    .select("*")
+    .select("*, photo_likes(user_id)")
     .in(
       "group_id",
       groups.map((g) => g.id),
@@ -485,7 +553,7 @@ export async function listPublicPhotoFeedPage(
 
   if (error) throw mapRpcError(error);
 
-  const rawRows = (photosData ?? []) as DbPhotoRow[];
+  const rawRows = (photosData ?? []) as DbPhotoWithLikesRow[];
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
   const lastRow = pageRows[pageRows.length - 1];
@@ -496,7 +564,7 @@ export async function listPublicPhotoFeedPage(
   const page: PaginatedResult<PublicPhotoFeedItem> = { items, nextCursor, hasMore };
 
   if (isDefaultPage1) {
-    await setCachedUserPhotoFeedPage1(user.id, page);
+    runInBackground(() => setCachedUserPhotoFeedPage1(user.id, page));
   }
   return page;
 }

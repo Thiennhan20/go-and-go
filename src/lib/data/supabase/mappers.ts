@@ -9,7 +9,7 @@ import type {
 import { createPresignedR2Url } from "../../storage/r2";
 import { AppError } from "../repository";
 
-export const POST_PHOTO_URL_TTL = 180;
+export const POST_PHOTO_URL_TTL = 900;
 export const AVATAR_URL_TTL = 3600;
 export const COVER_URL_TTL = 3600;
 
