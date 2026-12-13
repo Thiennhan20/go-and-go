@@ -41,6 +41,8 @@ export function AuthFormFlow({
     turnstileSiteKey,
     turnstileResetNonce,
     setTurnstileToken,
+    setTurnstileInteractive,
+    setTurnstileLoadFailed,
     notice,
     error,
     switchTab,
@@ -55,6 +57,21 @@ export function AuthFormFlow({
   } = flow;
 
   const spacingClass = compact ? "mt-4 space-y-3.5" : "mt-5 space-y-4";
+
+  function renderTurnstile(action: "register" | "forgot" | "resend", className = "mb-3") {
+    if (!turnstileSiteKey) return null;
+    return (
+      <TurnstileWidget
+        siteKey={turnstileSiteKey}
+        action={action}
+        resetNonce={turnstileResetNonce}
+        className={className}
+        onTokenChange={setTurnstileToken}
+        onInteractiveChange={setTurnstileInteractive}
+        onLoadFailedChange={setTurnstileLoadFailed}
+      />
+    );
+  }
 
   return (
     <>
@@ -172,15 +189,8 @@ export function AuthFormFlow({
             >
               <p>{error}</p>
               {needsVerificationHelp && (
-                <div className="space-y-2.5 pt-1">
-                  {turnstileSiteKey && (
-                    <TurnstileWidget
-                      siteKey={turnstileSiteKey}
-                      action="resend"
-                      resetNonce={turnstileResetNonce}
-                      onTokenChange={setTurnstileToken}
-                    />
-                  )}
+                <div className="pt-1">
+                  {renderTurnstile("resend", "mb-2.5")}
                   <button
                     type="button"
                     disabled={resending}
@@ -296,22 +306,16 @@ export function AuthFormFlow({
             </div>
           )}
 
-          {turnstileSiteKey && (
-            <TurnstileWidget
-              siteKey={turnstileSiteKey}
-              action="register"
-              resetNonce={turnstileResetNonce}
-              onTokenChange={setTurnstileToken}
-            />
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
-          >
-            {loading ? "Đang tạo tài khoản..." : "Đăng ký & gửi email kích hoạt"}
-          </button>
+          <div>
+            {renderTurnstile("register")}
+            <button
+              type="submit"
+              disabled={loading}
+              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+            >
+              {loading ? "Đang tạo tài khoản..." : "Đăng ký & gửi email kích hoạt"}
+            </button>
+          </div>
 
           <GoogleAuthButton
             nextPath={googleNextPath}
@@ -371,32 +375,25 @@ export function AuthFormFlow({
             >
               {checkingSession ? "Đang kiểm tra..." : "Tôi đã xác nhận email"}
             </button>
-            {turnstileSiteKey && (
-              <div className="pt-1">
-                <TurnstileWidget
-                  siteKey={turnstileSiteKey}
-                  action="resend"
-                  resetNonce={turnstileResetNonce}
-                  onTokenChange={setTurnstileToken}
-                />
+            <div>
+              {renderTurnstile("resend", "mb-2")}
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  disabled={resending}
+                  onClick={() => void handleResendVerification()}
+                  className="text-xs font-semibold text-[var(--ink-secondary)] hover:underline disabled:opacity-60"
+                >
+                  {resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab("login")}
+                  className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
+                >
+                  Chuyển sang Đăng nhập
+                </button>
               </div>
-            )}
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                disabled={resending}
-                onClick={() => void handleResendVerification()}
-                className="text-xs font-semibold text-[var(--ink-secondary)] hover:underline disabled:opacity-60"
-              >
-                {resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchTab("login")}
-                className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
-              >
-                Chuyển sang Đăng nhập
-              </button>
             </div>
           </div>
         </div>
@@ -444,30 +441,24 @@ export function AuthFormFlow({
             </div>
           )}
 
-          {turnstileSiteKey && (
-            <TurnstileWidget
-              siteKey={turnstileSiteKey}
-              action="forgot"
-              resetNonce={turnstileResetNonce}
-              onTokenChange={setTurnstileToken}
-            />
-          )}
-
-          <div className="flex flex-col gap-2">
-            <button
-              type="submit"
-              disabled={loading}
-              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
-            >
-              {loading ? "Đang gửi..." : "Gửi link đặt lại mật khẩu"}
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab("login")}
-              className={`${compact ? "min-h-9" : "min-h-10"} text-xs font-semibold text-[var(--ink-secondary)] hover:underline`}
-            >
-              Quay lại Đăng nhập
-            </button>
+          <div>
+            {renderTurnstile("forgot")}
+            <div className="flex flex-col gap-2">
+              <button
+                type="submit"
+                disabled={loading}
+                className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              >
+                {loading ? "Đang gửi..." : "Gửi link đặt lại mật khẩu"}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab("login")}
+                className={`${compact ? "min-h-9" : "min-h-10"} text-xs font-semibold text-[var(--ink-secondary)] hover:underline`}
+              >
+                Quay lại Đăng nhập
+              </button>
+            </div>
           </div>
         </form>
       )}

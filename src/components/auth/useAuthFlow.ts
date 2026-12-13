@@ -52,13 +52,122 @@ export function useAuthFlow({
 
   const checkingRef = useRef(false);
   const pendingVerifyCredentialsRef = useRef<{ email: string; password: string } | null>(null);
+  const turnstileTokenRef = useRef<string | null>(null);
+  const turnstileInteractiveRef = useRef(false);
+  const turnstileLoadFailedRef = useRef(false);
+  const turnstileWaitersRef = useRef<Set<() => void>>(new Set());
   const onSignedInRef = useRef(onSignedIn);
   const getNextPathRef = useRef(getNextPath);
 
+  const notifyTurnstileWaiters = useCallback(() => {
+    for (const wake of turnstileWaitersRef.current) {
+      wake();
+    }
+  }, []);
+
+  const handleTurnstileTokenChange = useCallback(
+    (token: string | null) => {
+      turnstileTokenRef.current = token;
+      setTurnstileToken(token);
+      notifyTurnstileWaiters();
+    },
+    [notifyTurnstileWaiters],
+  );
+
+  const handleTurnstileInteractiveChange = useCallback(
+    (interactive: boolean) => {
+      turnstileInteractiveRef.current = interactive;
+      notifyTurnstileWaiters();
+    },
+    [notifyTurnstileWaiters],
+  );
+
+  const handleTurnstileLoadFailedChange = useCallback(
+    (failed: boolean) => {
+      turnstileLoadFailedRef.current = failed;
+      notifyTurnstileWaiters();
+    },
+    [notifyTurnstileWaiters],
+  );
+
   const resetTurnstile = useCallback(() => {
+    turnstileTokenRef.current = null;
+    turnstileInteractiveRef.current = false;
     setTurnstileToken(null);
     setTurnstileResetNonce((prev) => prev + 1);
   }, []);
+
+  const ensureTurnstileToken = useCallback(async (): Promise<
+    { ok: true; token: string | null } | { ok: false; message: string }
+  > => {
+    if (!turnstileSiteKey) {
+      return { ok: true, token: null };
+    }
+    if (turnstileTokenRef.current) {
+      return { ok: true, token: turnstileTokenRef.current };
+    }
+    if (turnstileLoadFailedRef.current) {
+      return {
+        ok: false,
+        message:
+          "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho thiennhan.cv.",
+      };
+    }
+    if (turnstileInteractiveRef.current) {
+      return {
+        ok: false,
+        message: "Vui lòng tick ô xác nhận bảo mật ở trên trước khi tiếp tục.",
+      };
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        turnstileWaitersRef.current.delete(onStateUpdate);
+        clearTimeout(timer);
+      };
+
+      const finish = (
+        result: { ok: true; token: string | null } | { ok: false; message: string },
+      ) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+
+      const onStateUpdate = () => {
+        if (turnstileTokenRef.current) {
+          finish({ ok: true, token: turnstileTokenRef.current });
+          return;
+        }
+        if (turnstileLoadFailedRef.current) {
+          finish({
+            ok: false,
+            message:
+              "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho thiennhan.cv.",
+          });
+          return;
+        }
+        if (turnstileInteractiveRef.current) {
+          finish({
+            ok: false,
+            message: "Vui lòng hoàn tất xác minh bảo mật vừa hiện ra rồi bấm lại nhé.",
+          });
+        }
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          message: "Xác minh bảo mật đang phản hồi chậm. Vui lòng thử lại sau giây lát.",
+        });
+      }, 3000);
+
+      turnstileWaitersRef.current.add(onStateUpdate);
+      onStateUpdate();
+    });
+  }, [turnstileSiteKey]);
 
   const handleTurnstileFailure = useCallback(
     (
@@ -269,13 +378,14 @@ export function useAuthFlow({
       setError(pwErr);
       return;
     }
-    if (turnstileSiteKey && !turnstileToken) {
-      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật bên dưới rồi thử lại.");
-      return;
-    }
-
     setLoading(true);
     try {
+      const turnstileCheck = await ensureTurnstileToken();
+      if (!turnstileCheck.ok) {
+        setError(turnstileCheck.message);
+        return;
+      }
+
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -284,7 +394,7 @@ export function useAuthFlow({
           password,
           displayName: displayName.trim(),
           next: getNextPathRef.current(),
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(turnstileCheck.token ? { turnstileToken: turnstileCheck.token } : {}),
         }),
       });
       const data = await res.json();
@@ -310,21 +420,23 @@ export function useAuthFlow({
 
   async function handleResendVerification() {
     if (!email.trim()) return;
-    if (turnstileSiteKey && !turnstileToken) {
-      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật trước khi gửi lại email.");
-      return;
-    }
     setResending(true);
     setError(null);
     setNotice(null);
     try {
+      const turnstileCheck = await ensureTurnstileToken();
+      if (!turnstileCheck.ok) {
+        setError(turnstileCheck.message);
+        return;
+      }
+
       const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email,
           next: getNextPathRef.current(),
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(turnstileCheck.token ? { turnstileToken: turnstileCheck.token } : {}),
         }),
       });
       const data = await res.json();
@@ -344,20 +456,22 @@ export function useAuthFlow({
 
   async function handleForgotPassword(e: React.FormEvent) {
     e.preventDefault();
-    if (turnstileSiteKey && !turnstileToken) {
-      setError("Vui lòng đợi hoặc hoàn tất bước xác minh bảo mật bên dưới rồi thử lại.");
-      return;
-    }
     setLoading(true);
     setError(null);
     setNotice(null);
     try {
+      const turnstileCheck = await ensureTurnstileToken();
+      if (!turnstileCheck.ok) {
+        setError(turnstileCheck.message);
+        return;
+      }
+
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email,
-          ...(turnstileToken ? { turnstileToken } : {}),
+          ...(turnstileCheck.token ? { turnstileToken: turnstileCheck.token } : {}),
         }),
       });
       const data = await res.json();
@@ -454,7 +568,10 @@ export function useAuthFlow({
     needsVerificationHelp,
     turnstileSiteKey,
     turnstileResetNonce,
-    setTurnstileToken,
+    turnstileToken,
+    setTurnstileToken: handleTurnstileTokenChange,
+    setTurnstileInteractive: handleTurnstileInteractiveChange,
+    setTurnstileLoadFailed: handleTurnstileLoadFailedChange,
     notice,
     error,
     resetAll,

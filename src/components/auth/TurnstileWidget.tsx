@@ -13,6 +13,8 @@ interface TurnstileRenderOptions {
   "expired-callback"?: () => void;
   "error-callback"?: () => void;
   "timeout-callback"?: () => void;
+  "before-interactive-callback"?: () => void;
+  "after-interactive-callback"?: () => void;
 }
 
 interface TurnstileApi {
@@ -87,27 +89,38 @@ interface TurnstileWidgetProps {
   siteKey: string;
   action: string;
   resetNonce: number;
+  className?: string;
   onTokenChange: (token: string | null) => void;
+  onInteractiveChange?: (interactive: boolean) => void;
+  onLoadFailedChange?: (failed: boolean) => void;
 }
 
 export function TurnstileWidget({
   siteKey,
   action,
   resetNonce,
+  className,
   onTokenChange,
+  onInteractiveChange,
+  onLoadFailedChange,
 }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | null>(null);
   const onTokenChangeRef = useRef(onTokenChange);
+  const onInteractiveChangeRef = useRef(onInteractiveChange);
+  const onLoadFailedChangeRef = useRef(onLoadFailedChange);
   const lastResetNonceRef = useRef(resetNonce);
   const labelId = useId();
 
   const [theme, setTheme] = useState<"light" | "dark">(() => readActiveDocumentTheme());
+  const [isInteractive, setIsInteractive] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     onTokenChangeRef.current = onTokenChange;
-  }, [onTokenChange]);
+    onInteractiveChangeRef.current = onInteractiveChange;
+    onLoadFailedChangeRef.current = onLoadFailedChange;
+  }, [onTokenChange, onInteractiveChange, onLoadFailedChange]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -126,8 +139,11 @@ export function TurnstileWidget({
   useEffect(() => {
     if (!siteKey) return;
     let cancelled = false;
+    setIsInteractive(false);
     setLoadFailed(false);
     onTokenChangeRef.current(null);
+    onInteractiveChangeRef.current?.(false);
+    onLoadFailedChangeRef.current?.(false);
 
     loadTurnstileApi()
       .then((api) => {
@@ -146,11 +162,24 @@ export function TurnstileWidget({
           action,
           theme,
           size: "flexible",
-          appearance: "always",
+          appearance: "interaction-only",
           language: "vi",
+          "before-interactive-callback": () => {
+            if (!cancelled) {
+              setIsInteractive(true);
+              onInteractiveChangeRef.current?.(true);
+            }
+          },
+          "after-interactive-callback": () => {
+            if (!cancelled) {
+              setIsInteractive(false);
+              onInteractiveChangeRef.current?.(false);
+            }
+          },
           callback: (token) => {
             if (!cancelled) {
               setLoadFailed(false);
+              onLoadFailedChangeRef.current?.(false);
               onTokenChangeRef.current(token);
             }
           },
@@ -166,8 +195,11 @@ export function TurnstileWidget({
           },
           "error-callback": () => {
             if (!cancelled) {
-              onTokenChangeRef.current(null);
+              setIsInteractive(false);
               setLoadFailed(true);
+              onTokenChangeRef.current(null);
+              onInteractiveChangeRef.current?.(false);
+              onLoadFailedChangeRef.current?.(true);
             }
           },
         });
@@ -185,14 +217,19 @@ export function TurnstileWidget({
       })
       .catch(() => {
         if (!cancelled) {
-          onTokenChangeRef.current(null);
+          setIsInteractive(false);
           setLoadFailed(true);
+          onTokenChangeRef.current(null);
+          onInteractiveChangeRef.current?.(false);
+          onLoadFailedChangeRef.current?.(true);
         }
       });
 
     return () => {
       cancelled = true;
       onTokenChangeRef.current(null);
+      onInteractiveChangeRef.current?.(false);
+      onLoadFailedChangeRef.current?.(false);
       if (widgetIdRef.current && window.turnstile) {
         try {
           window.turnstile.remove(widgetIdRef.current);
@@ -207,7 +244,9 @@ export function TurnstileWidget({
   useEffect(() => {
     if (lastResetNonceRef.current === resetNonce) return;
     lastResetNonceRef.current = resetNonce;
+    setIsInteractive(false);
     onTokenChangeRef.current(null);
+    onInteractiveChangeRef.current?.(false);
     if (widgetIdRef.current && window.turnstile) {
       try {
         window.turnstile.reset(widgetIdRef.current);
@@ -219,14 +258,19 @@ export function TurnstileWidget({
 
   if (!siteKey) return null;
 
+  const isVisible = isInteractive || loadFailed;
+
   return (
-    <div aria-labelledby={labelId} className="space-y-1.5">
+    <div
+      aria-labelledby={labelId}
+      className={isVisible ? [className, "space-y-1.5"].filter(Boolean).join(" ") : undefined}
+    >
       <span id={labelId} className="sr-only">
         Xác minh bảo mật chống spam
       </span>
       <div
         ref={containerRef}
-        className="min-h-[65px] w-full overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
+        className="w-full overflow-hidden rounded-lg leading-none [&_iframe]:align-bottom"
       />
       {loadFailed && (
         <p role="alert" className="text-xs leading-relaxed text-[var(--status-danger)]">
@@ -237,4 +281,3 @@ export function TurnstileWidget({
     </div>
   );
 }
-
