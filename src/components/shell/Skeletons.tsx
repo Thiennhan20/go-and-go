@@ -214,7 +214,7 @@ export function MyRoomsPageFallback() {
           <div>
             <h1 className="text-2xl font-bold tracking-[-0.02em]">Hồ sơ &amp; Phòng của tôi</h1>
             <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-              Quản lý ảnh đại diện (R2), tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
+              Quản lý ảnh đại diện, tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
             </p>
           </div>
           <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white">

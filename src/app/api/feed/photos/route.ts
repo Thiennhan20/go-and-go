@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
 import { clampPageLimit } from "@/lib/domain/pagination";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function GET(req: Request) {
   try {
@@ -10,9 +10,8 @@ export async function GET(req: Request) {
 
     const repo = getRepository();
     const page = await repo.listPublicPhotoFeedPage({ cursor, limit });
-    return NextResponse.json({
+    return noStoreJson({
       items: page.items,
-      photos: page.items,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
     });

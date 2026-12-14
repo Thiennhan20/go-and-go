@@ -9,6 +9,13 @@ export type PendingVoteIntent =
 export type PendingAuthAction =
   | { type: "create_room"; source: "lobby" | "shell" }
   | { type: "join_room"; groupId: string; source: "lobby" | "room" | "group" }
+  | {
+      type: "unlock_private_room";
+      groupId: string;
+      groupName: string;
+      hasPassword: boolean;
+      source: "lobby";
+    }
   | { type: "vote_action"; groupId: string; intent: PendingVoteIntent };
 
 const STORAGE_KEY = "go-and-go:pending-auth-action";

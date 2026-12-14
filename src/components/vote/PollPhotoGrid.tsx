@@ -35,7 +35,7 @@ export function PollPhotoGrid({
             </button>
           )}
           <Link
-            href={`/groups/${groupId}/photos`}
+            href={`/groups/${groupId}/today`}
             className="text-xs font-semibold text-[var(--ink-secondary)] hover:underline"
           >
             Xem toàn bộ album

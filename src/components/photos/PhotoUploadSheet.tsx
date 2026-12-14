@@ -13,13 +13,14 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+import { trackEvent } from "@/lib/analytics/client";
+import { requestCurrentPosition } from "@/lib/client/geolocation";
 import {
   isLikelyImageFile,
   type PreparedPhotoPair,
   preparePhotoPairInBrowser,
 } from "@/lib/client/image-compress";
 import { uploadPreparedPhoto } from "@/lib/client/photo-uploader";
-import { trackEvent } from "@/lib/analytics/client";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -141,29 +142,26 @@ export function PhotoUploadSheet({
     });
   }
 
-  function handleAttachCurrentLocation() {
+  async function handleAttachCurrentLocation() {
     setGeoNotice(null);
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGeoNotice("Trình duyệt không hỗ trợ định vị. Bạn cứ nhập tên địa điểm ở trên.");
+    const pos = await requestCurrentPosition({
+      enableHighAccuracy: false,
+      timeout: 5000,
+      maximumAge: 60_000,
+    });
+    if (!pos.ok) {
+      setGeoNotice(
+        pos.reason === "unsupported"
+          ? "Trình duyệt không hỗ trợ định vị. Bạn cứ nhập tên địa điểm ở trên."
+          : "Chưa lấy được vị trí GPS. Bạn vẫn có thể tự nhập tên quán hoặc khu vực.",
+      );
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocationCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        if (!locationLabel.trim()) {
-          setLocationLabel(
-            `Vị trí check-in (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
-          );
-        }
-        setGeoNotice(
-          `Đã gắn tọa độ (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}).`,
-        );
-      },
-      () => {
-        setGeoNotice("Chưa lấy được vị trí GPS. Bạn vẫn có thể tự nhập tên quán hoặc khu vực.");
-      },
-      { enableHighAccuracy: false, timeout: 5000, maximumAge: 60_000 },
-    );
+    setLocationCoords({ lat: pos.lat, lng: pos.lng });
+    if (!locationLabel.trim()) {
+      setLocationLabel(`Vị trí check-in (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)})`);
+    }
+    setGeoNotice(`Đã gắn tọa độ (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}).`);
   }
 
   async function startUpload() {
@@ -433,7 +431,7 @@ export function PhotoUploadSheet({
             {uploading && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
-                  <span>Đang tối ưu &amp; tải ảnh lên R2...</span>
+                  <span>Đang tối ưu &amp; tải ảnh lên...</span>
                   <span className="tabular-nums font-semibold">{progress}%</span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]">

@@ -2,7 +2,16 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
 import { clampPageLimit } from "@/lib/domain/pagination";
-import { noStoreJson } from "@/lib/security/http";
+import {
+  noStoreJson,
+  parseOptionalFloat,
+  parseOptionalInt,
+  parseOptionalString,
+} from "@/lib/security/http";
+import {
+  ROOM_PASSWORD_MAX_LENGTH,
+  ROOM_PASSWORD_MIN_LENGTH,
+} from "@/lib/security/room-password";
 
 const createGroupSchema = z.object({
   name: z
@@ -19,23 +28,14 @@ const createGroupSchema = z.object({
   meetingLng: z.number().min(-180).max(180).nullable().optional(),
   meetingLabel: z.string().trim().max(160).nullable().optional(),
   searchRadiusM: z.number().int().min(200).max(10000).optional(),
+  roomPassword: z
+    .string()
+    .trim()
+    .min(ROOM_PASSWORD_MIN_LENGTH, `Mật khẩu phòng cần ít nhất ${ROOM_PASSWORD_MIN_LENGTH} ký tự.`)
+    .max(ROOM_PASSWORD_MAX_LENGTH, `Mật khẩu phòng tối đa ${ROOM_PASSWORD_MAX_LENGTH} ký tự.`)
+    .nullable()
+    .optional(),
 });
-
-function parseOptionalFloat(raw: FormDataEntryValue | null): number | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
-}
-
-function parseOptionalInt(raw: FormDataEntryValue | null): number | undefined {
-  if (typeof raw !== "string" || !raw.trim()) return undefined;
-  const num = Number(raw);
-  return Number.isFinite(num) ? Math.round(num) : undefined;
-}
-
-function parseOptionalString(raw: FormDataEntryValue | null): string | null {
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-}
 
 export async function GET(req: Request) {
   try {
@@ -53,7 +53,6 @@ export async function GET(req: Request) {
     const page = await repo.listMyGroupsPage({ cursor, limit });
     return noStoreJson({
       items: page.items,
-      groups: page.items,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
     });
@@ -106,7 +105,20 @@ export async function POST(req: Request) {
       meetingLng: parseOptionalFloat(formData.get("meetingLng")),
       meetingLabel: parseOptionalString(formData.get("meetingLabel")),
       searchRadiusM: parseOptionalInt(formData.get("searchRadiusM")),
+      roomPassword: parseOptionalString(formData.get("roomPassword")),
     });
+
+    if (input.visibility === "private" && !input.roomPassword) {
+      return noStoreJson(
+        {
+          error: {
+            code: "ROOM_PASSWORD_REQUIRED",
+            message: `Phòng riêng tư cần đặt mật khẩu tối thiểu ${ROOM_PASSWORD_MIN_LENGTH} ký tự.`,
+          },
+        },
+        { status: 400 },
+      );
+    }
 
     const coverBuffer = Buffer.from(await coverEntry.arrayBuffer());
     const repo = getRepository();

@@ -14,10 +14,13 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { groupId } = await params;
   try {
-    const room = await getPageRepository().getGroupHeader(groupId);
-    const roomName = room.name;
+    const preview = await getPageRepository().getGroupAccessPreview(groupId);
+    if (!preview) {
+      throw new Error("NOT_FOUND");
+    }
+    const roomName = preview.name;
     const description =
-      room.description ||
+      preview.description ||
       `Tham gia phòng ${roomName} trên Đi Đâu Đây để xem địa điểm, album ảnh và trò chuyện cùng mọi người.`;
     return {
       title: roomName,

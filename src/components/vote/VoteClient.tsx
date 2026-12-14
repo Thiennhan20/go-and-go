@@ -1,6 +1,7 @@
 "use client";
 
-import { AlertCircle, Lock, Plus, UserPlus, Utensils } from "lucide-react";
+import { AlertCircle, Camera, Lock, Plus, UserPlus, Utensils } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -497,7 +498,7 @@ export function VoteClient({
         />
       )}
 
-      {activePollDetail && (
+      {activePollDetail && historicalPoll && (
         <PollPhotoGrid
           groupId={groupId}
           photos={activePollDetail.photos}
@@ -509,6 +510,23 @@ export function VoteClient({
           }}
           onSelectPhotoIndex={setLightboxIndex}
         />
+      )}
+
+      {activePollDetail && !historicalPoll && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <Camera className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
+            <span className="text-sm font-semibold text-[var(--ink-primary)]">
+              Album ảnh của phòng ({data.totalPhotoCount ?? activePollDetail.photos.length})
+            </span>
+          </div>
+          <Link
+            href={`/groups/${groupId}/today`}
+            className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
+          >
+            Xem &amp; tương tác trong tab Phòng &amp; Ảnh →
+          </Link>
+        </section>
       )}
 
       <ManualPlaceModal

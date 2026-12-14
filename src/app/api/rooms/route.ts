@@ -1,7 +1,7 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import type { RoomVisibility, SessionType } from "@/lib/domain/types";
+import { noStoreJson } from "@/lib/security/http";
 
 const VALID_SESSIONS = new Set<string>(["all", "morning", "lunch", "afternoon", "evening", "hangout"]);
 const VALID_VISIBILITIES = new Set<string>(["all", "public", "private"]);
@@ -29,9 +29,8 @@ export async function GET(req: Request) {
       includeProfile ? repo.getCurrentProfile() : Promise.resolve(undefined),
     ]);
 
-    return NextResponse.json({
+    return noStoreJson({
       items: page.items,
-      rooms: page.items,
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
       ...(includeProfile ? { profile } : {}),

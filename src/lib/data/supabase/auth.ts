@@ -17,65 +17,11 @@ import {
   AppError,
   type LoginResult,
   type RealtimeTokenResult,
-  type RefreshSessionResult,
   type RegisterInput,
   type RegisterResult,
-  type RequestOtpResult,
-  type VerifyOtpResult,
 } from "../repository";
 import type { SupabaseRepoContext } from "./context";
 import { AVATAR_URL_TTL, mapRpcError } from "./mappers";
-
-export async function requestOtp(
-  ctx: SupabaseRepoContext,
-  email: string,
-  nextPath?: string,
-): Promise<RequestOtpResult> {
-  ctx.ensureConfigured();
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithOtp({
-    email: email.trim().toLowerCase(),
-    options: {
-      emailRedirectTo: ctx.buildAuthCallbackUrl(nextPath),
-    },
-  });
-  if (error) {
-    throw new AppError("OTP_SEND_FAILED", error.message, 400);
-  }
-  return { ok: true };
-}
-
-export async function verifyOtp(
-  ctx: SupabaseRepoContext,
-  email: string,
-  token: string,
-): Promise<VerifyOtpResult> {
-  ctx.ensureConfigured();
-  const supabase = await createSupabaseServerClient();
-  const normalizedEmail = email.trim().toLowerCase();
-  const { data, error } = await supabase.auth.verifyOtp({
-    email: normalizedEmail,
-    token: token.trim(),
-    type: "email",
-  });
-  if (error || !data.user) {
-    throw new AppError("INVALID_OTP", "Mã xác minh không đúng hoặc đã hết hạn.", 400);
-  }
-  if (!data.user.email_confirmed_at) {
-    await supabase.auth.signOut();
-    throw new AppError(
-      "EMAIL_NOT_VERIFIED",
-      "Tài khoản chưa xác nhận email kích hoạt.",
-      403,
-    );
-  }
-
-  const profile = await ctx.loadAndSyncProfileForUser(supabase, data.user, normalizedEmail);
-  return {
-    profile,
-    needsDisplayName: profile.displayName.trim().length === 0,
-  };
-}
 
 export async function registerWithPassword(
   ctx: SupabaseRepoContext,
@@ -175,19 +121,6 @@ export async function loginWithPassword(
     profile,
     needsDisplayName: profile.displayName.trim().length === 0,
     expiresAt: data.session?.expires_at ?? null,
-  };
-}
-
-export async function refreshSession(ctx: SupabaseRepoContext): Promise<RefreshSessionResult> {
-  ctx.ensureConfigured();
-  const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.auth.refreshSession();
-  if (error || !data.session || !data.user?.email_confirmed_at) {
-    throw new AppError("SESSION_EXPIRED", "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", 401);
-  }
-  return {
-    ok: true,
-    expiresAt: data.session.expires_at ?? null,
   };
 }
 

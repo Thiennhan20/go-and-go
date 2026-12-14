@@ -275,7 +275,7 @@ export function TurnstileWidget({
       {loadFailed && (
         <p role="alert" className="text-xs leading-relaxed text-[var(--status-danger)]">
           Không tải được hộp xác minh bảo mật (có thể do trình chặn quảng cáo hoặc mạng chậm). Hãy
-          thử tải lại trang hoặc tắt chặn cho thiennhan.cv.
+          thử tải lại trang hoặc tắt trình chặn quảng cáo cho trang web này.
         </p>
       )}
     </div>

@@ -1,17 +1,15 @@
 import { redirect } from "next/navigation";
 import { OnboardingClient } from "@/components/onboarding/OnboardingClient";
-import { getRepository } from "@/lib/data";
+import { getPageRepository } from "@/lib/data";
+import { sanitizeInternalNextPath } from "@/lib/security/http";
 
 export const dynamic = "force-dynamic";
 
-function sanitizeNextPath(raw: string | string[] | undefined): string | null {
+function resolveOnboardingNextPath(raw: string | string[] | undefined): string | null {
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (!value) return null;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed === "/onboarding") {
-    return null;
-  }
-  return trimmed;
+  const sanitized = sanitizeInternalNextPath(value);
+  return sanitized === "/" || sanitized === "/onboarding" ? null : sanitized;
 }
 
 export default async function OnboardingPage({
@@ -20,8 +18,8 @@ export default async function OnboardingPage({
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
   const resolvedParams = await searchParams;
-  const nextPath = sanitizeNextPath(resolvedParams.next);
-  const repo = getRepository();
+  const nextPath = resolveOnboardingNextPath(resolvedParams.next);
+  const repo = getPageRepository();
   const profile = await repo.getCurrentProfile();
   if (!profile) {
     redirect(

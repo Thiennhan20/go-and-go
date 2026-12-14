@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 const createPlaceSchema = z.object({
   source: z.enum(["google", "manual"]),
@@ -20,7 +20,7 @@ export async function GET(
     const { groupId } = await context.params;
     const repo = getRepository();
     const places = await repo.listGroupPlaces(groupId);
-    return NextResponse.json({ places });
+    return noStoreJson({ places });
   } catch (err) {
     return handleApiError(err);
   }
@@ -36,7 +36,7 @@ export async function POST(
     const input = createPlaceSchema.parse(body);
     const repo = getRepository();
     const place = await repo.createOrGetPlace(groupId, input);
-    return NextResponse.json({ place }, { status: 201 });
+    return noStoreJson({ place }, { status: 201 });
   } catch (err) {
     return handleApiError(err);
   }

@@ -198,7 +198,7 @@ export function OnboardingClient({
                   type="text"
                   value={inviteInput}
                   onChange={(e) => setInviteInput(e.target.value)}
-                  placeholder="https://thiennhan.cv/invite/..."
+                  placeholder="Dán link lời mời hoặc mã phòng tại đây..."
                   className="mt-1 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-base sm:text-sm"
                 />
               </div>

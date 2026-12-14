@@ -22,15 +22,9 @@ export async function GET(
     const before = searchParams.get("before");
     const rawLimit = searchParams.get("limit");
     const repo = getRepository();
-
-    if (before !== null || rawLimit !== null) {
-      const limit = clampPageLimit(rawLimit, 20, 50);
-      const page = await repo.listRoomCommentsPage(groupId, { before, limit });
-      return noStoreJson(page);
-    }
-
-    const comments = await repo.listRoomComments(groupId);
-    return noStoreJson({ comments });
+    const limit = clampPageLimit(rawLimit, 20, 50);
+    const page = await repo.listRoomCommentsPage(groupId, { before, limit });
+    return noStoreJson(page);
   } catch (err) {
     return handleApiError(err);
   }

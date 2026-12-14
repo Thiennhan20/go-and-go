@@ -72,7 +72,7 @@ export function PollHistorySection({ groupId, history }: PollHistorySectionProps
               </div>
 
               <Link
-                href={`/groups/${groupId}/today?pollId=${item.poll.id}`}
+                href={`/groups/${groupId}/vote?pollId=${item.poll.id}`}
                 className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
               >
                 Xem phiên này

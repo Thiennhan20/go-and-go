@@ -8,12 +8,13 @@ import { AuthModal } from "@/components/auth/AuthModal";
 import { PhotoLightbox } from "@/components/photos/PhotoLightbox";
 import { PhotoUploadSheet } from "@/components/photos/PhotoUploadSheet";
 import { useGroupRealtime } from "@/components/shell/useGroupRealtime";
+import { trackEvent } from "@/lib/analytics/client";
+import { mergeUniqueById, prependUniqueById } from "@/lib/client/pagination";
 import {
   consumePendingAuthAction,
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
-import { trackEvent } from "@/lib/analytics/client";
 import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
 import type { LunchPhoto, RoomComment, TodayPollPayload } from "@/lib/domain/types";
 import { RoomCommentsSection } from "./RoomCommentsSection";
@@ -129,17 +130,10 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         hasMore?: boolean;
       };
       const incoming = json.items ?? [];
-      setData((prev) => {
-        const seen = new Set(prev.photos.map((p) => p.id));
-        const merged = [...prev.photos];
-        for (const p of incoming) {
-          if (!seen.has(p.id)) {
-            seen.add(p.id);
-            merged.push(p);
-          }
-        }
-        return { ...prev, photos: merged };
-      });
+      setData((prev) => ({
+        ...prev,
+        photos: mergeUniqueById(prev.photos, incoming, (p) => p.id),
+      }));
       setPhotosNextCursor(json.nextCursor ?? null);
       setPhotosHasMore(Boolean(json.hasMore));
     } catch {
@@ -168,11 +162,10 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         hasMore?: boolean;
       };
       const incoming = json.items ?? [];
-      setData((prev) => {
-        const seen = new Set(prev.comments.map((c) => c.id));
-        const olderUnique = incoming.filter((c) => !seen.has(c.id));
-        return { ...prev, comments: [...olderUnique, ...prev.comments] };
-      });
+      setData((prev) => ({
+        ...prev,
+        comments: prependUniqueById(incoming, prev.comments, (c) => c.id),
+      }));
       setCommentsNextCursor(json.nextCursor ?? null);
       setCommentsHasMore(Boolean(json.hasMore));
     } catch {
@@ -379,7 +372,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
 
   return (
     <div className="space-y-5">
-      <RoomHeroCard data={data} />
+      <RoomHeroCard data={data} totalPhotoCount={totalPhotoCount} />
 
       {errorMessage && (
         <div

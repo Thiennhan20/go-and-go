@@ -1,4 +1,7 @@
 import type { CookieOptions } from "@supabase/ssr";
+import { NextResponse } from "next/server";
+
+export const SUPABASE_AUTH_COOKIE_RE = /^(sb-.+-auth-token)(?:\.(\d+))?$/;
 
 export interface CookieRequestContext {
   url?: string;
@@ -62,5 +65,28 @@ export function hardenAuthCookieOptions(
     path: options?.path ?? "/",
     secure: resolveSecureFlag(context),
   };
+}
+
+export function redirectWithAuthCookies(
+  url: string | URL,
+  pendingCookies: Array<{ name: string; value: string; options: CookieOptions }>,
+  requestContext: CookieRequestContext,
+  extraTransform?: (response: NextResponse) => void,
+): NextResponse {
+  const response = NextResponse.redirect(url);
+  extraTransform?.(response);
+  for (const { name, value, options } of pendingCookies) {
+    response.cookies.set(name, value, hardenAuthCookieOptions(options, requestContext));
+  }
+  response.headers.set("Cache-Control", "no-store, max-age=0");
+  response.headers.set("Pragma", "no-cache");
+  return response;
+}
+
+export function isMissingSchemaColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === "42703" || error.code === "PGRST204") return true;
+  const msg = (error.message || "").toLowerCase();
+  return msg.includes("google_sub") || msg.includes("auth_provider");
 }
 

@@ -7,7 +7,6 @@ import type { GroupMember, Profile } from "@/lib/domain/types";
 interface MemberListSectionProps {
   members: GroupMember[];
   profile: Profile | null;
-  isMember: boolean;
   isOwner: boolean;
   busy: string | null;
   onRemoveMember: (targetUserId: string, name: string) => void;
@@ -16,7 +15,6 @@ interface MemberListSectionProps {
 export function MemberListSection({
   members,
   profile,
-  isMember,
   isOwner,
   busy,
   onRemoveMember,
@@ -51,9 +49,6 @@ export function MemberListSection({
                     {m.role === "owner" ? "Chủ phòng" : "Thành viên"}
                   </span>
                 </div>
-                {isMember && m.email && (
-                  <div className="truncate text-xs text-[var(--ink-muted)]">{m.email}</div>
-                )}
               </div>
             </div>
 

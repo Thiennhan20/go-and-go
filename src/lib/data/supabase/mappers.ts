@@ -21,6 +21,7 @@ export interface DbGroupRow {
   session_type?: SessionType;
   description?: string | null;
   cover_storage_path?: string | null;
+  has_password?: boolean;
   expires_at?: string;
   meeting_lat: number | null;
   meeting_lng: number | null;
@@ -125,8 +126,8 @@ export function mapGroup(r: DbGroupRow, coverImageUrl: string | null = null): Gr
     visibility: r.visibility ?? "public",
     sessionType: r.session_type ?? "hangout",
     description: r.description ?? null,
-    coverStoragePath: r.cover_storage_path ?? null,
     coverImageUrl,
+    hasPassword: Boolean(r.has_password),
     expiresAt:
       r.expires_at ??
       new Date(new Date(r.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),
@@ -197,6 +198,25 @@ export function mapRpcError(error: { message?: string; code?: string }): AppErro
   if (msg.includes("FORBIDDEN")) {
     return new AppError("FORBIDDEN", "Bạn chưa có quyền truy cập phòng này.", 403);
   }
+  if (msg.includes("GROUP_NOT_FOUND")) {
+    return new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
+  }
+  if (msg.includes("POLL_NOT_FOUND")) {
+    return new AppError("POLL_NOT_FOUND", "Không tìm thấy phiên hoạt động này.", 404);
+  }
+  if (msg.includes("ROOM_PASSWORD_REQUIRED")) {
+    return new AppError("ROOM_PASSWORD_REQUIRED", "Vui lòng nhập mật khẩu phòng.", 400);
+  }
+  if (msg.includes("INVALID_ROOM_PASSWORD")) {
+    return new AppError("INVALID_ROOM_PASSWORD", "Mật khẩu phòng chưa đúng. Vui lòng thử lại.", 403);
+  }
+  if (msg.includes("ROOM_PASSWORD_NOT_SET")) {
+    return new AppError(
+      "ROOM_PASSWORD_NOT_SET",
+      "Phòng riêng tư này chưa đặt mật khẩu. Vui lòng dùng link mời từ chủ phòng.",
+      403,
+    );
+  }
   if (msg.includes("INVITE_EXPIRED")) {
     return new AppError("INVITE_EXPIRED", "Link mời này đã hết hạn.", 410);
   }
@@ -222,12 +242,16 @@ export function mapRpcError(error: { message?: string; code?: string }): AppErro
   if (msg.includes("NO_NOMINATIONS")) {
     return new AppError("NO_NOMINATIONS", "Cần ít nhất một địa điểm được đề xuất trước khi chốt.", 400);
   }
-  return new AppError("SERVER_ERROR", msg || "Đã xảy ra lỗi xử lý dữ liệu.", 400);
+  console.error("[RPC_ERROR]", error.code, msg);
+  return new AppError("SERVER_ERROR", "Đã xảy ra lỗi xử lý dữ liệu. Vui lòng thử lại.", 400);
 }
 
-export async function signGroupCover(group: Group): Promise<Group> {
-  if (!group.coverStoragePath) return group;
-  const url = await createPresignedR2Url(group.coverStoragePath, COVER_URL_TTL);
+export async function signGroupCover(
+  group: Group,
+  coverStoragePath?: string | null,
+): Promise<Group> {
+  if (!coverStoragePath) return group;
+  const url = await createPresignedR2Url(coverStoragePath, COVER_URL_TTL);
   return {
     ...group,
     coverImageUrl: url || null,

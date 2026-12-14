@@ -1,5 +1,6 @@
-import { ArrowLeft, Lock } from "lucide-react";
+import { ArrowLeft, SearchX } from "lucide-react";
 import Link from "next/link";
+import { PrivateRoomGate } from "@/components/rooms/PrivateRoomPasswordModal";
 import { AppShell } from "@/components/shell/AppShell";
 import { getPageRepository } from "@/lib/data";
 
@@ -14,24 +15,23 @@ export default async function GroupLayout({
 }) {
   const { groupId } = await params;
   const repo = getPageRepository();
-  const [profile, room] = await Promise.all([
+  const [profile, preview] = await Promise.all([
     repo.getCurrentProfile().catch(() => null),
-    repo.getGroupHeader(groupId).catch(() => null),
+    repo.getGroupAccessPreview(groupId).catch(() => null),
   ]);
 
-  if (!room) {
+  if (!preview) {
     return (
       <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-12 text-[var(--ink-primary)]">
         <div className="mx-auto max-w-md rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-6 text-center space-y-4">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--ink-primary)]">
-            <Lock className="h-6 w-6" aria-hidden="true" />
+            <SearchX className="h-6 w-6" aria-hidden="true" />
           </div>
-          <h1 className="text-xl font-bold">Phòng riêng tư</h1>
+          <h1 className="text-xl font-bold">Không tìm thấy phòng</h1>
           <p className="text-sm text-[var(--ink-secondary)]">
-            Đây là phòng riêng tư. Chỉ thành viên được mời qua link mới có thể xem hoạt động và ảnh
-            bên trong phòng.
+            Phòng này không tồn tại hoặc đã bị xóa.
           </p>
-          <div className="flex flex-wrap justify-center gap-2 pt-2">
+          <div className="flex justify-center pt-2">
             <Link
               href="/"
               className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
@@ -39,22 +39,18 @@ export default async function GroupLayout({
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Về phòng chờ</span>
             </Link>
-            {!profile && (
-              <Link
-                href={`/login?next=${encodeURIComponent(`/groups/${groupId}/today`)}`}
-                className="inline-flex min-h-11 items-center rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
-              >
-                Đăng nhập để kiểm tra
-              </Link>
-            )}
           </div>
         </div>
       </div>
     );
   }
 
+  if (preview.status === "locked_private") {
+    return <PrivateRoomGate preview={preview} profile={profile} />;
+  }
+
   return (
-    <AppShell groupId={groupId} groupName={room.name} profile={profile}>
+    <AppShell groupId={groupId} groupName={preview.name} profile={profile}>
       {children}
     </AppShell>
   );

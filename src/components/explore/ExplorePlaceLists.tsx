@@ -36,7 +36,7 @@ export function ExplorePlaceLists({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold">
-              Kết quả từ Google Places ({exploreResults.length})
+              Kết quả gợi ý gần đây ({exploreResults.length})
             </h2>
             <span className="text-xs text-[var(--ink-muted)]">Nguồn: Google Maps</span>
           </div>
@@ -104,7 +104,7 @@ export function ExplorePlaceLists({
           </h2>
           {searchStatus === "unconfigured" && (
             <span className="text-xs text-[var(--ink-muted)]">
-              Chạy ổn định không cần Google key
+              Chế độ lưu địa điểm thủ công
             </span>
           )}
         </div>

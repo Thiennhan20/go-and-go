@@ -25,10 +25,9 @@ export function handleApiError(err: unknown) {
       { status: 400 },
     );
   }
-  const message =
-    err instanceof Error ? err.message : "Đã có lỗi xảy ra. Vui lòng thử lại.";
+  console.error("[API_ERROR]", err);
   return NextResponse.json(
-    { error: { code: "INTERNAL_ERROR", message } },
+    { error: { code: "INTERNAL_ERROR", message: "Đã có lỗi xảy ra. Vui lòng thử lại sau." } },
     { status: 500 },
   );
 }

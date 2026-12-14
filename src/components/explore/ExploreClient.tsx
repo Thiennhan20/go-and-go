@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ManualPlaceModal } from "@/components/places/ManualPlaceModal";
 import { trackEvent } from "@/lib/analytics/client";
+import { requestCurrentPosition } from "@/lib/client/geolocation";
 import type {
   ExplorePlaceResult,
   Group,
@@ -161,46 +162,38 @@ export function ExploreClient({
     }, 60);
   }
 
-  function handleUseMyLocation() {
+  async function handleUseMyLocation() {
     setGeoMessage(null);
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
+    const pos = await requestCurrentPosition({ enableHighAccuracy: false, timeout: 8000 });
+    if (!pos.ok) {
       setGeoMessage(
-        "Trình duyệt không hỗ trợ định vị. Bạn có thể chọn điểm trên bản đồ hoặc thêm quán thủ công.",
+        pos.reason === "unsupported"
+          ? "Trình duyệt không hỗ trợ định vị. Bạn có thể chọn điểm trên bản đồ hoặc thêm quán thủ công."
+          : "Không thể lấy quyền vị trí (bạn đã từ chối hoặc thiết bị tắt GPS). Bạn vẫn có thể chọn điểm hẹn trên bản đồ hoặc thêm quán thủ công.",
       );
       return;
     }
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setSearchCenter({ lat, lng });
+    const { lat, lng } = pos;
+    setSearchCenter({ lat, lng });
 
-        if (myRole === "owner") {
-          const res = await fetch(`/api/groups/${groupId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              meetingLat: lat,
-              meetingLng: lng,
-              meetingLabel: "Vị trí hiện tại của phòng",
-            }),
-          });
-          if (res.ok) {
-            const json = await res.json();
-            setGroup(json.group);
-          }
-        }
-        setGeoMessage("Đã lấy vị trí hiện tại làm điểm tìm quán.");
-        await runPlacesSearch({ lat, lng });
-      },
-      () => {
-        setGeoMessage(
-          "Không thể lấy quyền vị trí (bạn đã từ chối hoặc thiết bị tắt GPS). Bạn vẫn có thể chọn điểm hẹn trên bản đồ hoặc thêm quán thủ công.",
-        );
-      },
-      { enableHighAccuracy: false, timeout: 8000 },
-    );
+    if (myRole === "owner") {
+      const res = await fetch(`/api/groups/${groupId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          meetingLat: lat,
+          meetingLng: lng,
+          meetingLabel: "Vị trí hiện tại của phòng",
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setGroup(json.group);
+      }
+    }
+    setGeoMessage("Đã lấy vị trí hiện tại làm điểm tìm quán.");
+    await runPlacesSearch({ lat, lng });
   }
 
   async function handlePickMeetingPoint(lat: number, lng: number) {

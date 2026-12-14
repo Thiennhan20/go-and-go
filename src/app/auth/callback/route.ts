@@ -1,9 +1,9 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
-import { NextResponse, type NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { getSiteUrl, isSupabaseConfigured } from "@/lib/env";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
-import { hardenAuthCookieOptions } from "@/lib/supabase/cookies";
+import { redirectWithAuthCookies } from "@/lib/supabase/cookies";
 import {
   extractUserContactEmail,
   extractUserDisplayName,
@@ -24,13 +24,7 @@ function redirectWithCookies(
   pendingCookies: Array<{ name: string; value: string; options: CookieOptions }>,
   request: NextRequest,
 ) {
-  const response = NextResponse.redirect(url);
-  for (const { name, value, options } of pendingCookies) {
-    response.cookies.set(name, value, hardenAuthCookieOptions(options, request));
-  }
-  response.headers.set("Cache-Control", "no-store, max-age=0");
-  response.headers.set("Pragma", "no-cache");
-  return response;
+  return redirectWithAuthCookies(url, pendingCookies, request);
 }
 
 function unwrapCallbackNextPath(candidatePath: string, origin: string): string {

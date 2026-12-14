@@ -41,3 +41,19 @@ export function noStoreJson(body: unknown, init?: ResponseInit): NextResponse {
   return res;
 }
 
+export function parseOptionalFloat(raw: FormDataEntryValue | null): number | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+export function parseOptionalInt(raw: FormDataEntryValue | null): number | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const num = Number(raw);
+  return Number.isFinite(num) ? Math.round(num) : undefined;
+}
+
+export function parseOptionalString(raw: FormDataEntryValue | null): string | null {
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+

@@ -10,8 +10,7 @@ import {
   redisSetJson,
 } from "./client";
 
-const LOBBY_BASE_CACHE_KEY = "cache:lobby:base:v1";
-const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v2:p1:lim8";
+const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v3:p1:lim8";
 const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";
@@ -43,14 +42,6 @@ export interface CachedLobbyBasePagePayload extends CachedLobbyBasePayload {
   hasMore: boolean;
 }
 
-export async function getCachedLobbyBase(): Promise<CachedLobbyBasePayload | null> {
-  return redisGetJson<CachedLobbyBasePayload>(LOBBY_BASE_CACHE_KEY);
-}
-
-export async function setCachedLobbyBase(payload: CachedLobbyBasePayload): Promise<void> {
-  await redisSetJson(LOBBY_BASE_CACHE_KEY, payload, LOBBY_CACHE_TTL_SECONDS);
-}
-
 export async function getCachedLobbyPage1(): Promise<CachedLobbyBasePagePayload | null> {
   return redisGetJson<CachedLobbyBasePagePayload>(LOBBY_PAGE1_CACHE_KEY);
 }
@@ -60,7 +51,7 @@ export async function setCachedLobbyPage1(payload: CachedLobbyBasePagePayload): 
 }
 
 export async function invalidateLobbyCache(): Promise<void> {
-  await redisDeleteKeys(LOBBY_BASE_CACHE_KEY, LOBBY_PAGE1_CACHE_KEY);
+  await redisDeleteKeys(LOBBY_PAGE1_CACHE_KEY);
 }
 
 export async function getLobbyPage1RemainingTtl(): Promise<number | null> {
@@ -93,25 +84,8 @@ function parseNamespaceVersion(raw: unknown): number {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
 }
 
-function buildUserFeedCacheKey(version: number, userId: string): string {
-  return `cache:feed:v${version}:user:${userId}`;
-}
-
 function buildUserFeedPage1EnvelopeKey(userId: string): string {
-  return `cache:feed:p1:lim12:user:${userId}`;
-}
-
-export async function getCachedUserPhotoFeed(userId: string): Promise<PublicPhotoFeedItem[] | null> {
-  const version = await redisGetNamespaceVersion(FEED_VERSION_KEY);
-  return redisGetJson<PublicPhotoFeedItem[]>(buildUserFeedCacheKey(version, userId));
-}
-
-export async function setCachedUserPhotoFeed(
-  userId: string,
-  items: PublicPhotoFeedItem[],
-): Promise<void> {
-  const version = await redisGetNamespaceVersion(FEED_VERSION_KEY);
-  await redisSetJson(buildUserFeedCacheKey(version, userId), items, FEED_CACHE_TTL_SECONDS);
+  return `cache:feed:p1:v2:lim12:user:${userId}`;
 }
 
 export async function getCachedUserPhotoFeedPage1(

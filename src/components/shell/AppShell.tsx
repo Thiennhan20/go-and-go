@@ -86,9 +86,7 @@ export function AppShell({
       href: `/groups/${groupId}/today`,
       label: "Phòng & Ảnh",
       icon: Camera,
-      active:
-        pathname.includes(`/groups/${groupId}/today`) ||
-        pathname.includes(`/groups/${groupId}/photos`),
+      active: pathname.includes(`/groups/${groupId}/today`),
     },
     {
       href: `/groups/${groupId}/vote`,

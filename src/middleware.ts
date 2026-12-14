@@ -1,7 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSiteUrl } from "@/lib/env";
-import { hardenAuthCookieOptions } from "@/lib/supabase/cookies";
+import { hardenAuthCookieOptions, SUPABASE_AUTH_COOKIE_RE } from "@/lib/supabase/cookies";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -39,7 +39,6 @@ function isValidSameOriginRequest(request: NextRequest): boolean {
   return true;
 }
 
-const SUPABASE_AUTH_COOKIE_RE = /^(sb-.+-auth-token)(?:\.(\d+))?$/;
 const TOKEN_REFRESH_LEEWAY_MS = 90_000;
 
 function decodeBase64UrlToUtf8(input: string): string {

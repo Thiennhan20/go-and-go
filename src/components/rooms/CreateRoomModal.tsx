@@ -3,8 +3,11 @@
 import {
   Camera,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Globe,
   ImagePlus,
+  KeyRound,
   Loader2,
   LocateFixed,
   Lock,
@@ -13,15 +16,20 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+import { trackEvent } from "@/lib/analytics/client";
+import { requestCurrentPosition } from "@/lib/client/geolocation";
 import {
   type CompressedPhotoResult,
   compressPhotoInBrowser,
   isLikelyImageFile,
 } from "@/lib/client/image-compress";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
-import { trackEvent } from "@/lib/analytics/client";
 import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
 import type { Group, RoomVisibility, SessionType } from "@/lib/domain/types";
+import {
+  ROOM_PASSWORD_MAX_LENGTH,
+  ROOM_PASSWORD_MIN_LENGTH,
+} from "@/lib/security/room-password";
 
 interface CreateRoomModalProps {
   open: boolean;
@@ -39,6 +47,8 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
 
   const [name, setName] = useState("");
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
+  const [roomPassword, setRoomPassword] = useState("");
+  const [showRoomPassword, setShowRoomPassword] = useState(false);
   const [sessionType, setSessionType] = useState<SessionType>("hangout");
   const [description, setDescription] = useState("");
   const [meetingLabel, setMeetingLabel] = useState("");
@@ -67,6 +77,8 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       setGeoMessage(null);
       setLocating(false);
       setSubmitting(false);
+      setRoomPassword("");
+      setShowRoomPassword(false);
       preparedCoverRef.current = null;
       setCoverFile(null);
       setCoverPreviewUrl((prev) => {
@@ -103,31 +115,30 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     };
   }
 
-  function handleGetCurrentLocation() {
+  async function handleGetCurrentLocation() {
     setGeoMessage(null);
     setError(null);
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGeoMessage("Trình duyệt chưa hỗ trợ GPS. Bạn hãy tự nhập tên địa điểm ở ô bên dưới.");
+    setLocating(true);
+    const pos = await requestCurrentPosition({
+      enableHighAccuracy: false,
+      timeout: 5000,
+      maximumAge: 60_000,
+    });
+    if (!pos.ok) {
+      setGeoMessage(
+        pos.reason === "unsupported"
+          ? "Trình duyệt chưa hỗ trợ GPS. Bạn hãy tự nhập tên địa điểm ở ô bên dưới."
+          : "Chưa lấy được vị trí (bị từ chối hoặc yếu sóng). Bạn có thể tự nhập địa điểm.",
+      );
+      setLocating(false);
       return;
     }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setMeetingCoords({ lat, lng });
-        if (!meetingLabel.trim()) {
-          setMeetingLabel(`Vị trí hiện tại (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-        }
-        setGeoMessage(`Đã lấy tọa độ GPS (${lat.toFixed(5)}, ${lng.toFixed(5)}).`);
-        setLocating(false);
-      },
-      () => {
-        setGeoMessage("Chưa lấy được vị trí (bị từ chối hoặc yếu sóng). Bạn có thể tự nhập địa điểm.");
-        setLocating(false);
-      },
-      { enableHighAccuracy: false, timeout: 5000, maximumAge: 60_000 },
-    );
+    setMeetingCoords({ lat: pos.lat, lng: pos.lng });
+    if (!meetingLabel.trim()) {
+      setMeetingLabel(`Vị trí hiện tại (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)})`);
+    }
+    setGeoMessage(`Đã lấy tọa độ GPS (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}).`);
+    setLocating(false);
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -135,6 +146,18 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     if (!name.trim()) {
       setError("Vui lòng nhập tên phòng hoặc tiêu đề buổi hẹn.");
       return;
+    }
+    if (visibility === "private") {
+      const trimmedPw = roomPassword.trim();
+      if (
+        trimmedPw.length < ROOM_PASSWORD_MIN_LENGTH ||
+        trimmedPw.length > ROOM_PASSWORD_MAX_LENGTH
+      ) {
+        setError(
+          `Phòng riêng tư cần đặt mật khẩu từ ${ROOM_PASSWORD_MIN_LENGTH} đến ${ROOM_PASSWORD_MAX_LENGTH} ký tự.`,
+        );
+        return;
+      }
     }
     if (!coverFile) {
       setError("Vui lòng chọn hoặc chụp ảnh bìa trước khi tạo phòng.");
@@ -170,6 +193,9 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         formData.append("meetingLat", String(meetingCoords.lat));
         formData.append("meetingLng", String(meetingCoords.lng));
       }
+      if (visibility === "private" && roomPassword.trim()) {
+        formData.append("roomPassword", roomPassword.trim());
+      }
       formData.append("cover", prepared.file);
 
       const res = await fetch("/api/groups", {
@@ -182,6 +208,8 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         return;
       }
       setName("");
+      setRoomPassword("");
+      setShowRoomPassword(false);
       setDescription("");
       setMeetingLabel("");
       setMeetingCoords({ lat: null, lng: null });
@@ -336,9 +364,51 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
             <p className="mt-1 text-xs text-[var(--ink-muted)]">
               {visibility === "public"
                 ? "Ai cũng thấy thẻ phòng trên sảnh và bấm Tham gia để xem vị trí cùng album ảnh."
-                : "Phòng vẫn hiện trên sảnh với nhãn Riêng tư, cần link mời mới vào xem được."}
+                : "Phòng vẫn hiển thị ảnh bìa, mô tả và người tạo trên sảnh; người khác cần mật khẩu phòng hoặc link mời để vào."}
             </p>
           </div>
+
+          {visibility === "private" && (
+            <div className="rounded-xl border border-[var(--accent-brick)]/30 bg-[var(--accent-brick-soft)]/25 p-3 space-y-1.5">
+              <label
+                htmlFor="room-password"
+                className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink-primary)]"
+              >
+                <KeyRound className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
+                <span>
+                  Mật khẩu phòng <span className="text-[var(--accent-brick)]">*</span>
+                </span>
+              </label>
+              <div className="relative">
+                <input
+                  id="room-password"
+                  type={showRoomPassword ? "text" : "password"}
+                  required
+                  minLength={ROOM_PASSWORD_MIN_LENGTH}
+                  maxLength={ROOM_PASSWORD_MAX_LENGTH}
+                  value={roomPassword}
+                  onChange={(e) => setRoomPassword(e.target.value)}
+                  placeholder={`Từ ${ROOM_PASSWORD_MIN_LENGTH} đến ${ROOM_PASSWORD_MAX_LENGTH} ký tự`}
+                  className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-11 pl-3 text-base sm:text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRoomPassword((prev) => !prev)}
+                  aria-label={showRoomPassword ? "Ẩn mật khẩu phòng" : "Hiện mật khẩu phòng"}
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                >
+                  {showRoomPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Chỉ người có mật khẩu này (hoặc link mời) mới mở xem được vị trí và ảnh bên trong.
+              </p>
+            </div>
+          )}
 
           <div>
             <span className="block text-sm font-semibold text-[var(--ink-primary)]">

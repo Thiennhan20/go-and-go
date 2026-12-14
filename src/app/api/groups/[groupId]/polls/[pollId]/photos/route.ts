@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { parseOptionalFloat } from "@/lib/security/http";
 
 const commitDirectSchema = z.object({
   photoId: z.string().uuid(),
@@ -14,12 +15,6 @@ const commitDirectSchema = z.object({
   locationLat: z.number().min(-90).max(90).nullable().optional(),
   locationLng: z.number().min(-180).max(180).nullable().optional(),
 });
-
-function parseOptionalFloat(raw: FormDataEntryValue | null): number | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
-}
 
 export async function POST(
   req: Request,

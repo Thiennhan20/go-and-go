@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function GET(
   _req: Request,
@@ -9,7 +9,7 @@ export async function GET(
     const { groupId } = await context.params;
     const repo = getRepository();
     const payload = await repo.getTodayPoll(groupId);
-    return NextResponse.json(payload);
+    return noStoreJson(payload);
   } catch (err) {
     return handleApiError(err);
   }

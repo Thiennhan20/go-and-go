@@ -6,13 +6,14 @@ import {
   sanitizeThumbnailImage,
 } from "../../domain/image-sanitizer";
 import {
+  buildKeysetCursorFilter,
   clampPageLimit,
   decodeTimeIdCursor,
   encodeTimeIdCursor,
 } from "../../domain/pagination";
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
 import { isRoomExpired } from "../../domain/session-types";
-import type { LunchPhoto, MealAlbumGroup, PaginatedResult, RoomComment } from "../../domain/types";
+import type { LunchPhoto, PaginatedResult, RoomComment } from "../../domain/types";
 import { invalidatePublicCaches } from "../../redis/app-cache";
 import {
   buildPostPhotoObjectKey,
@@ -36,17 +37,10 @@ import type { SupabaseRepoContext, SupabaseServerClient } from "./context";
 import {
   type DbCommentRow,
   type DbPhotoRow,
-  type DbPlaceRow,
-  type DbPollRow,
-  type DbVisitRow,
-  mapPlace,
-  mapPoll,
   mapRpcError,
-  mapVisit,
   POST_PHOTO_URL_TTL,
   type ProfileMeta,
 } from "./mappers";
-import { hydratePlaces } from "./places";
 
 export type PhotoLikeRow = { photo_id: string; user_id: string };
 
@@ -141,8 +135,6 @@ export async function signR2Photos(
         uploadedBy: r.uploaded_by,
         uploadedByName: meta?.name || "Thành viên",
         uploadedByAvatarUrl: meta?.avatarUrl ?? null,
-        storagePath: r.storage_path,
-        thumbnailStoragePath: thumbPath,
         caption: r.caption,
         locationLabel: locLabel,
         locationLat: locLat,
@@ -163,66 +155,6 @@ export async function signR2Photos(
   );
 }
 
-export async function listPhotoAlbum(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-): Promise<MealAlbumGroup[]> {
-  const { supabase, userId, role, isMember } = await ctx.getReadableGroupContext(groupId);
-  if (!isMember) return [];
-  const [
-    { data: pollsData },
-    { data: placesData },
-    { data: visitsData },
-    { data: photosData },
-    { data: likesData, error: likesErr },
-  ] = await Promise.all([
-    supabase
-      .from("daily_polls")
-      .select("*")
-      .eq("group_id", groupId)
-      .order("created_at", { ascending: false }),
-    supabase.from("group_places").select("*").eq("group_id", groupId),
-    supabase.from("place_visits").select("*").eq("group_id", groupId),
-    supabase
-      .from("lunch_photos")
-      .select("*")
-      .eq("group_id", groupId)
-      .order("created_at", { ascending: false }),
-    supabase.from("photo_likes").select("photo_id, user_id").eq("group_id", groupId),
-  ]);
-
-  const uploaderIds = ((photosData ?? []) as DbPhotoRow[]).map((p) => p.uploaded_by);
-  const [profileMap, hydratedPlaces] = await Promise.all([
-    ctx.fetchProfileMetaMap(supabase, uploaderIds),
-    hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace)),
-  ]);
-  const allPhotos = await signR2Photos(
-    supabase,
-    (photosData ?? []) as DbPhotoRow[],
-    profileMap,
-    userId,
-    role === "owner",
-    !likesErr && likesData ? (likesData as PhotoLikeRow[]) : undefined,
-  );
-
-  return ((pollsData ?? []) as DbPollRow[])
-    .map((pRow) => {
-      const poll = mapPoll(pRow);
-      const photos = allPhotos.filter((ph) => ph.pollId === poll.id);
-      if (poll.status !== "finalized" && photos.length === 0) {
-        return null;
-      }
-      const visitRow = ((visitsData ?? []) as DbVisitRow[]).find((v) => v.poll_id === poll.id);
-      return {
-        poll,
-        winningPlace: poll.winningPlaceId ? hydratedPlaces.get(poll.winningPlaceId) ?? null : null,
-        visit: visitRow ? mapVisit(visitRow) : null,
-        photos,
-      };
-    })
-    .filter((x): x is MealAlbumGroup => x !== null);
-}
-
 export async function listRoomPhotosPage(
   ctx: SupabaseRepoContext,
   groupId: string,
@@ -239,9 +171,7 @@ export async function listRoomPhotosPage(
     .select("*, photo_likes(user_id)")
     .eq("group_id", groupId);
   if (cursor) {
-    query = query.or(
-      `created_at.lt."${cursor.ts}",and(created_at.eq."${cursor.ts}",id.lt."${cursor.id}")`,
-    );
+    query = query.or(buildKeysetCursorFilter(cursor));
   }
 
   const { data: photosData, error } = await query
@@ -707,27 +637,6 @@ function mapRoomCommentRow(
   };
 }
 
-export async function listRoomComments(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-): Promise<RoomComment[]> {
-  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
-  const { data, error } = await supabase
-    .from("room_comments")
-    .select("*")
-    .eq("group_id", groupId)
-    .order("created_at", { ascending: true });
-
-  if (error) throw mapRpcError(error);
-  const rows = (data ?? []) as DbCommentRow[];
-  const profileMap = await ctx.fetchProfileMetaMap(
-    supabase,
-    rows.map((r) => r.user_id),
-  );
-
-  return rows.map((c) => mapRoomCommentRow(c, profileMap, userId, role));
-}
-
 export async function listRoomCommentsPage(
   ctx: SupabaseRepoContext,
   groupId: string,
@@ -739,9 +648,7 @@ export async function listRoomCommentsPage(
 
   let query = supabase.from("room_comments").select("*").eq("group_id", groupId);
   if (before) {
-    query = query.or(
-      `created_at.lt."${before.ts}",and(created_at.eq."${before.ts}",id.lt."${before.id}")`,
-    );
+    query = query.or(buildKeysetCursorFilter(before));
   }
 
   const { data, error } = await query

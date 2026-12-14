@@ -20,8 +20,8 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   oauth_failed:
     "Không thể đăng nhập bằng Google lúc này. Vui lòng thử lại hoặc dùng email và mật khẩu.",
   oauth_not_configured:
-    "Đăng nhập Google chưa được cấu hình đủ biến môi trường (GOOGLE_OAUTH_CLIENT_ID / SECRET / SUPABASE_SERVICE_ROLE_KEY).",
-  not_configured: "Ứng dụng chưa cấu hình Supabase trong .env.local.",
+    "Tính năng đăng nhập Google tạm chưa sẵn sàng. Vui lòng dùng Email và mật khẩu.",
+  not_configured: "Hệ thống đang tạm bảo trì kết nối xác thực. Vui lòng thử lại sau.",
 };
 
 function LoginFormInner() {

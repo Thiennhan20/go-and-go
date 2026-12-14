@@ -17,8 +17,7 @@ async function LobbyDataLoader() {
       initialRooms={page.items}
       initialNextCursor={page.nextCursor}
       initialHasMore={page.hasMore}
-      supabaseConfigured={isSupabaseConfigured()}
-      r2Configured={isR2Configured()}
+      serviceReady={isSupabaseConfigured() && isR2Configured()}
     />
   );
 }

@@ -79,3 +79,7 @@ export function sanitizeSearchToken(q: string): string {
     .slice(0, 80);
 }
 
+export function buildKeysetCursorFilter(cursor: TimeIdCursor): string {
+  return `created_at.lt."${cursor.ts}",and(created_at.eq."${cursor.ts}",id.lt."${cursor.id}")`;
+}
+

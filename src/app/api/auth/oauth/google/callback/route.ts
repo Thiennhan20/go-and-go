@@ -1,5 +1,5 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { NextResponse, type NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { isSeparateGoogleOAuthConfigured, isSupabaseConfigured } from "@/lib/env";
 import { invalidateUserProfileCache } from "@/lib/redis/app-cache";
 import {
@@ -12,7 +12,10 @@ import {
 import { sanitizeInternalNextPath } from "@/lib/security/http";
 import { deleteObjectFromR2 } from "@/lib/storage/r2";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { hardenAuthCookieOptions } from "@/lib/supabase/cookies";
+import {
+  isMissingSchemaColumnError,
+  redirectWithAuthCookies,
+} from "@/lib/supabase/cookies";
 import {
   buildSyntheticGoogleAuthEmail,
   resolveRequestOrigin,
@@ -23,23 +26,9 @@ function redirectWithSessionAndCleanup(
   pendingCookies: Array<{ name: string; value: string; options: CookieOptions }>,
   request: NextRequest,
 ) {
-  const response = NextResponse.redirect(url);
-  clearGoogleOAuthCookie(response, request);
-  for (const { name, value, options } of pendingCookies) {
-    response.cookies.set(name, value, hardenAuthCookieOptions(options, request));
-  }
-  response.headers.set("Cache-Control", "no-store, max-age=0");
-  response.headers.set("Pragma", "no-cache");
-  return response;
-}
-
-function isMissingSchemaColumnError(error: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  return (
-    error.code === "42703" ||
-    error.code === "PGRST204" ||
-    Boolean(error.message?.toLowerCase().includes("column"))
-  );
+  return redirectWithAuthCookies(url, pendingCookies, request, (response) => {
+    clearGoogleOAuthCookie(response, request);
+  });
 }
 
 export async function GET(request: NextRequest) {

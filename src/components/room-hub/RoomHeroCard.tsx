@@ -1,16 +1,16 @@
 "use client";
 
-import { Camera, Clock, Globe, Lock, Users } from "lucide-react";
-import { formatRemaining24h, getSessionLabel } from "@/lib/domain/session-types";
+import { Camera, Users } from "lucide-react";
+import { RoomBadges } from "@/components/ui/RoomBadges";
 import type { TodayPollPayload } from "@/lib/domain/types";
 
 interface RoomHeroCardProps {
   data: TodayPollPayload;
+  totalPhotoCount?: number;
 }
 
-export function RoomHeroCard({ data }: RoomHeroCardProps) {
-  const remaining = formatRemaining24h(data.group.expiresAt);
-  const isPrivate = data.group.visibility === "private";
+export function RoomHeroCard({ data, totalPhotoCount }: RoomHeroCardProps) {
+  const displayPhotoCount = totalPhotoCount ?? data.totalPhotoCount ?? data.photos.length;
 
   return (
     <section className="overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)]">
@@ -27,23 +27,13 @@ export function RoomHeroCard({ data }: RoomHeroCardProps) {
           className="h-full w-full object-cover"
         />
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent p-4 text-white">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 backdrop-blur-xs">
-              {isPrivate ? (
-                <Lock className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <Globe className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
-            </span>
-            <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur-xs">
-              {getSessionLabel(data.group.sessionType)}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 tabular-nums backdrop-blur-xs">
-              <Clock className="h-3 w-3" aria-hidden="true" />
-              <span>{remaining.label}</span>
-            </span>
-          </div>
+          <RoomBadges
+            visibility={data.group.visibility}
+            sessionType={data.group.sessionType}
+            expiresAt={data.group.expiresAt}
+            variant="overlay"
+            showRemaining
+          />
         </div>
       </div>
 
@@ -66,7 +56,7 @@ export function RoomHeroCard({ data }: RoomHeroCardProps) {
             {data.isMember && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] px-3 py-1.5">
                 <Camera className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />
-                {data.photos.length} ảnh
+                {displayPhotoCount} ảnh
               </span>
             )}
           </div>

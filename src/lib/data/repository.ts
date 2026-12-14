@@ -1,6 +1,7 @@
 import type {
   DailyPoll,
   Group,
+  GroupAccessPreview,
   GroupInvite,
   GroupOverviewPayload,
   GroupPlace,
@@ -10,7 +11,6 @@ import type {
   InvitePreview,
   LobbyRoomCard,
   LunchPhoto,
-  MealAlbumGroup,
   PaginatedResult,
   PlaceCategory,
   PlaceSource,
@@ -36,15 +36,6 @@ export class AppError extends Error {
   }
 }
 
-export interface RequestOtpResult {
-  ok: true;
-}
-
-export interface VerifyOtpResult {
-  profile: Profile;
-  needsDisplayName: boolean;
-}
-
 export interface RegisterInput {
   email: string;
   password: string;
@@ -57,12 +48,9 @@ export interface RegisterResult {
   requiresEmailConfirmation: true;
 }
 
-export interface LoginResult extends VerifyOtpResult {
-  expiresAt: number | null;
-}
-
-export interface RefreshSessionResult {
-  ok: true;
+export interface LoginResult {
+  profile: Profile;
+  needsDisplayName: boolean;
   expiresAt: number | null;
 }
 
@@ -80,6 +68,7 @@ export interface CreateGroupInput {
   meetingLng?: number | null;
   meetingLabel?: string | null;
   searchRadiusM?: number;
+  roomPassword?: string | null;
   coverBuffer: Buffer;
 }
 
@@ -92,6 +81,7 @@ export interface UpdateGroupInput {
   meetingLng?: number | null;
   meetingLabel?: string | null;
   searchRadiusM?: number;
+  roomPassword?: string | null;
 }
 
 export interface CreatePlaceInput {
@@ -159,11 +149,8 @@ export interface RoomCommentsPageOptions {
 }
 
 export interface DataRepository {
-  requestOtp(email: string, nextPath?: string): Promise<RequestOtpResult>;
-  verifyOtp(email: string, token: string): Promise<VerifyOtpResult>;
   registerWithPassword(input: RegisterInput): Promise<RegisterResult>;
   loginWithPassword(email: string, password: string): Promise<LoginResult>;
-  refreshSession(): Promise<RefreshSessionResult>;
   resendVerificationEmail(email: string, nextPath?: string): Promise<{ ok: true }>;
   requestPasswordReset(email: string): Promise<{ ok: true }>;
   updatePassword(newPassword: string): Promise<{ ok: true }>;
@@ -176,17 +163,14 @@ export interface DataRepository {
 
   previewInvite(token: string): Promise<InvitePreview>;
   joinGroupByInvite(token: string): Promise<{ groupId: string }>;
-  joinPublicGroup(groupId: string): Promise<{ groupId: string }>;
+  joinGroup(groupId: string, password?: string | null): Promise<{ groupId: string }>;
 
-  listLobbyRooms(): Promise<LobbyRoomCard[]>;
   listLobbyRoomsPage(options?: ListLobbyRoomsOptions): Promise<PaginatedResult<LobbyRoomCard>>;
-  listPublicPhotoFeed(): Promise<PublicPhotoFeedItem[]>;
   listPublicPhotoFeedPage(options?: CursorPageOptions): Promise<PaginatedResult<PublicPhotoFeedItem>>;
-  listMyGroups(): Promise<GroupSummary[]>;
   listMyGroupsPage(options?: CursorPageOptions): Promise<PaginatedResult<GroupSummary>>;
   listMyGroupSwitcher(): Promise<GroupSwitcherItem[]>;
   verifyPlacesAccess(groupId: string): Promise<{ userId: string }>;
-  getGroupHeader(groupId: string): Promise<Pick<Group, "name" | "description">>;
+  getGroupAccessPreview(groupId: string): Promise<GroupAccessPreview | null>;
   createGroup(input: CreateGroupInput): Promise<Group>;
   getGroupOverview(groupId: string): Promise<GroupOverviewPayload>;
   updateGroup(groupId: string, input: UpdateGroupInput): Promise<Group>;
@@ -214,7 +198,6 @@ export interface DataRepository {
   ): Promise<PollDetail>;
   confirmVisit(groupId: string, pollId: string): Promise<PlaceVisit>;
 
-  listPhotoAlbum(groupId: string): Promise<MealAlbumGroup[]>;
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions): Promise<PaginatedResult<LunchPhoto>>;
   createDirectPhotoUploadTicket(
     groupId: string,
@@ -238,7 +221,6 @@ export interface DataRepository {
     groupId: string,
     photoId: string,
   ): Promise<{ liked: boolean; likeCount: number }>;
-  listRoomComments(groupId: string): Promise<RoomComment[]>;
   listRoomCommentsPage(
     groupId: string,
     options?: RoomCommentsPageOptions,

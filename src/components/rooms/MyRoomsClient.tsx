@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Clock, Globe, Lock, LogIn, Plus, Users } from "lucide-react";
+import { ArrowRight, Clock, LogIn, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -9,8 +9,10 @@ import { AvatarUploadButton } from "@/components/profile/AvatarUploadButton";
 import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
 import { MyRoomsCardsSkeleton } from "@/components/shell/Skeletons";
+import { RoomBadges } from "@/components/ui/RoomBadges";
+import { mergeUniqueById } from "@/lib/client/pagination";
 import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
-import { formatRemaining24h, getSessionLabel } from "@/lib/domain/session-types";
+import { formatRemaining24h } from "@/lib/domain/session-types";
 import type { GroupSummary, Profile } from "@/lib/domain/types";
 
 interface MyRoomsClientProps {
@@ -62,11 +64,10 @@ export function MyRoomsClient({
     if (res.ok) {
       const json = (await res.json()) as {
         items?: GroupSummary[];
-        groups?: GroupSummary[];
         nextCursor?: string | null;
         hasMore?: boolean;
       };
-      const items = json.items ?? json.groups ?? [];
+      const items = json.items ?? [];
       setGroups(items);
       setNextCursor(json.nextCursor ?? null);
       setHasMore(Boolean(json.hasMore));
@@ -88,22 +89,11 @@ export function MyRoomsClient({
       }
       const json = (await res.json()) as {
         items?: GroupSummary[];
-        groups?: GroupSummary[];
         nextCursor?: string | null;
         hasMore?: boolean;
       };
-      const incoming = json.items ?? json.groups ?? [];
-      setGroups((prev) => {
-        const seen = new Set(prev.map((g) => g.group.id));
-        const merged = [...prev];
-        for (const item of incoming) {
-          if (!seen.has(item.group.id)) {
-            seen.add(item.group.id);
-            merged.push(item);
-          }
-        }
-        return merged;
-      });
+      const incoming = json.items ?? [];
+      setGroups((prev) => mergeUniqueById(prev, incoming, (g) => g.group.id));
       setNextCursor(json.nextCursor ?? null);
       setHasMore(Boolean(json.hasMore));
     } catch {
@@ -151,7 +141,7 @@ export function MyRoomsClient({
             <div>
               <h1 className="text-2xl font-bold tracking-[-0.02em]">Hồ sơ &amp; Phòng của tôi</h1>
               <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-                Quản lý ảnh đại diện (R2), tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
+                Quản lý ảnh đại diện, tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
               </p>
             </div>
             <button
@@ -170,7 +160,7 @@ export function MyRoomsClient({
             <h2 className="text-lg font-bold">Bạn chưa đăng nhập</h2>
             <p className="mx-auto max-w-md text-sm text-[var(--ink-secondary)]">
               Bạn có thể xem toàn bộ phòng chờ công khai mà không cần tài khoản, hoặc đăng nhập
-              bằng email để cài ảnh đại diện và quản lý phòng của mình.
+              bằng Email / Google để cài ảnh đại diện và quản lý phòng của mình.
             </p>
             <div className="flex flex-wrap justify-center gap-2.5">
               <button
@@ -179,7 +169,7 @@ export function MyRoomsClient({
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white"
               >
                 <LogIn className="h-4 w-4" aria-hidden="true" />
-                <span>Đăng nhập bằng email</span>
+                <span>Đăng nhập / Đăng ký</span>
               </button>
               <Link
                 href="/"
@@ -263,7 +253,6 @@ export function MyRoomsClient({
                 <ul className="grid gap-3 sm:grid-cols-2">
                   {groups.map((item) => {
                     const remaining = formatRemaining24h(item.group.expiresAt);
-                    const isPrivate = item.group.visibility === "private";
                     return (
                       <li
                         key={item.group.id}
@@ -275,25 +264,10 @@ export function MyRoomsClient({
                         >
                           <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                    isPrivate
-                                      ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
-                                      : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
-                                  }`}
-                                >
-                                  {isPrivate ? (
-                                    <Lock className="h-3 w-3" aria-hidden="true" />
-                                  ) : (
-                                    <Globe className="h-3 w-3" aria-hidden="true" />
-                                  )}
-                                  <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
-                                </span>
-                                <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
-                                  {getSessionLabel(item.group.sessionType)}
-                                </span>
-                              </div>
+                              <RoomBadges
+                                visibility={item.group.visibility}
+                                sessionType={item.group.sessionType}
+                              />
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
                                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>{remaining.label}</span>

@@ -208,3 +208,43 @@ export async function preparePhotoPairInBrowser(
     decoded.release();
   }
 }
+
+export async function compressAvatarSquareInBrowser(file: File): Promise<File> {
+  if (!isLikelyImageFile(file)) {
+    return file;
+  }
+  const decoded = await decodeImageSource(file);
+  if (!decoded) {
+    const compressed = await compressPhotoInBrowser(file, "avatar", {
+      maxSide: 384,
+      quality: 0.9,
+    });
+    return compressed.file;
+  }
+
+  try {
+    const minSide = Math.max(1, Math.min(decoded.width, decoded.height));
+    const size = Math.min(384, minSide);
+    const sx = Math.floor((decoded.width - minSide) / 2);
+    const sy = Math.floor((decoded.height - minSide) / 2);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return file;
+    }
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(decoded.source, sx, sy, minSide, minSide, 0, 0, size, size);
+
+    const blob = await encodeCanvasAsJpeg(canvas, 0.9);
+    if (!blob) return file;
+    return new File([blob], "avatar.jpg", { type: "image/jpeg" });
+  } finally {
+    decoded.release();
+  }
+}

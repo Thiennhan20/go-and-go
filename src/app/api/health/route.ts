@@ -1,4 +1,4 @@
-import { SupabaseRepoContext } from "@/lib/data/supabase/context";
+import { isMissingDbObjectError, SupabaseRepoContext } from "@/lib/data/supabase/context";
 import { warmLobbyPage1CacheIfStale } from "@/lib/data/supabase/rooms";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getRedisClient } from "@/lib/redis/client";
@@ -16,7 +16,14 @@ export async function GET() {
       if (!isSupabaseConfigured()) return "unconfigured";
       try {
         const supabase = await createSupabaseServerClient();
-        const { error } = await supabase.from("groups").select("id").limit(1);
+        let { error } = await supabase.rpc("rpc_list_lobby_groups", {
+          p_show_expired: true,
+          p_limit: 1,
+        });
+        if (error && isMissingDbObjectError(error, "rpc_list_lobby_groups")) {
+          const fallback = await supabase.from("groups").select("id").limit(1);
+          error = fallback.error;
+        }
         return error ? "error" : "ok";
       } catch {
         return "error";
@@ -46,8 +53,8 @@ export async function GET() {
       status: healthy ? "ok" : "unhealthy",
       checks: {
         app: "ok",
-        supabase: supabaseStatus,
-        redis: redisStatus,
+        database: supabaseStatus,
+        cache: redisStatus,
       },
       latencyMs: Math.max(0, Date.now() - startedAt),
       timestamp: new Date().toISOString(),

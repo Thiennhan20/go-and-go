@@ -140,7 +140,7 @@ export async function searchNearbyPlaces(params: {
     return {
       status: "unconfigured",
       source: "nearby",
-      message: "Chưa cấu hình khóa Google Places ở máy chủ. Bạn vẫn có thể thêm quán thủ công.",
+      message: "Tính năng tìm quán tự động tạm chưa khả dụng. Bạn vẫn có thể thêm quán thủ công.",
       results: [],
     };
   }
@@ -220,7 +220,7 @@ export async function searchTextPlaces(params: {
     return {
       status: "unconfigured",
       source: "text",
-      message: "Chưa cấu hình khóa Google Places ở máy chủ. Bạn vẫn có thể thêm quán thủ công.",
+      message: "Tính năng tìm quán tự động tạm chưa khả dụng. Bạn vẫn có thể thêm quán thủ công.",
       results: [],
     };
   }

@@ -7,6 +7,7 @@ import { PhotoLightbox } from "@/components/photos/PhotoLightbox";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { FeedGridSkeleton } from "@/components/shell/Skeletons";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { mergeUniqueById } from "@/lib/client/pagination";
 import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import { getSessionLabel } from "@/lib/domain/session-types";
 import { formatVietnamDateLabel, formatVietnamTime } from "@/lib/domain/timezone";
@@ -29,6 +30,7 @@ export function FeedClient({
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [likingPhotoIds, setLikingPhotoIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setItems(initialItems);
@@ -51,22 +53,11 @@ export function FeedClient({
       }
       const json = (await res.json()) as {
         items?: PublicPhotoFeedItem[];
-        photos?: PublicPhotoFeedItem[];
         nextCursor?: string | null;
         hasMore?: boolean;
       };
-      const incoming = json.items ?? json.photos ?? [];
-      setItems((prev) => {
-        const seen = new Set(prev.map((i) => i.photo.id));
-        const merged = [...prev];
-        for (const item of incoming) {
-          if (!seen.has(item.photo.id)) {
-            seen.add(item.photo.id);
-            merged.push(item);
-          }
-        }
-        return merged;
-      });
+      const incoming = json.items ?? [];
+      setItems((prev) => mergeUniqueById(prev, incoming, (i) => i.photo.id));
       setNextCursor(json.nextCursor ?? null);
       setHasMore(Boolean(json.hasMore));
     } catch {
@@ -99,7 +90,11 @@ export function FeedClient({
 
   async function handleToggleLike(photoId: string) {
     const target = items.find((i) => i.photo.id === photoId);
-    if (!target) return;
+    if (!target || likingPhotoIds[photoId]) return;
+
+    const prevLiked = target.photo.likedByMe;
+    const prevCount = target.photo.likeCount;
+    setLikingPhotoIds((prev) => ({ ...prev, [photoId]: true }));
     setItems((prev) =>
       prev.map((it) =>
         it.photo.id === photoId
@@ -107,32 +102,56 @@ export function FeedClient({
               ...it,
               photo: {
                 ...it.photo,
-                likedByMe: !it.photo.likedByMe,
-                likeCount: Math.max(0, it.photo.likeCount + (it.photo.likedByMe ? -1 : 1)),
+                likedByMe: !prevLiked,
+                likeCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
               },
             }
           : it,
       ),
     );
-    const res = await fetch(`/api/groups/${target.groupId}/photos/${photoId}/like`, {
-      method: "POST",
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { liked?: boolean; likeCount?: number };
+    try {
+      const res = await fetch(`/api/groups/${target.groupId}/photos/${photoId}/like`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { liked?: boolean; likeCount?: number };
+        setItems((prev) =>
+          prev.map((it) =>
+            it.photo.id === photoId
+              ? {
+                  ...it,
+                  photo: {
+                    ...it.photo,
+                    likedByMe: Boolean(json.liked),
+                    likeCount: Number(json.likeCount ?? 0),
+                  },
+                }
+              : it,
+          ),
+        );
+      } else {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.photo.id === photoId
+              ? { ...it, photo: { ...it.photo, likedByMe: prevLiked, likeCount: prevCount } }
+              : it,
+          ),
+        );
+      }
+    } catch {
       setItems((prev) =>
         prev.map((it) =>
           it.photo.id === photoId
-            ? {
-                ...it,
-                photo: {
-                  ...it.photo,
-                  likedByMe: Boolean(json.liked),
-                  likeCount: Number(json.likeCount ?? 0),
-                },
-              }
+            ? { ...it, photo: { ...it.photo, likedByMe: prevLiked, likeCount: prevCount } }
             : it,
         ),
       );
+    } finally {
+      setLikingPhotoIds((prev) => {
+        const copy = { ...prev };
+        delete copy[photoId];
+        return copy;
+      });
     }
   }
 
@@ -222,6 +241,7 @@ export function FeedClient({
                       </span>
                       <button
                         type="button"
+                        disabled={Boolean(likingPhotoIds[item.photo.id])}
                         onClick={() => void handleToggleLike(item.photo.id)}
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold transition-colors ${
                           item.photo.likedByMe

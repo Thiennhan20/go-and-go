@@ -1,11 +1,13 @@
 import type { JWK, User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { cache } from "react";
-import type { Group, GroupRole, Profile } from "../../domain/types";
+import { isRoomExpired } from "../../domain/session-types";
+import type { GroupAccessPreview, GroupRole, Profile } from "../../domain/types";
 import { getSiteUrl, isSupabaseConfigured } from "../../env";
 import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cache";
 import { runInBackground } from "../../server/background";
 import { createPresignedR2Url } from "../../storage/r2";
+import { SUPABASE_AUTH_COOKIE_RE } from "../../supabase/cookies";
 import { createSupabaseServerClient } from "../../supabase/server";
 import {
   extractUserAuthProvider,
@@ -19,12 +21,23 @@ import {
   mapGroup,
   mapRpcError,
   type ProfileMeta,
+  signGroupCover,
 } from "./mappers";
 
 export type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
-const SUPABASE_AUTH_COOKIE_RE = /^sb-.+-auth-token(?:\.\d+)?$/;
 const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function isMissingDbObjectError(
+  error: { code?: string; message?: string } | null | undefined,
+  objectName: string,
+): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "42883" || error.code === "PGRST202" || error.code === "PGRST205") {
+    return true;
+  }
+  return Boolean(error.message?.toLowerCase().includes(objectName.toLowerCase()));
+}
 
 interface CachedJwksEntry {
   url: string;
@@ -259,19 +272,35 @@ export class SupabaseRepoContext {
     const unique = Array.from(new Set(userIds.filter(Boolean)));
     if (unique.length === 0) return map;
 
-    const { data: profiles } = await supabase
-      .from("profiles")
-      .select("id, display_name, avatar_key")
-      .in("id", unique);
+    type PublicProfileRow = {
+      id: string;
+      display_name: string | null;
+      avatar_key: string | null;
+    };
+
+    let rows: PublicProfileRow[] = [];
+    const { data: rpcProfiles, error: rpcErr } = await supabase.rpc("rpc_public_profiles", {
+      p_user_ids: unique,
+    });
+
+    if (!rpcErr && Array.isArray(rpcProfiles)) {
+      rows = rpcProfiles as PublicProfileRow[];
+    } else if (isMissingDbObjectError(rpcErr, "rpc_public_profiles")) {
+      const { data: fallbackProfiles } = await supabase
+        .from("profiles")
+        .select("id, display_name, avatar_key")
+        .in("id", unique);
+      rows = (fallbackProfiles ?? []) as PublicProfileRow[];
+    }
 
     await Promise.all(
-      (profiles ?? []).map(async (p) => {
-        const avatarKey = (p.avatar_key as string | null) ?? null;
+      rows.map(async (p) => {
+        const avatarKey = p.avatar_key ?? null;
         const avatarUrl = avatarKey
           ? await createPresignedR2Url(avatarKey, AVATAR_URL_TTL)
           : null;
         map.set(p.id, {
-          name: (p.display_name as string) || "Thành viên",
+          name: p.display_name || "Thành viên",
           avatarKey,
           avatarUrl: avatarUrl || null,
         });
@@ -281,45 +310,111 @@ export class SupabaseRepoContext {
     return map;
   }
 
-  readonly getReadableGroupContext = cache(async (groupId: string) => {
-    this.ensureConfigured();
-    const { supabase, user } = await this.readAuthContext();
-    const [{ data: groupData, error: grpErr }, { data: membership }] = await Promise.all([
-      supabase.from("groups").select("*").eq("id", groupId).maybeSingle(),
-      user
+  private async fetchGroupAndMembership(
+    supabase: SupabaseServerClient,
+    groupId: string,
+    userId: string | null,
+  ) {
+    const [{ data: rpcRows, error: rpcErr }, { data: membership }] = await Promise.all([
+      supabase.rpc("rpc_get_lobby_group", { p_group_id: groupId }),
+      userId
         ? supabase
             .from("group_members")
             .select("role")
             .eq("group_id", groupId)
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .maybeSingle()
         : Promise.resolve({ data: null }),
     ]);
 
+    let groupRow = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as DbGroupRow | null;
+    let grpErr = rpcErr;
+
+    if (grpErr && isMissingDbObjectError(grpErr, "rpc_get_lobby_group")) {
+      const fallback = await supabase.from("groups").select("*").eq("id", groupId).maybeSingle();
+      groupRow = fallback.data as DbGroupRow | null;
+      grpErr = fallback.error;
+    }
+
+    return { groupRow, grpErr, membership };
+  }
+
+  readonly getReadableGroupContext = cache(async (groupId: string) => {
+    this.ensureConfigured();
+    const { supabase, user } = await this.readAuthContext();
+    const { groupRow, grpErr, membership } = await this.fetchGroupAndMembership(
+      supabase,
+      groupId,
+      user?.id ?? null,
+    );
+
     if (grpErr) throw mapRpcError(grpErr);
-    if (!groupData) {
+    if (!groupRow) {
       throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
     }
 
-    const group = mapGroup(groupData as DbGroupRow);
+    const group = mapGroup(groupRow);
     const role = (membership?.role as GroupRole | undefined) ?? null;
 
     const isMember = role !== null;
     if (group.visibility === "private" && !isMember) {
       throw new AppError(
         "FORBIDDEN",
-        "Đây là phòng riêng tư, bạn cần mở từ link mời để tham gia.",
+        "Đây là phòng riêng tư, bạn cần nhập mật khẩu phòng hoặc mở từ link mời để tham gia.",
         403,
       );
     }
 
-    return { supabase, group, userId: user?.id ?? null, role, isMember };
+    return { supabase, groupRow, group, userId: user?.id ?? null, role, isMember };
   });
 
-  async getGroupHeader(groupId: string): Promise<Pick<Group, "name" | "description">> {
-    const { group } = await this.getReadableGroupContext(groupId);
-    return { name: group.name, description: group.description };
-  }
+  readonly getGroupAccessPreview = cache(
+    async (groupId: string): Promise<GroupAccessPreview | null> => {
+      this.ensureConfigured();
+      const { supabase, user } = await this.readAuthContext();
+      const { groupRow, grpErr, membership } = await this.fetchGroupAndMembership(
+        supabase,
+        groupId,
+        user?.id ?? null,
+      );
+
+      if (grpErr || !groupRow) {
+        return null;
+      }
+
+      const mapped = mapGroup(groupRow);
+      const isMember = Boolean(membership?.role);
+
+      if (isMember || mapped.visibility === "public") {
+        return {
+          status: "accessible",
+          groupId: mapped.id,
+          name: mapped.name,
+          description: mapped.description,
+        };
+      }
+
+      const [signedGroup, profileMap] = await Promise.all([
+        signGroupCover(mapped, groupRow.cover_storage_path),
+        this.fetchProfileMetaMap(supabase, [mapped.createdBy]),
+      ]);
+      const creatorMeta = profileMap.get(mapped.createdBy);
+
+      return {
+        status: "locked_private",
+        groupId: signedGroup.id,
+        name: signedGroup.name,
+        description: signedGroup.description,
+        coverImageUrl: signedGroup.coverImageUrl,
+        creatorName: creatorMeta?.name || "Thành viên",
+        creatorAvatarUrl: creatorMeta?.avatarUrl ?? null,
+        sessionType: signedGroup.sessionType,
+        expiresAt: signedGroup.expiresAt,
+        isExpired: isRoomExpired(signedGroup.expiresAt),
+        hasPassword: Boolean(signedGroup.hasPassword),
+      };
+    },
+  );
 
   async verifyPlacesAccess(groupId: string): Promise<{ userId: string }> {
     const { user } = await this.requireUser();

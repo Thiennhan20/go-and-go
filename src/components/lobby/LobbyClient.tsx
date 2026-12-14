@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
+import { PrivateRoomPasswordModal } from "@/components/rooms/PrivateRoomPasswordModal";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
 import { LobbyCardsSkeleton } from "@/components/shell/Skeletons";
 import { trackEvent } from "@/lib/analytics/client";
+import { mergeUniqueById } from "@/lib/client/pagination";
 import {
   consumePendingAuthAction,
   type PendingAuthAction,
@@ -26,8 +28,7 @@ interface LobbyClientProps {
   initialRooms: LobbyRoomCardData[];
   initialNextCursor: string | null;
   initialHasMore: boolean;
-  supabaseConfigured: boolean;
-  r2Configured: boolean;
+  serviceReady: boolean;
 }
 
 const DEFAULT_FILTER_SIG = JSON.stringify({
@@ -60,8 +61,7 @@ export function LobbyClient({
   initialRooms,
   initialNextCursor,
   initialHasMore,
-  supabaseConfigured,
-  r2Configured,
+  serviceReady,
 }: LobbyClientProps) {
   const router = useRouter();
   const { profile, setProfile } = useMainProfile();
@@ -82,8 +82,16 @@ export function LobbyClient({
 
   const [authOpen, setAuthOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
-    { type: "join"; groupId: string } | { type: "create" } | null
+    | { type: "join"; groupId: string }
+    | { type: "unlock"; groupId: string; groupName: string; hasPassword: boolean }
+    | { type: "create" }
+    | null
   >(null);
+  const [unlockModalRoom, setUnlockModalRoom] = useState<{
+    groupId: string;
+    name: string;
+    hasPassword: boolean;
+  } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -128,11 +136,10 @@ export function LobbyClient({
         if (!res.ok) return;
         const json = (await res.json()) as {
           items?: LobbyRoomCardData[];
-          rooms?: LobbyRoomCardData[];
           nextCursor?: string | null;
           hasMore?: boolean;
         };
-        const nextItems = json.items ?? json.rooms ?? [];
+        const nextItems = json.items ?? [];
         setRooms(nextItems);
         setNextCursor(json.nextCursor ?? null);
         setHasMore(Boolean(json.hasMore));
@@ -189,23 +196,12 @@ export function LobbyClient({
       }
       const json = (await res.json()) as {
         items?: LobbyRoomCardData[];
-        rooms?: LobbyRoomCardData[];
         nextCursor?: string | null;
         hasMore?: boolean;
       };
       if (prevFilterSigRef.current !== activeSig) return;
-      const incoming = json.items ?? json.rooms ?? [];
-      setRooms((prev) => {
-        const seen = new Set(prev.map((r) => r.group.id));
-        const merged = [...prev];
-        for (const item of incoming) {
-          if (!seen.has(item.group.id)) {
-            seen.add(item.group.id);
-            merged.push(item);
-          }
-        }
-        return merged;
-      });
+      const incoming = json.items ?? [];
+      setRooms((prev) => mergeUniqueById(prev, incoming, (r) => r.group.id));
       setNextCursor(json.nextCursor ?? null);
       setHasMore(Boolean(json.hasMore));
     } catch {
@@ -262,22 +258,54 @@ export function LobbyClient({
   useEffect(() => {
     if (!profile || resumedRef.current) return;
     const pending = consumePendingAuthAction(
-      (a): a is Extract<PendingAuthAction, { type: "create_room" | "join_room" }> =>
+      (
+        a,
+      ): a is Extract<
+        PendingAuthAction,
+        { type: "create_room" | "join_room" | "unlock_private_room" }
+      > =>
         (a.type === "create_room" && a.source === "lobby") ||
-        (a.type === "join_room" && a.source === "lobby"),
+        (a.type === "join_room" && a.source === "lobby") ||
+        (a.type === "unlock_private_room" && a.source === "lobby"),
     );
     if (!pending) return;
     resumedRef.current = true;
     if (pending.type === "create_room") {
       setCreateOpen(true);
+    } else if (pending.type === "unlock_private_room") {
+      setUnlockModalRoom({
+        groupId: pending.groupId,
+        name: pending.groupName,
+        hasPassword: pending.hasPassword,
+      });
     } else {
       void executeJoin(pending.groupId);
     }
   }, [profile, executeJoin]);
 
   function handleJoinClick(room: LobbyRoomCardData) {
-    if (room.isMember || room.group.visibility === "private") {
+    if (room.isMember) {
       router.push(`/groups/${room.group.id}/today`);
+      return;
+    }
+    if (room.group.visibility === "private") {
+      if (room.isExpired) return;
+      const target = {
+        groupId: room.group.id,
+        name: room.group.name,
+        hasPassword: Boolean(room.group.hasPassword),
+      };
+      if (!profile) {
+        setPendingAction({
+          type: "unlock",
+          groupId: target.groupId,
+          groupName: target.name,
+          hasPassword: target.hasPassword,
+        });
+        setAuthOpen(true);
+        return;
+      }
+      setUnlockModalRoom(target);
       return;
     }
     if (!profile) {
@@ -300,20 +328,17 @@ export function LobbyClient({
   return (
     <>
       <div className="space-y-5">
-        {(!supabaseConfigured || !r2Configured) && (
+        {!serviceReady && (
           <div
             role="status"
             className="flex items-start gap-3 rounded-2xl border border-[var(--status-warning)]/30 bg-[var(--status-warning-soft)] p-4 text-sm text-[var(--status-warning)]"
           >
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <div className="space-y-1">
-              <div className="font-bold">Chưa hoàn tất cấu hình kết nối Supabase / Cloudflare R2</div>
+              <div className="font-bold">Hệ thống đang tạm bảo trì kết nối</div>
               <p className="text-xs leading-relaxed">
-                {!supabaseConfigured && "Thiếu NEXT_PUBLIC_SUPABASE_URL hoặc NEXT_PUBLIC_SUPABASE_ANON_KEY. "}
-                {!r2Configured &&
-                  "Thiếu thông tin R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME). "}
-                Hãy tạo tệp <code>.env.local</code> từ <code>.env.example</code> và chạy migration{" "}
-                <code>supabase/migrations/0001_init_supabase_r2.sql</code>.
+                Một số tính năng tạo phòng hoặc tải ảnh tạm thời chưa sẵn sàng. Vui lòng thử lại sau
+                ít phút.
               </p>
             </div>
           </div>
@@ -327,7 +352,7 @@ export function LobbyClient({
               </h1>
               <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
                 Xem tự do mọi phòng đang mở trong 24 giờ không cần đăng nhập. Muốn tham gia, tạo
-                phòng hoặc đăng ảnh check-in kèm định vị thì xác minh nhanh qua email.
+                phòng hoặc đăng ảnh check-in kèm định vị thì đăng nhập nhanh bằng Email hoặc Google.
               </p>
             </div>
             <button
@@ -433,7 +458,9 @@ export function LobbyClient({
         title={
           pendingAction?.type === "create"
             ? "Đăng nhập để tạo phòng mới"
-            : "Đăng nhập để tham gia phòng"
+            : pendingAction?.type === "unlock"
+              ? "Đăng nhập để mở khóa phòng"
+              : "Đăng nhập để tham gia phòng"
         }
         onClose={() => {
           setAuthOpen(false);
@@ -446,6 +473,14 @@ export function LobbyClient({
               groupId: pendingAction.groupId,
               source: "lobby",
             });
+          } else if (pendingAction?.type === "unlock") {
+            savePendingAuthAction({
+              type: "unlock_private_room",
+              groupId: pendingAction.groupId,
+              groupName: pendingAction.groupName,
+              hasPassword: pendingAction.hasPassword,
+              source: "lobby",
+            });
           } else if (pendingAction?.type === "create") {
             savePendingAuthAction({ type: "create_room", source: "lobby" });
           }
@@ -456,12 +491,29 @@ export function LobbyClient({
           setPendingAction(null);
           if (action?.type === "join") {
             await executeJoin(action.groupId);
+          } else if (action?.type === "unlock") {
+            setUnlockModalRoom({
+              groupId: action.groupId,
+              name: action.groupName,
+              hasPassword: action.hasPassword,
+            });
+            await fetchFilteredFirstPage();
           } else if (action?.type === "create") {
             setCreateOpen(true);
             await fetchFilteredFirstPage();
           } else {
             await fetchFilteredFirstPage();
           }
+        }}
+      />
+
+      <PrivateRoomPasswordModal
+        room={unlockModalRoom}
+        onClose={() => setUnlockModalRoom(null)}
+        onUnlocked={(groupId) => {
+          setUnlockModalRoom(null);
+          router.push(`/groups/${groupId}/today`);
+          router.refresh();
         }}
       />
 

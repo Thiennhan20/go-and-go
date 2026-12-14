@@ -3,52 +3,12 @@
 import { Camera, Loader2, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { compressPhotoInBrowser, isLikelyImageFile } from "@/lib/client/image-compress";
+import { compressAvatarSquareInBrowser } from "@/lib/client/image-compress";
 import type { Profile } from "@/lib/domain/types";
 
 interface AvatarUploadButtonProps {
   profile: Profile;
   onUpdated: (profile: Profile) => void;
-}
-
-async function compressAvatarInBrowser(file: File): Promise<File> {
-  if (!isLikelyImageFile(file)) {
-    return file;
-  }
-  if (typeof createImageBitmap === "undefined") {
-    const compressed = await compressPhotoInBrowser(file, "avatar");
-    return compressed.file;
-  }
-  try {
-    const bitmap = await createImageBitmap(file);
-    const minSide = Math.max(1, Math.min(bitmap.width, bitmap.height));
-    const size = Math.min(384, minSide);
-    const sx = Math.floor((bitmap.width - minSide) / 2);
-    const sy = Math.floor((bitmap.height - minSide) / 2);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      bitmap.close();
-      return file;
-    }
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(0, 0, size, size);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(bitmap, sx, sy, minSide, minSide, 0, 0, size, size);
-    bitmap.close();
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.9),
-    );
-    if (!blob) return file;
-    return new File([blob], "avatar.jpg", { type: "image/jpeg" });
-  } catch {
-    return file;
-  }
 }
 
 export function AvatarUploadButton({ profile, onUpdated }: AvatarUploadButtonProps) {
@@ -61,7 +21,7 @@ export function AvatarUploadButton({ profile, onUpdated }: AvatarUploadButtonPro
     setBusy(true);
     setError(null);
     try {
-      const prepared = await compressAvatarInBrowser(file);
+      const prepared = await compressAvatarSquareInBrowser(file);
       const formData = new FormData();
       formData.append("file", prepared);
       const res = await fetch("/api/auth/avatar", {
@@ -70,7 +30,7 @@ export function AvatarUploadButton({ profile, onUpdated }: AvatarUploadButtonPro
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.profile) {
-        setError(json.error?.message || "Không thể tải ảnh đại diện lên R2.");
+        setError(json.error?.message || "Không thể tải ảnh đại diện lên. Vui lòng thử lại.");
         return;
       }
       onUpdated(json.profile as Profile);

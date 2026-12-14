@@ -219,18 +219,19 @@ export async function getTodayPoll(
   ctx: SupabaseRepoContext,
   groupId: string,
 ): Promise<TodayPollPayload> {
-  const { supabase, group: rawGroup, userId, role, isMember } =
+  const { supabase, groupRow, group: rawGroup, userId, role, isMember } =
     await ctx.getReadableGroupContext(groupId);
   const today = getVietnamDateString();
 
   if (!isMember) {
-    const [group, { count: memberCount }] = await Promise.all([
-      signGroupCover(rawGroup),
-      supabase
-        .from("group_members")
-        .select("user_id", { count: "exact", head: true })
-        .eq("group_id", groupId),
+    const [group, { data: statsData }] = await Promise.all([
+      signGroupCover(rawGroup, groupRow.cover_storage_path),
+      supabase.rpc("rpc_lobby_room_stats", { p_group_ids: [groupId] }),
     ]);
+
+    const memberCount = Array.isArray(statsData) && statsData[0]
+      ? Number((statsData[0] as { member_count?: number | string }).member_count ?? 1)
+      : 1;
 
     return {
       vietnamDate: today,
@@ -240,7 +241,7 @@ export async function getTodayPoll(
       isOwner: false,
       isAuthenticated: Boolean(userId),
       isExpired: isRoomExpired(group.expiresAt),
-      memberCount: memberCount ?? 1,
+      memberCount,
       pollDetail: null,
       photos: [],
       comments: [],
@@ -269,7 +270,7 @@ export async function getTodayPoll(
     { data: votesData },
     { data: visitsData },
   ] = await Promise.all([
-    signGroupCover(rawGroup),
+    signGroupCover(rawGroup, groupRow.cover_storage_path),
     supabase
       .from("group_members")
       .select("user_id", { count: "exact", head: true })

@@ -35,8 +35,8 @@ export interface Group {
   visibility: RoomVisibility;
   sessionType: SessionType;
   description: string | null;
-  coverStoragePath: string | null;
   coverImageUrl: string | null;
+  hasPassword?: boolean;
   expiresAt: string;
   meetingLat: number | null;
   meetingLng: number | null;
@@ -53,7 +53,6 @@ export interface GroupMember {
   role: GroupRole;
   displayName: string;
   avatarUrl: string | null;
-  email?: string;
   joinedAt: string;
 }
 
@@ -152,8 +151,6 @@ export interface LunchPhoto {
   uploadedBy: string;
   uploadedByName: string;
   uploadedByAvatarUrl: string | null;
-  storagePath: string;
-  thumbnailStoragePath?: string | null;
   caption: string | null;
   locationLabel: string | null;
   locationLat: number | null;
@@ -228,13 +225,6 @@ export interface PollHistoryItem {
   nominations: RankedNomination[];
 }
 
-export interface MealAlbumGroup {
-  poll: DailyPoll;
-  winningPlace: HydratedPlace | null;
-  visit: PlaceVisit | null;
-  photos: LunchPhoto[];
-}
-
 export interface ExplorePlaceResult {
   googlePlaceId: string;
   name: string;
@@ -270,11 +260,33 @@ export interface GroupOverviewPayload {
   group: Group;
   myRole: GroupRole | null;
   isMember: boolean;
+  memberCount: number;
   members: GroupMember[];
   activeInvite: GroupInvite | null;
   history: PollHistoryItem[];
   savedPlaces: HydratedPlace[];
 }
+
+export type GroupAccessPreview =
+  | {
+      status: "accessible";
+      groupId: string;
+      name: string;
+      description: string | null;
+    }
+  | {
+      status: "locked_private";
+      groupId: string;
+      name: string;
+      description: string | null;
+      coverImageUrl: string | null;
+      creatorName: string;
+      creatorAvatarUrl: string | null;
+      sessionType: SessionType;
+      expiresAt: string;
+      isExpired: boolean;
+      hasPassword: boolean;
+    };
 
 export interface LobbyRoomCard {
   group: Group;

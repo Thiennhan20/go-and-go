@@ -4,15 +4,13 @@ import {
   CalendarClock,
   Camera,
   CheckCircle2,
-  Clock,
   Compass,
-  Globe,
   Lock,
   Plus,
   Utensils,
 } from "lucide-react";
 import Link from "next/link";
-import { formatRemaining24h, getSessionLabel } from "@/lib/domain/session-types";
+import { RoomBadges } from "@/components/ui/RoomBadges";
 import type { PollDetail, PollStatus, TodayPollPayload } from "@/lib/domain/types";
 
 interface PollHeaderCardProps {
@@ -38,41 +36,16 @@ export function PollHeaderCard({
   onOpenManual,
   onOpenUpload,
 }: PollHeaderCardProps) {
-  const remaining = formatRemaining24h(data.group.expiresAt);
-
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                data.group.visibility === "private"
-                  ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
-                  : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
-              }`}
-            >
-              {data.group.visibility === "private" ? (
-                <Lock className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <Globe className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span>{data.group.visibility === "private" ? "Riêng tư" : "Công khai"}</span>
-            </span>
-            <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
-              {getSessionLabel(data.group.sessionType)}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
-                remaining.expired
-                  ? "bg-[var(--bg-subtle)] text-[var(--ink-muted)]"
-                  : "bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
-              }`}
-            >
-              <Clock className="h-3 w-3" aria-hidden="true" />
-              <span>{remaining.label}</span>
-            </span>
-          </div>
+          <RoomBadges
+            visibility={data.group.visibility}
+            sessionType={data.group.sessionType}
+            expiresAt={data.group.expiresAt}
+            showRemaining
+          />
 
           <h1 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
             {historicalPoll ? `${data.group.name} · ${dateLabel}` : data.group.name}
@@ -153,7 +126,7 @@ export function PollHeaderCard({
             </>
           )}
 
-          {canPostPhotoNow && (
+          {canPostPhotoNow && status === "open" && (
             <button
               type="button"
               onClick={onOpenUpload}

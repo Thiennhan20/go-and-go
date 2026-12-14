@@ -111,7 +111,7 @@ export function useAuthFlow({
       return {
         ok: false,
         message:
-          "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho thiennhan.cv.",
+          "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho trang này.",
       };
     }
     if (turnstileInteractiveRef.current) {
@@ -146,7 +146,7 @@ export function useAuthFlow({
           finish({
             ok: false,
             message:
-              "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho thiennhan.cv.",
+              "Không tải được xác minh bảo mật. Hãy thử tải lại trang hoặc tắt trình chặn quảng cáo cho trang này.",
           });
           return;
         }

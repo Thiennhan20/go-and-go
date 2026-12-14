@@ -15,24 +15,12 @@ import * as socialOps from "./supabase/social-photos";
 export class SupabaseRepository implements DataRepository {
   private readonly ctx = new SupabaseRepoContext();
 
-  requestOtp(email: string, nextPath?: string) {
-    return authOps.requestOtp(this.ctx, email, nextPath);
-  }
-
-  verifyOtp(email: string, token: string) {
-    return authOps.verifyOtp(this.ctx, email, token);
-  }
-
   registerWithPassword(input: Parameters<DataRepository["registerWithPassword"]>[0]) {
     return authOps.registerWithPassword(this.ctx, input);
   }
 
   loginWithPassword(email: string, password: string) {
     return authOps.loginWithPassword(this.ctx, email, password);
-  }
-
-  refreshSession() {
-    return authOps.refreshSession(this.ctx);
   }
 
   resendVerificationEmail(email: string, nextPath?: string) {
@@ -77,20 +65,12 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.joinGroupByInvite(this.ctx, token);
   }
 
-  joinPublicGroup(groupId: string) {
-    return roomOps.joinPublicGroup(this.ctx, groupId);
-  }
-
-  listLobbyRooms() {
-    return roomOps.listLobbyRooms(this.ctx);
+  joinGroup(groupId: string, password?: string | null) {
+    return roomOps.joinGroup(this.ctx, groupId, password);
   }
 
   listLobbyRoomsPage(options?: ListLobbyRoomsOptions) {
     return roomOps.listLobbyRoomsPage(this.ctx, options);
-  }
-
-  listPublicPhotoFeed() {
-    return roomOps.listPublicPhotoFeed(this.ctx);
   }
 
   listPublicPhotoFeedPage(options?: CursorPageOptions) {
@@ -101,10 +81,6 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.listMyGroupSwitcher(this.ctx);
   }
 
-  listMyGroups() {
-    return roomOps.listMyGroups(this.ctx);
-  }
-
   listMyGroupsPage(options?: CursorPageOptions) {
     return roomOps.listMyGroupsPage(this.ctx, options);
   }
@@ -113,9 +89,9 @@ export class SupabaseRepository implements DataRepository {
     return this.ctx.verifyPlacesAccess(groupId);
   }
 
-  getGroupHeader(groupId: string) {
-    return this.ctx.getGroupHeader(groupId);
-  }
+  readonly getGroupAccessPreview = cache((groupId: string) =>
+    this.ctx.getGroupAccessPreview(groupId),
+  );
 
   createGroup(input: Parameters<DataRepository["createGroup"]>[0]) {
     return roomOps.createGroup(this.ctx, input);
@@ -179,10 +155,6 @@ export class SupabaseRepository implements DataRepository {
     return pollOps.confirmVisit(this.ctx, groupId, pollId);
   }
 
-  listPhotoAlbum(groupId: string) {
-    return socialOps.listPhotoAlbum(this.ctx, groupId);
-  }
-
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions) {
     return socialOps.listRoomPhotosPage(this.ctx, groupId, options);
   }
@@ -221,10 +193,6 @@ export class SupabaseRepository implements DataRepository {
 
   togglePhotoLike(groupId: string, photoId: string) {
     return socialOps.togglePhotoLike(this.ctx, groupId, photoId);
-  }
-
-  listRoomComments(groupId: string) {
-    return socialOps.listRoomComments(this.ctx, groupId);
   }
 
   listRoomCommentsPage(groupId: string, options?: RoomCommentsPageOptions) {
