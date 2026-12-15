@@ -18,6 +18,7 @@ import {
 import { AppError } from "../repository";
 import {
   AVATAR_URL_TTL,
+  computeAvatarFlags,
   type DbGroupRow,
   mapGroup,
   mapRpcError,
@@ -294,6 +295,7 @@ export class SupabaseRepoContext {
     }
 
     const avatarKey = (profileRow?.avatar_key as string | null) ?? null;
+    const defaultAvatarKey = (profileRow?.default_avatar_key as string | null) ?? null;
     const avatarUrl = avatarKey ? await createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : null;
 
     const profile: Profile = {
@@ -301,6 +303,7 @@ export class SupabaseRepoContext {
       email: contactEmail,
       displayName,
       avatarUrl: avatarUrl || null,
+      ...computeAvatarFlags(avatarKey, defaultAvatarKey),
       authProvider,
       createdAt: profileRow?.created_at ?? new Date().toISOString(),
     };

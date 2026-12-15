@@ -1,7 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
 import { isSeparateGoogleOAuthConfigured, isSupabaseConfigured } from "@/lib/env";
-import { invalidateUserProfileCache } from "@/lib/redis/app-cache";
+import { invalidatePublicCaches, invalidateUserProfileCache } from "@/lib/redis/app-cache";
 import {
   clearGoogleOAuthCookie,
   exchangeGoogleCodeForUser,
@@ -179,7 +179,7 @@ export async function GET(request: NextRequest) {
 
     const { data: currentProfileRow } = await admin
       .from("profiles")
-      .select("display_name, avatar_key")
+      .select("*")
       .eq("id", authedUser.id)
       .maybeSingle();
 
@@ -188,13 +188,15 @@ export async function GET(request: NextRequest) {
       ((currentProfileRow?.display_name as string | null) ?? "").trim();
     const resolvedDisplayName = currentName || googleUser.name;
     const existingAvatarKey = (currentProfileRow?.avatar_key as string | null) ?? null;
-    const authedMeta = (authedUser.user_metadata ?? {}) as Record<string, unknown>;
-    const alreadyImportedAvatar = authedMeta.google_avatar_imported === true;
+    const existingDefaultAvatarKey =
+      (currentProfileRow?.default_avatar_key as string | null) ?? null;
 
-    const importedAvatarKey =
-      !existingAvatarKey && !alreadyImportedAvatar && googleUser.picture
+    const importedDefaultAvatarKey =
+      !existingDefaultAvatarKey && googleUser.picture
         ? await importGoogleAvatarToR2(authedUser.id, googleUser.picture)
         : null;
+    const resolvedDefaultAvatarKey = existingDefaultAvatarKey || importedDefaultAvatarKey;
+    const resolvedActiveAvatarKey = existingAvatarKey || resolvedDefaultAvatarKey;
 
     const nowIso = new Date().toISOString();
     const baseProfilePatch = {
@@ -202,13 +204,16 @@ export async function GET(request: NextRequest) {
       email: googleUser.email,
       display_name: resolvedDisplayName,
       updated_at: nowIso,
-      ...(importedAvatarKey ? { avatar_key: importedAvatarKey } : {}),
+      ...(!existingAvatarKey && resolvedActiveAvatarKey
+        ? { avatar_key: resolvedActiveAvatarKey }
+        : {}),
     };
 
     const { error: syncErr } = await admin.from("profiles").upsert({
       ...baseProfilePatch,
       auth_provider: "google",
       google_sub: googleUser.sub,
+      ...(importedDefaultAvatarKey ? { default_avatar_key: importedDefaultAvatarKey } : {}),
     });
 
     let profileSaveError = syncErr;
@@ -217,20 +222,13 @@ export async function GET(request: NextRequest) {
       profileSaveError = fallbackSyncErr;
     }
 
-    if (profileSaveError && importedAvatarKey) {
-      await deleteObjectFromR2(importedAvatarKey).catch(() => {});
+    if (profileSaveError && importedDefaultAvatarKey) {
+      await deleteObjectFromR2(importedDefaultAvatarKey).catch(() => {});
     } else if (!profileSaveError) {
       await Promise.all([
         invalidateUserProfileCache(authedUser.id),
-        importedAvatarKey
-          ? admin.auth.admin
-              .updateUserById(authedUser.id, {
-                user_metadata: {
-                  ...authedMeta,
-                  google_avatar_imported: true,
-                },
-              })
-              .catch(() => {})
+        !existingAvatarKey && resolvedActiveAvatarKey
+          ? invalidatePublicCaches({ lobby: true, feed: true })
           : Promise.resolve(),
       ]);
     }

@@ -1,7 +1,7 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { MAX_PHOTO_BYTES, sanitizeAndCompressAvatar } from "../domain/image-sanitizer";
 import { getGoogleOAuthConfig, isR2Configured } from "../env";
-import { buildAvatarObjectKey, uploadBufferToR2 } from "../storage/r2";
+import { buildDefaultAvatarObjectKey, uploadBufferToR2 } from "../storage/r2";
 import { isHttpsRequest } from "../supabase/cookies";
 
 export const GOOGLE_OAUTH_COOKIE_NAME = "__tdd_google_oauth";
@@ -254,7 +254,7 @@ export async function importGoogleAvatarToR2(
     if (rawBuffer.length === 0 || rawBuffer.length > MAX_PHOTO_BYTES) return null;
 
     const sanitized = await sanitizeAndCompressAvatar(rawBuffer);
-    const objectKey = buildAvatarObjectKey(userId);
+    const objectKey = buildDefaultAvatarObjectKey(userId);
     await uploadBufferToR2(objectKey, sanitized.buffer, sanitized.mimeType);
     return objectKey;
   } catch {

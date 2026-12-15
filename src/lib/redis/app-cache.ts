@@ -59,7 +59,7 @@ export async function getLobbyPage1RemainingTtl(): Promise<number | null> {
 }
 
 function buildUserProfileCacheKey(userId: string): string {
-  return `cache:profile:v1:${userId}`;
+  return `cache:profile:v2:${userId}`;
 }
 
 export async function getCachedUserProfile(userId: string): Promise<Profile | null> {

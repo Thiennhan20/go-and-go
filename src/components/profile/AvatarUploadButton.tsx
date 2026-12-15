@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Loader2, Trash2 } from "lucide-react";
+import { Camera, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { compressAvatarSquareInBrowser } from "@/lib/client/image-compress";
@@ -49,7 +49,12 @@ export function AvatarUploadButton({ profile, onUpdated }: AvatarUploadButtonPro
       const res = await fetch("/api/auth/avatar", { method: "DELETE" });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.profile) {
-        setError(json.error?.message || "Không thể xóa ảnh đại diện.");
+        setError(
+          json.error?.message ||
+            (profile.hasDefaultAvatar
+              ? "Không thể khôi phục ảnh gốc."
+              : "Không thể gỡ ảnh đại diện."),
+        );
         return;
       }
       onUpdated(json.profile as Profile);
@@ -88,15 +93,24 @@ export function AvatarUploadButton({ profile, onUpdated }: AvatarUploadButtonPro
             <span>{profile.avatarUrl ? "Đổi ảnh đại diện" : "Tải ảnh đại diện"}</span>
           </button>
 
-          {profile.avatarUrl && (
+          {profile.hasCustomAvatar && (
             <button
               type="button"
               disabled={busy}
               onClick={handleRemove}
+              title={
+                profile.hasDefaultAvatar
+                  ? "Xóa ảnh đã đổi và quay về ảnh gốc"
+                  : "Gỡ ảnh đại diện để quay về mặc định"
+              }
               className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-[var(--border-paper)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-60"
             >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Gỡ</span>
+              {profile.hasDefaultAvatar ? (
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{profile.hasDefaultAvatar ? "Về ảnh gốc" : "Gỡ"}</span>
             </button>
           )}
         </div>

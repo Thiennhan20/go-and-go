@@ -50,6 +50,14 @@ export function buildAvatarObjectKey(userId: string): string {
 }
 
 /**
+ * Quy ước đặt tên ảnh đại diện gốc mặc định (ví dụ ảnh Google) trên R2:
+ *   avatars/default_<userId>_<timestamp>.jpg
+ */
+export function buildDefaultAvatarObjectKey(userId: string): string {
+  return `avatars/default_${userId}_${Date.now()}.jpg`;
+}
+
+/**
  * Quy ước đặt tên ảnh bài đăng trong phòng trên R2:
  *   posts/<groupId>/post_<pollId>_<photoId>.jpg
  */

@@ -118,6 +118,18 @@ export interface ProfileMeta {
   avatarUrl: string | null;
 }
 
+export function computeAvatarFlags(
+  avatarKey: string | null | undefined,
+  defaultAvatarKey: string | null | undefined,
+): { hasCustomAvatar: boolean; hasDefaultAvatar: boolean } {
+  const active = avatarKey?.trim() || null;
+  const fallback = defaultAvatarKey?.trim() || null;
+  return {
+    hasCustomAvatar: Boolean(active && active !== fallback),
+    hasDefaultAvatar: Boolean(fallback),
+  };
+}
+
 export function mapGroup(r: DbGroupRow, coverImageUrl: string | null = null): Group {
   return {
     id: r.id,

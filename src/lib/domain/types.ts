@@ -24,6 +24,8 @@ export interface Profile {
   email: string;
   displayName: string;
   avatarUrl: string | null;
+  hasCustomAvatar?: boolean;
+  hasDefaultAvatar?: boolean;
   authProvider?: AuthProvider;
   createdAt: string;
 }

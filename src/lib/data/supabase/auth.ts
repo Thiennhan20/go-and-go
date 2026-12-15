@@ -21,7 +21,32 @@ import {
   type RegisterResult,
 } from "../repository";
 import type { SupabaseRepoContext } from "./context";
-import { AVATAR_URL_TTL, mapRpcError } from "./mappers";
+import { AVATAR_URL_TTL, computeAvatarFlags, mapRpcError } from "./mappers";
+
+function mapProfileRow(
+  user: Parameters<typeof extractUserContactEmail>[0] &
+    Parameters<typeof extractUserAuthProvider>[0],
+  row: {
+    id: string;
+    email?: string | null;
+    display_name?: string | null;
+    avatar_key?: string | null;
+    default_avatar_key?: string | null;
+    auth_provider?: string | null;
+    created_at: string;
+  },
+  avatarUrl: string | null,
+): Profile {
+  return {
+    id: row.id,
+    email: extractUserContactEmail(user, row.email),
+    displayName: row.display_name ?? "",
+    avatarUrl: avatarUrl || null,
+    ...computeAvatarFlags(row.avatar_key, row.default_avatar_key),
+    authProvider: extractUserAuthProvider(user, row.auth_provider),
+    createdAt: row.created_at,
+  };
+}
 
 export async function registerWithPassword(
   ctx: SupabaseRepoContext,
@@ -258,14 +283,7 @@ export async function updateDisplayName(
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
 
-  return {
-    id: data.id,
-    email: extractUserContactEmail(user, data.email as string | null | undefined),
-    displayName: data.display_name,
-    avatarUrl: avatarUrl || null,
-    authProvider: extractUserAuthProvider(user, data.auth_provider as string | null | undefined),
-    createdAt: data.created_at,
-  };
+  return mapProfileRow(user, data, avatarUrl || null);
 }
 
 export async function uploadAvatar(
@@ -277,11 +295,12 @@ export async function uploadAvatar(
 
   const { data: existing } = await supabase
     .from("profiles")
-    .select("avatar_key, display_name, email, created_at")
+    .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
   const oldAvatarKey = (existing?.avatar_key as string | null) ?? null;
+  const defaultAvatarKey = (existing?.default_avatar_key as string | null) ?? null;
   const newAvatarKey = buildAvatarObjectKey(user.id);
 
   await uploadBufferToR2(newAvatarKey, sanitized.buffer, sanitized.mimeType);
@@ -303,7 +322,7 @@ export async function uploadAvatar(
     throw mapRpcError(error);
   }
 
-  if (oldAvatarKey && oldAvatarKey !== newAvatarKey) {
+  if (oldAvatarKey && oldAvatarKey !== newAvatarKey && oldAvatarKey !== defaultAvatarKey) {
     await deleteObjectFromR2(oldAvatarKey).catch(() => {});
   }
 
@@ -312,30 +331,35 @@ export async function uploadAvatar(
     invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
-  return {
-    id: updated.id,
-    email: extractUserContactEmail(user, updated.email as string | null | undefined),
-    displayName: updated.display_name ?? "",
-    avatarUrl: avatarUrl || null,
-    authProvider: extractUserAuthProvider(user, updated.auth_provider as string | null | undefined),
-    createdAt: updated.created_at,
-  };
+  return mapProfileRow(user, updated, avatarUrl || null);
 }
 
 export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
   const { supabase, user } = await ctx.requireUser();
-  const { data: existing } = await supabase
+  const { data: existing, error: fetchErr } = await supabase
     .from("profiles")
-    .select("avatar_key")
+    .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
-  const oldKey = (existing?.avatar_key as string | null) ?? null;
+  if (fetchErr) throw mapRpcError(fetchErr);
+  if (!existing) {
+    throw new AppError("PROFILE_NOT_FOUND", "Không tìm thấy hồ sơ người dùng.", 404);
+  }
+
+  const oldKey = (existing.avatar_key as string | null) ?? null;
+  const defaultKey = (existing.default_avatar_key as string | null) ?? null;
+  const hasCustom = Boolean(oldKey && oldKey !== defaultKey);
+
+  if (!hasCustom) {
+    const currentUrl = oldKey ? await createPresignedR2Url(oldKey, AVATAR_URL_TTL) : null;
+    return mapProfileRow(user, existing, currentUrl || null);
+  }
 
   const { data: updated, error } = await supabase
     .from("profiles")
     .update({
-      avatar_key: null,
+      avatar_key: defaultKey,
       updated_at: new Date().toISOString(),
     })
     .eq("id", user.id)
@@ -343,27 +367,15 @@ export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
     .single();
 
   if (error) throw mapRpcError(error);
-  if (oldKey) {
-    await Promise.all([
-      deleteObjectFromR2(oldKey).catch(() => {}),
-      invalidateUserProfileCache(user.id),
-      invalidatePublicCaches({ lobby: true, feed: true }),
-    ]);
-  } else {
-    await Promise.all([
-      invalidateUserProfileCache(user.id),
-      invalidatePublicCaches({ lobby: true, feed: true }),
-    ]);
-  }
 
-  return {
-    id: updated.id,
-    email: extractUserContactEmail(user, updated.email as string | null | undefined),
-    displayName: updated.display_name ?? "",
-    avatarUrl: null,
-    authProvider: extractUserAuthProvider(user, updated.auth_provider as string | null | undefined),
-    createdAt: updated.created_at,
-  };
+  const [restoredUrl] = await Promise.all([
+    defaultKey ? createPresignedR2Url(defaultKey, AVATAR_URL_TTL) : Promise.resolve(null),
+    deleteObjectFromR2(oldKey!).catch(() => {}),
+    invalidateUserProfileCache(user.id),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+  ]);
+
+  return mapProfileRow(user, updated, restoredUrl || null);
 }
 
 export async function logout(): Promise<void> {

@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function POST(req: Request) {
   try {
@@ -8,7 +8,7 @@ export async function POST(req: Request) {
     const file = formData.get("file");
 
     if (!(file instanceof File)) {
-      return NextResponse.json(
+      return noStoreJson(
         { error: { code: "MISSING_FILE", message: "Vui lòng chọn tệp ảnh đại diện." } },
         { status: 400 },
       );
@@ -17,10 +17,10 @@ export async function POST(req: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const repo = getRepository();
     const profile = await repo.uploadAvatar(buffer);
-    return NextResponse.json({ profile }, { status: 201 });
+    return noStoreJson({ profile }, { status: 201 });
   } catch (err) {
     if (err instanceof ImageValidationError) {
-      return NextResponse.json(
+      return noStoreJson(
         { error: { code: "INVALID_IMAGE", message: err.message } },
         { status: 400 },
       );
@@ -33,7 +33,7 @@ export async function DELETE() {
   try {
     const repo = getRepository();
     const profile = await repo.deleteAvatar();
-    return NextResponse.json({ profile });
+    return noStoreJson({ profile });
   } catch (err) {
     return handleApiError(err);
   }
