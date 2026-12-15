@@ -20,7 +20,6 @@ import type {
   InvitePreview,
   LobbyRoomCard,
   PaginatedResult,
-  PollHistoryItem,
   PublicPhotoFeedItem,
 } from "../../domain/types";
 import { getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
@@ -53,21 +52,12 @@ import {
 import { type SupabaseRepoContext } from "./context";
 import {
   type DbGroupRow,
-  type DbNominationRow,
-  type DbPlaceRow,
   type DbPollRow,
-  type DbVisitRow,
-  type DbVoteRow,
   mapGroup,
-  mapPlace,
-  mapPoll,
   mapRpcError,
-  mapVisit,
   maskGroupLocationForNonMember,
   signGroupCover,
 } from "./mappers";
-import { hydratePlaces } from "./places";
-import { assembleRankedNominations, buildLastVisitMap } from "./polls";
 import {
   type DbPhotoWithLikesRow,
   extractEmbeddedPhotoLikes,
@@ -753,7 +743,7 @@ export async function createGroup(
     passwordHash = await hashRoomPassword(trimmedPassword);
   }
 
-  const [{ supabase }, sanitized] = await Promise.all([
+  const [, sanitized] = await Promise.all([
     ctx.requireUser(),
     sanitizeAndCompressImage(input.coverBuffer),
   ]);
@@ -788,9 +778,10 @@ export async function createGroup(
 
   const createdRow = rpcOutcome.value.data as DbGroupRow;
   if (uploadOutcome.status === "rejected") {
-    await supabase
+    await ctx
+      .getAdminClient()
       .from("groups")
-      .update({ cover_storage_path: null })
+      .delete()
       .eq("id", createdRow.id)
       .then(undefined, () => {});
     throw uploadOutcome.reason;
@@ -807,88 +798,34 @@ export async function getGroupOverview(
   const { supabase, groupRow, group: rawGroup, userId, role, isMember } =
     await ctx.getReadableGroupContext(groupId);
 
-  const [
-    group,
-    { data: membersData },
-    { data: statsData },
-    { data: invitesData },
-    { data: pollsData },
-    { data: placesData },
-    { data: nomsData },
-    { data: votesData },
-    { data: visitsData },
-    { data: photoMetaData },
-  ] = await Promise.all([
-    signGroupCover(rawGroup, groupRow.cover_storage_path),
-    isMember ? supabase.from("group_members").select("*").eq("group_id", groupId) : Promise.resolve({ data: [] }),
-    !isMember
-      ? ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] })
-      : Promise.resolve({ data: null }),
-    isMember
-      ? supabase
-          .from("group_invites")
-          .select("*")
-          .eq("group_id", groupId)
-          .is("revoked_at", null)
-          .gt("expires_at", new Date().toISOString())
-          .order("created_at", { ascending: false })
-          .limit(1)
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase
-          .from("daily_polls")
-          .select("*")
-          .eq("group_id", groupId)
-          .order("created_at", { ascending: false })
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase.from("group_places").select("*").eq("group_id", groupId)
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase
-          .from("poll_nominations")
-          .select("*")
-          .eq("group_id", groupId)
-          .order("nomination_order", { ascending: true })
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase
-          .from("poll_votes")
-          .select("nomination_id, poll_id, user_id")
-          .eq("group_id", groupId)
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase.from("place_visits").select("*").eq("group_id", groupId)
-      : Promise.resolve({ data: [] }),
-    isMember
-      ? supabase.from("lunch_photos").select("id, poll_id").eq("group_id", groupId)
-      : Promise.resolve({ data: [] }),
-  ]);
+  const [group, { data: membersData }, { data: statsData }, { data: invitesData }] =
+    await Promise.all([
+      signGroupCover(rawGroup, groupRow.cover_storage_path),
+      isMember
+        ? supabase.from("group_members").select("*").eq("group_id", groupId)
+        : Promise.resolve({ data: [] }),
+      !isMember
+        ? ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] })
+        : Promise.resolve({ data: null }),
+      isMember
+        ? supabase
+            .from("group_invites")
+            .select("*")
+            .eq("group_id", groupId)
+            .is("revoked_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .order("created_at", { ascending: false })
+            .limit(1)
+        : Promise.resolve({ data: [] }),
+    ]);
 
-  const nonMemberCount = Array.isArray(statsData) && statsData[0]
-    ? Number((statsData[0] as { member_count?: number | string }).member_count ?? 1)
-    : 1;
+  const nonMemberCount =
+    Array.isArray(statsData) && statsData[0]
+      ? Number((statsData[0] as { member_count?: number | string }).member_count ?? 1)
+      : 1;
 
-  const pollRows = (pollsData ?? []) as DbPollRow[];
-  const nomRows = (nomsData ?? []) as DbNominationRow[];
-  const voteRows = (votesData ?? []) as DbVoteRow[];
-  const visitRows = (visitsData ?? []) as DbVisitRow[];
-
-  const hasStaleOpenPoll = pollRows.some(
-    (p) => p.status === "open" && p.expires_at && isRoomExpired(p.expires_at),
-  );
-
-  const allUserIds = [
-    ...(membersData ?? []).map((m) => m.user_id as string),
-    ...nomRows.map((n) => n.nominated_by),
-    ...voteRows.map((v) => v.user_id),
-  ];
-
-  const [profileMap, hydratedPlaces] = await Promise.all([
-    ctx.fetchProfileMetaMap(allUserIds, userId),
-    hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace)),
-    hasStaleOpenPoll ? ctx.expireStalePolls(groupId) : Promise.resolve(),
-  ]);
+  const memberUserIds = (membersData ?? []).map((m) => m.user_id as string);
+  const profileMap = await ctx.fetchProfileMetaMap(memberUserIds, userId);
 
   const members: GroupMember[] = (membersData ?? []).map((m) => {
     const meta = profileMap.get(m.user_id);
@@ -900,52 +837,6 @@ export async function getGroupOverview(
       displayName: meta?.name || "Thành viên",
       avatarUrl: meta?.avatarUrl ?? null,
       joinedAt: m.joined_at,
-    };
-  });
-
-  const lastVisitMap = buildLastVisitMap(visitRows);
-  const nomsByPoll = new Map<string, DbNominationRow[]>();
-  for (const nom of nomRows) {
-    const list = nomsByPoll.get(nom.poll_id);
-    if (list) list.push(nom);
-    else nomsByPoll.set(nom.poll_id, [nom]);
-  }
-  const votesByPoll = new Map<string, DbVoteRow[]>();
-  for (const vote of voteRows) {
-    const list = votesByPoll.get(vote.poll_id);
-    if (list) list.push(vote);
-    else votesByPoll.set(vote.poll_id, [vote]);
-  }
-  const visitByPoll = new Map<string, DbVisitRow>();
-  for (const visit of visitRows) {
-    visitByPoll.set(visit.poll_id, visit);
-  }
-  const photoCountByPoll = new Map<string, number>();
-  for (const row of (photoMetaData ?? []) as Array<{ id: string; poll_id: string }>) {
-    photoCountByPoll.set(row.poll_id, (photoCountByPoll.get(row.poll_id) ?? 0) + 1);
-  }
-
-  const history: PollHistoryItem[] = pollRows.map((pRow) => {
-    const poll = mapPoll(pRow);
-    const expired = isRoomExpired(poll.expiresAt);
-    const effectiveStatus = poll.status === "open" && expired ? "expired" : poll.status;
-    const ranked = assembleRankedNominations(
-      nomsByPoll.get(poll.id) ?? [],
-      votesByPoll.get(poll.id) ?? [],
-      hydratedPlaces,
-      profileMap,
-      lastVisitMap,
-      userId,
-    );
-    const visitRow = visitByPoll.get(poll.id);
-    const totalVotes = ranked.reduce((sum, n) => sum + n.voteCount, 0);
-    return {
-      poll: { ...poll, status: effectiveStatus },
-      winningPlace: poll.winningPlaceId ? hydratedPlaces.get(poll.winningPlaceId) ?? null : null,
-      visit: visitRow ? mapVisit(visitRow) : null,
-      totalVotes,
-      photoCount: photoCountByPoll.get(poll.id) ?? 0,
-      nominations: ranked,
     };
   });
 
@@ -969,8 +860,8 @@ export async function getGroupOverview(
     memberCount: isMember ? members.length : nonMemberCount,
     members,
     activeInvite,
-    history,
-    savedPlaces: isMember ? Array.from(hydratedPlaces.values()) : [],
+    history: [],
+    savedPlaces: [],
   };
 }
 
@@ -1082,11 +973,16 @@ export async function removeMember(
   targetUserId: string,
 ): Promise<void> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
-  if (role !== "owner") {
-    throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được xóa thành viên.", 403);
+  const isSelf = targetUserId === userId;
+  if (isSelf && role === "owner") {
+    throw new AppError(
+      "CANNOT_REMOVE_SELF",
+      "Chủ phòng không thể rời phòng. Bạn có thể xóa phòng nếu muốn kết thúc.",
+      400,
+    );
   }
-  if (targetUserId === userId) {
-    throw new AppError("CANNOT_REMOVE_SELF", "Chủ phòng không thể tự xóa chính mình.", 400);
+  if (!isSelf && role !== "owner") {
+    throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được gỡ thành viên khác.", 403);
   }
   const { error } = await supabase
     .from("group_members")
@@ -1094,6 +990,48 @@ export async function removeMember(
     .eq("group_id", groupId)
     .eq("user_id", targetUserId);
   if (error) throw mapRpcError(error);
+  await invalidatePublicCaches({ lobby: true, feed: true });
+}
+
+export async function deleteGroup(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+): Promise<void> {
+  const { role } = await ctx.requireMemberRole(groupId);
+  if (role !== "owner") {
+    throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được xóa phòng.", 403);
+  }
+
+  const admin = ctx.getAdminClient();
+  const [{ data: groupRow }, { data: photoRows }] = await Promise.all([
+    admin.from("groups").select("cover_storage_path").eq("id", groupId).maybeSingle(),
+    admin
+      .from("lunch_photos")
+      .select("storage_path, thumbnail_storage_path")
+      .eq("group_id", groupId),
+  ]);
+
+  const { error } = await admin.from("groups").delete().eq("id", groupId);
+  if (error) throw mapRpcError(error);
+
+  const keySet = new Set<string>();
+  const coverKey = (groupRow as { cover_storage_path?: string | null } | null)?.cover_storage_path;
+  if (coverKey) keySet.add(coverKey);
+  for (const row of (photoRows ?? []) as Array<{
+    storage_path?: string | null;
+    thumbnail_storage_path?: string | null;
+  }>) {
+    if (row.storage_path) keySet.add(row.storage_path);
+    if (row.thumbnail_storage_path) keySet.add(row.thumbnail_storage_path);
+  }
+
+  if (keySet.size > 0) {
+    const keys = Array.from(keySet);
+    runInBackground(async () => {
+      await Promise.allSettled(keys.map((k) => deleteObjectFromR2(k)));
+    });
+  }
+
   await invalidatePublicCaches({ lobby: true, feed: true });
 }
 

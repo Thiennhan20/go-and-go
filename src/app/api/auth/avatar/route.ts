@@ -1,9 +1,24 @@
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
-import { noStoreJson } from "@/lib/security/http";
+import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
+import { getClientIp, noStoreJson } from "@/lib/security/http";
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const limit = await checkSlidingRateLimit(`auth:avatar:${ip}`, 10, 10 * 60_000);
+    if (!limit.allowed) {
+      return noStoreJson(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: `Bạn đổi ảnh đại diện hơi nhanh. Vui lòng đợi ${limit.retryAfterSeconds} giây rồi thử lại.`,
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
+
     const formData = await req.formData();
     const file = formData.get("file");
 

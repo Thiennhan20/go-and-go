@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
+import { getClientIp } from "@/lib/security/http";
 
 const nominateSchema = z.object({
   source: z.enum(["google", "manual"]),
@@ -18,6 +20,20 @@ export async function POST(
 ) {
   try {
     const { groupId, pollId } = await context.params;
+    const ip = getClientIp(req);
+    const limit = await checkSlidingRateLimit(`poll:nominate:${ip}:${groupId}`, 20, 5 * 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: `Bạn đề xuất địa điểm hơi nhanh. Vui lòng đợi ${limit.retryAfterSeconds} giây rồi thử lại.`,
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
+
     const body = await req.json();
     const input = nominateSchema.parse(body);
     const repo = getRepository();

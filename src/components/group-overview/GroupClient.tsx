@@ -1,10 +1,10 @@
 "use client";
 
-import { Clock, Eye, EyeOff, KeyRound, Lock, UserPlus } from "lucide-react";
-import Link from "next/link";
+import { Clock, Eye, EyeOff, KeyRound, Lock, Trash2, UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
+import { LocationPickerField } from "@/components/location/LocationPickerField";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import {
   consumePendingAuthAction,
@@ -19,7 +19,6 @@ import {
 } from "@/lib/security/room-password";
 import { InviteLinkSection } from "./InviteLinkSection";
 import { MemberListSection } from "./MemberListSection";
-import { PollHistorySection } from "./PollHistorySection";
 
 interface GroupClientProps {
   groupId: string;
@@ -38,6 +37,17 @@ export function GroupClient({
   const [profile, setProfile] = useState<Profile | null>(initialProfile);
   const [overview, setOverview] = useState<GroupOverviewPayload>(initialOverview);
   const [groupName, setGroupName] = useState(initialOverview.group.name);
+  const [groupDescription, setGroupDescription] = useState(initialOverview.group.description ?? "");
+  const [meetingLocation, setMeetingLocation] = useState<{
+    label: string;
+    lat: number | null;
+    lng: number | null;
+  }>({
+    label: initialOverview.group.meetingLabel ?? "",
+    lat: initialOverview.group.meetingLat ?? null,
+    lng: initialOverview.group.meetingLng ?? null,
+  });
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [newRoomPassword, setNewRoomPassword] = useState("");
   const [showNewRoomPassword, setShowNewRoomPassword] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -61,6 +71,13 @@ export function GroupClient({
     if (res.ok) {
       const json = (await res.json()) as GroupOverviewPayload;
       setOverview(json);
+      setGroupName(json.group.name);
+      setGroupDescription(json.group.description ?? "");
+      setMeetingLocation({
+        label: json.group.meetingLabel ?? "",
+        lat: json.group.meetingLat ?? null,
+        lng: json.group.meetingLng ?? null,
+      });
     }
   }, [groupId]);
 
@@ -103,6 +120,8 @@ export function GroupClient({
       }
       await refreshOverview();
       router.refresh();
+    } catch {
+      setError("Mất kết nối khi tham gia phòng. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
@@ -173,6 +192,8 @@ export function GroupClient({
       }
       await refreshOverview();
       setNotice("Đã tạo link mời mới (link cũ đã hết hiệu lực).");
+    } catch {
+      setError("Mất kết nối khi tạo link mời mới. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
@@ -191,14 +212,19 @@ export function GroupClient({
       }
       await refreshOverview();
       setNotice("Đã thu hồi link mời hiện tại.");
+    } catch {
+      setError("Mất kết nối khi thu hồi link mời. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleSaveGroupName(e: React.FormEvent) {
+  async function handleSaveRoomSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!groupName.trim()) return;
+    if (!groupName.trim()) {
+      setError("Vui lòng nhập tên phòng.");
+      return;
+    }
     setBusy("save_group");
     setError(null);
     setNotice(null);
@@ -206,16 +232,65 @@ export function GroupClient({
       const res = await fetch(`/api/groups/${groupId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: groupName.trim() }),
+        body: JSON.stringify({
+          name: groupName.trim(),
+          description: groupDescription.trim() || null,
+          meetingLabel: meetingLocation.label.trim() || null,
+          meetingLat: meetingLocation.lat,
+          meetingLng: meetingLocation.lng,
+        }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(json.error?.message || "Không thể đổi tên phòng.");
+        setError(json.error?.message || "Không thể cập nhật thông tin phòng.");
         return;
       }
       await refreshOverview();
       router.refresh();
-      setNotice("Đã cập nhật tên phòng.");
+      setNotice("Đã lưu thông tin phòng.");
+    } catch {
+      setError("Mất kết nối khi lưu thông tin phòng. Vui lòng thử lại.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleLeaveRoom() {
+    if (!profile) return;
+    setBusy("leave_room");
+    setError(null);
+    try {
+      const res = await fetch(`/api/groups/${groupId}/members/${profile.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setError(json.error?.message || "Không thể rời phòng.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Mất kết nối khi rời phòng. Vui lòng thử lại.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDeleteRoom() {
+    setBusy("delete_room");
+    setError(null);
+    try {
+      const res = await fetch(`/api/groups/${groupId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setError(json.error?.message || "Không thể xóa phòng.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Mất kết nối khi xóa phòng. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
@@ -235,6 +310,8 @@ export function GroupClient({
       }
       await refreshOverview();
       setNotice(`Đã gỡ ${name} khỏi phòng.`);
+    } catch {
+      setError("Mất kết nối khi gỡ thành viên. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
@@ -267,6 +344,8 @@ export function GroupClient({
       setShowNewRoomPassword(false);
       await refreshOverview();
       setNotice("Đã cập nhật mật khẩu cho phòng riêng tư.");
+    } catch {
+      setError("Mất kết nối khi cập nhật mật khẩu phòng. Vui lòng thử lại.");
     } finally {
       setBusy(null);
     }
@@ -308,37 +387,69 @@ export function GroupClient({
                 <span>{busy === "join" ? "Đang tham gia..." : "Tham gia phòng"}</span>
               </button>
             )}
-            {isMember && (
-              <Link
-                href={`/groups/${groupId}/explore`}
-                className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
-              >
-                Xem điểm hẹn ({overview.group.searchRadiusM} m)
-              </Link>
-            )}
           </div>
         </div>
 
         {isOwner && (
-          <form onSubmit={handleSaveGroupName} className="mt-2 flex flex-col gap-2 sm:flex-row">
-            <label htmlFor="edit-group-name" className="sr-only">
-              Tên phòng
-            </label>
-            <input
-              id="edit-group-name"
-              type="text"
-              maxLength={80}
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-base sm:text-sm"
-            />
-            <button
-              type="submit"
+          <form
+            onSubmit={handleSaveRoomSettings}
+            className="mt-3 space-y-3 border-t border-[var(--border-paper)] pt-4"
+          >
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">Cài đặt phòng</h2>
+            <div>
+              <label
+                htmlFor="edit-group-name"
+                className="block text-xs font-semibold text-[var(--ink-secondary)]"
+              >
+                Tên phòng
+              </label>
+              <input
+                id="edit-group-name"
+                type="text"
+                maxLength={80}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                className="mt-1 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base sm:text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-group-description"
+                className="block text-xs font-semibold text-[var(--ink-secondary)]"
+              >
+                Mô tả ngắn (không bắt buộc)
+              </label>
+              <textarea
+                id="edit-group-description"
+                rows={2}
+                maxLength={240}
+                value={groupDescription}
+                onChange={(e) => setGroupDescription(e.target.value)}
+                placeholder="Ví dụ: Ai rảnh ghé qua uống trà sữa nói chuyện cho vui..."
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-base sm:text-sm"
+              />
+            </div>
+
+            <LocationPickerField
+              title="Vị trí buổi hẹn"
+              openSignal={true}
+              autoLocateOnOpen={false}
+              allowClear
               disabled={busy === "save_group"}
-              className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
-            >
-              {busy === "save_group" ? "Đang lưu..." : "Đổi tên phòng"}
-            </button>
+              value={meetingLocation}
+              onChange={setMeetingLocation}
+            />
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={busy === "save_group"}
+                className="min-h-10 rounded-xl bg-[var(--ink-primary)] px-5 text-sm font-semibold text-[var(--bg-paper)] hover:opacity-90 disabled:opacity-60"
+              >
+                {busy === "save_group" ? "Đang lưu..." : "Lưu thay đổi"}
+              </button>
+            </div>
           </form>
         )}
       </section>
@@ -435,9 +546,51 @@ export function GroupClient({
             isOwner={isOwner}
             busy={busy}
             onRemoveMember={(uid, name) => void handleRemoveMember(uid, name)}
+            onLeaveRoom={() => void handleLeaveRoom()}
           />
 
-          <PollHistorySection groupId={groupId} history={overview.history} />
+          {isOwner && (
+            <section className="rounded-2xl border border-[var(--status-danger)]/30 bg-[var(--bg-surface)] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold text-[var(--status-danger)]">Xóa phòng</h2>
+                  <p className="text-xs text-[var(--ink-secondary)]">
+                    Xóa vĩnh viễn phòng này cùng toàn bộ ảnh check-in, bình chọn và bình luận bên trong.
+                  </p>
+                </div>
+
+                {!confirmDeleteOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] px-4 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Xóa phòng</span>
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy === "delete_room"}
+                      onClick={() => void handleDeleteRoom()}
+                      className="min-h-10 rounded-xl bg-[var(--status-danger)] px-4 text-xs font-semibold text-white disabled:opacity-60"
+                    >
+                      {busy === "delete_room" ? "Đang xóa..." : "Xác nhận xóa vĩnh viễn"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy === "delete_room"}
+                      onClick={() => setConfirmDeleteOpen(false)}
+                      className="min-h-10 rounded-xl border border-[var(--border-strong)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
         </>
       ) : (
         <section className="rounded-2xl border border-[var(--accent-brick)]/30 bg-[var(--bg-surface)] p-6 text-center space-y-4">

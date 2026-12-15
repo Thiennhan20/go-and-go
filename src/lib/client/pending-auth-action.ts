@@ -1,11 +1,5 @@
 "use client";
 
-export type PendingVoteIntent =
-  | "join"
-  | "manual"
-  | "upload"
-  | { type: "vote"; nominationId: string; currentlyVoted: boolean };
-
 export type PendingAuthAction =
   | { type: "create_room"; source: "lobby" | "shell" }
   | { type: "join_room"; groupId: string; source: "lobby" | "room" | "group" }
@@ -15,8 +9,7 @@ export type PendingAuthAction =
       groupName: string;
       hasPassword: boolean;
       source: "lobby";
-    }
-  | { type: "vote_action"; groupId: string; intent: PendingVoteIntent };
+    };
 
 const STORAGE_KEY = "go-and-go:pending-auth-action";
 const TTL_MS = 10 * 60 * 1000;

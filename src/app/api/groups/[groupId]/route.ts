@@ -51,3 +51,17 @@ export async function PATCH(
     return handleApiError(err);
   }
 }
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ groupId: string }> },
+) {
+  try {
+    const { groupId } = await context.params;
+    const repo = getRepository();
+    await repo.deleteGroup(groupId);
+    return noStoreJson({ ok: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

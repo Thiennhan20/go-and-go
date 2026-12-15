@@ -53,36 +53,9 @@ export function rankNominations(items: RankableNominationInput[]): RankedNominat
   const sorted = [...items].sort(compareNominations);
 
   return sorted.map((item, idx) => {
-    let tieBreakReason: string | null = null;
-    const prev = idx > 0 ? sorted[idx - 1] : null;
     const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
-
     const tiedWithNext = next !== null && next.voteCount === item.voteCount && item.voteCount > 0;
-    const tiedWithPrev = prev !== null && prev.voteCount === item.voteCount && item.voteCount > 0;
-
-    if (tiedWithNext && next) {
-      if (item.lastVisitedDate === null && next.lastVisitedDate !== null) {
-        tieBreakReason = "Ưu tiên hòa phiếu: chưa từng ghé";
-      } else if (
-        item.lastVisitedDate !== null &&
-        next.lastVisitedDate !== null &&
-        item.lastVisitedDate < next.lastVisitedDate
-      ) {
-        tieBreakReason = "Ưu tiên hòa phiếu: lâu chưa ghé hơn";
-      } else if (item.lastVisitedDate === next.lastVisitedDate) {
-        tieBreakReason = "Ưu tiên hòa phiếu: đề xuất sớm hơn";
-      }
-    } else if (tiedWithPrev && prev) {
-      if (prev.lastVisitedDate === null && item.lastVisitedDate !== null) {
-        tieBreakReason = "Hòa phiếu · xếp sau quán chưa ghé";
-      } else if (
-        prev.lastVisitedDate !== null &&
-        item.lastVisitedDate !== null &&
-        prev.lastVisitedDate < item.lastVisitedDate
-      ) {
-        tieBreakReason = "Hòa phiếu · mới ghé gần đây hơn";
-      }
-    }
+    const tieBreakReason = tiedWithNext ? "Ưu tiên hòa phiếu: đề xuất sớm hơn" : null;
 
     return {
       ...item,

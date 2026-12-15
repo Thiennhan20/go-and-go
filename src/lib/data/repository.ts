@@ -170,6 +170,7 @@ export interface DataRepository {
   createGroup(input: CreateGroupInput): Promise<Group>;
   getGroupOverview(groupId: string): Promise<GroupOverviewPayload>;
   updateGroup(groupId: string, input: UpdateGroupInput): Promise<Group>;
+  deleteGroup(groupId: string): Promise<void>;
   createOrRotateInvite(groupId: string): Promise<GroupInvite>;
   revokeActiveInvite(groupId: string): Promise<void>;
   removeMember(groupId: string, targetUserId: string): Promise<void>;

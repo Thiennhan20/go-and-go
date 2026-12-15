@@ -105,6 +105,10 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.updateGroup(this.ctx, groupId, input);
   }
 
+  deleteGroup(groupId: string) {
+    return roomOps.deleteGroup(this.ctx, groupId);
+  }
+
   createOrRotateInvite(groupId: string) {
     return roomOps.createOrRotateInvite(this.ctx, groupId);
   }

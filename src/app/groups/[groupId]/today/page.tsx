@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { RoomHubClient } from "@/components/room-hub/RoomHubClient";
 import { RoomHubSkeleton } from "@/components/shell/Skeletons";
@@ -63,16 +62,10 @@ async function TodayDataLoader({ groupId }: { groupId: string }) {
 
 export default async function GroupTodayPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ groupId: string }>;
-  searchParams: Promise<{ pollId?: string }>;
 }) {
   const { groupId } = await params;
-  const { pollId } = await searchParams;
-  if (pollId) {
-    redirect(`/groups/${groupId}/vote?pollId=${encodeURIComponent(pollId)}`);
-  }
 
   return (
     <Suspense fallback={<RoomHubSkeleton />}>

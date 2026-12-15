@@ -2,7 +2,9 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
 import { clampPageLimit } from "@/lib/domain/pagination";
+import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import {
+  getClientIp,
   noStoreJson,
   parseOptionalFloat,
   parseOptionalInt,
@@ -60,6 +62,20 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const limit = await checkSlidingRateLimit(`room:create:${ip}`, 10, 10 * 60_000);
+    if (!limit.allowed) {
+      return noStoreJson(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: `Bạn tạo phòng hơi nhanh. Vui lòng đợi ${limit.retryAfterSeconds} giây rồi thử lại.`,
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
+
     const contentType = req.headers.get("content-type") || "";
     if (!contentType.includes("multipart/form-data")) {
       return noStoreJson(

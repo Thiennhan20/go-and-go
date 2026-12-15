@@ -537,8 +537,33 @@ export async function finalizePoll(
     p_manual_nomination_id: manualNominationId ?? null,
   });
   if (error) throw mapRpcError(error);
+
+  const pollDetail = await loadPollDetailDirect(ctx, supabase, groupId, pollId, userId, role);
+  const win = pollDetail.winningNomination?.place;
+  if (win) {
+    const hasAddress = Boolean(
+      win.displayAddress &&
+        !win.displayAddress.toLowerCase().includes(win.displayName.toLowerCase()),
+    );
+    const meetingLabel = (
+      hasAddress ? `${win.displayName} · ${win.displayAddress}` : win.displayName
+    ).slice(0, 160);
+    const patch: Record<string, unknown> = {
+      meeting_label: meetingLabel,
+      updated_at: new Date().toISOString(),
+    };
+    if (win.lat != null && win.lng != null) {
+      patch.meeting_lat = win.lat;
+      patch.meeting_lng = win.lng;
+    }
+    const { error: syncErr } = await supabase.from("groups").update(patch).eq("id", groupId);
+    if (syncErr) {
+      console.warn("[POLL_FINALIZE_SYNC_GROUP]", syncErr.message);
+    }
+  }
+
   await invalidatePublicCaches({ lobby: true });
-  return loadPollDetailDirect(ctx, supabase, groupId, pollId, userId, role);
+  return pollDetail;
 }
 
 export async function confirmVisit(

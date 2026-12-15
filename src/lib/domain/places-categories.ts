@@ -41,6 +41,11 @@ export const FILTERABLE_CATEGORIES: CategoryMeta[] = [
   PLACE_CATEGORIES.convenience,
 ];
 
+export const ALL_PLACE_CATEGORIES: CategoryMeta[] = [
+  ...FILTERABLE_CATEGORIES,
+  PLACE_CATEGORIES.other,
+];
+
 export function getCategoryLabel(category: PlaceCategory): string {
   return PLACE_CATEGORIES[category]?.label ?? "Quán ăn";
 }

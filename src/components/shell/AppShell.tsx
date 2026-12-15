@@ -2,7 +2,6 @@
 
 import {
   ArrowLeft,
-  CalendarCheck2,
   Camera,
   ChevronDown,
   Users,
@@ -84,17 +83,9 @@ export function AppShell({
   const navItems = [
     {
       href: `/groups/${groupId}/today`,
-      label: "Phòng & Ảnh",
+      label: "Phòng hẹn",
       icon: Camera,
       active: pathname.includes(`/groups/${groupId}/today`),
-    },
-    {
-      href: `/groups/${groupId}/vote`,
-      label: "Bình chọn",
-      icon: CalendarCheck2,
-      active:
-        pathname.includes(`/groups/${groupId}/vote`) ||
-        pathname.includes(`/groups/${groupId}/explore`),
     },
     {
       href: `/groups/${groupId}/group`,
@@ -239,7 +230,7 @@ export function AppShell({
         aria-label="Điều hướng điện thoại"
         className="fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-paper)] bg-[var(--bg-surface)]/[0.98] md:hidden bottom-nav-safe"
       >
-        <div className="mx-auto grid max-w-md grid-cols-3 gap-1 px-2 py-1.5">
+        <div className="mx-auto grid max-w-md grid-cols-2 gap-1 px-2 py-1.5">
           {navItems.map((item) => {
             return (
               <Link

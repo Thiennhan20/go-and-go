@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
-import { parseOptionalFloat } from "@/lib/security/http";
+import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
+import { getClientIp, parseOptionalFloat } from "@/lib/security/http";
 
 const commitDirectSchema = z.object({
   photoId: z.string().uuid(),
@@ -22,6 +23,20 @@ export async function POST(
 ) {
   try {
     const { groupId, pollId } = await context.params;
+    const ip = getClientIp(req);
+    const limit = await checkSlidingRateLimit(`photo:upload:${ip}:${groupId}`, 30, 5 * 60_000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: `Bạn đăng ảnh hơi nhanh. Vui lòng đợi ${limit.retryAfterSeconds} giây rồi thử lại.`,
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
+
     const contentType = req.headers.get("content-type") || "";
     const repo = getRepository();
 

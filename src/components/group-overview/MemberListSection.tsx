@@ -1,6 +1,7 @@
 "use client";
 
-import { UserMinus, Users } from "lucide-react";
+import { LogOut, UserMinus, Users } from "lucide-react";
+import { useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import type { GroupMember, Profile } from "@/lib/domain/types";
 
@@ -10,6 +11,7 @@ interface MemberListSectionProps {
   isOwner: boolean;
   busy: string | null;
   onRemoveMember: (targetUserId: string, name: string) => void;
+  onLeaveRoom: () => void;
 }
 
 export function MemberListSection({
@@ -18,7 +20,9 @@ export function MemberListSection({
   isOwner,
   busy,
   onRemoveMember,
+  onLeaveRoom,
 }: MemberListSectionProps) {
+  const [confirmLeave, setConfirmLeave] = useState(false);
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-3">
       <div className="flex items-center gap-2">
@@ -62,6 +66,38 @@ export function MemberListSection({
                 <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Gỡ</span>
               </button>
+            )}
+
+            {!isOwner && profile && m.userId === profile.id && (
+              confirmLeave ? (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy === "leave_room"}
+                    onClick={onLeaveRoom}
+                    className="inline-flex min-h-9 items-center rounded-xl bg-[var(--status-danger)] px-3 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    {busy === "leave_room" ? "Đang rời..." : "Xác nhận rời"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy === "leave_room"}
+                    onClick={() => setConfirmLeave(false)}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-[var(--border-strong)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmLeave(true)}
+                  className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-paper)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Rời phòng</span>
+                </button>
+              )
             )}
           </li>
         ))}

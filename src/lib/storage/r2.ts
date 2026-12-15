@@ -96,16 +96,33 @@ export async function uploadBufferToR2(
 ): Promise<void> {
   const { client, cfg } = getR2Client();
   const url = buildR2ObjectUrl(cfg, objectKey);
-  const res = await client.fetch(url, {
+  const bodyBytes = new Uint8Array(buffer);
+  const headers = {
+    "Content-Type": contentType,
+    "Cache-Control": "private, max-age=3600",
+    "Content-Length": String(buffer.byteLength),
+  };
+
+  const signed = await client.sign(url, {
     method: "PUT",
-    headers: {
-      "Content-Type": contentType,
-      "Cache-Control": "private, max-age=3600",
-    },
-    body: new Uint8Array(buffer),
+    headers,
+    body: bodyBytes,
+  });
+
+  const res = await fetch(signed.url, {
+    method: "PUT",
+    headers: signed.headers,
+    body: bodyBytes,
+    cache: "no-store",
   });
 
   if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    console.error("[R2_UPLOAD_FAILED]", {
+      status: res.status,
+      objectKey,
+      body: errText.slice(0, 500),
+    });
     throw new AppError("R2_UPLOAD_FAILED", "Không thể tải ảnh lên Cloudflare R2.", 502);
   }
 }
@@ -117,11 +134,20 @@ export async function deleteObjectFromR2(objectKey: string): Promise<void> {
 
   const { client } = getR2Client();
   const url = buildR2ObjectUrl(cfg, objectKey);
-  const res = await client.fetch(url, {
+  const signed = await client.sign(url, { method: "DELETE" });
+  const res = await fetch(signed.url, {
     method: "DELETE",
+    headers: signed.headers,
+    cache: "no-store",
   });
 
   if (!res.ok && res.status !== 404) {
+    const errText = await res.text().catch(() => "");
+    console.error("[R2_DELETE_FAILED]", {
+      status: res.status,
+      objectKey,
+      body: errText.slice(0, 500),
+    });
     throw new AppError("R2_DELETE_FAILED", "Không thể xóa ảnh trên Cloudflare R2.", 502);
   }
 }
@@ -206,9 +232,15 @@ export async function headObjectFromR2(
 
   const { client } = getR2Client();
   const url = buildR2ObjectUrl(cfg, objectKey);
-  const res = await client.fetch(url, { method: "HEAD" });
+  const signed = await client.sign(url, { method: "HEAD" });
+  const res = await fetch(signed.url, {
+    method: "HEAD",
+    headers: signed.headers,
+    cache: "no-store",
+  });
   if (res.status === 404) return null;
   if (!res.ok) {
+    console.error("[R2_HEAD_FAILED]", { status: res.status, objectKey });
     throw new AppError("R2_HEAD_FAILED", "Không thể xác minh ảnh trên Cloudflare R2.", 502);
   }
   const lengthRaw = res.headers.get("content-length");
