@@ -193,8 +193,8 @@ export async function listRoomPhotosPage(
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(
-    supabase,
     pageRows.map((p) => p.uploaded_by),
+    userId,
   );
   const items = await signR2Photos(
     supabase,
@@ -416,7 +416,7 @@ export async function commitDirectLunchPhoto(
     await deleteObjectFromR2(validThumbKey).catch(() => {});
   }
 
-  const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
+  const profileMap = await ctx.fetchProfileMetaMap([userId], userId);
   const [signed] = await Promise.all([
     signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
     invalidatePublicCaches({ lobby: true, feed: true }),
@@ -485,7 +485,7 @@ export async function uploadLunchPhoto(
     await deleteObjectFromR2(thumbKey).catch(() => {});
   }
 
-  const profileMap = await ctx.fetchProfileMetaMap(supabase, [userId]);
+  const profileMap = await ctx.fetchProfileMetaMap([userId], userId);
   const [signed] = await Promise.all([
     signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
     invalidatePublicCaches({ lobby: true, feed: true }),
@@ -671,8 +671,8 @@ export async function listRoomCommentsPage(
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(
-    supabase,
     ascRows.map((r) => r.user_id),
+    userId,
   );
   const items = ascRows.map((c) => mapRoomCommentRow(c, profileMap, userId, role));
   return { items, nextCursor, hasMore };
@@ -715,7 +715,7 @@ export async function addRoomComment(
   if (error) throw mapRpcError(error);
   const row = data as DbCommentRow;
   const [profileMap] = await Promise.all([
-    ctx.fetchProfileMetaMap(supabase, [userId]),
+    ctx.fetchProfileMetaMap([userId], userId),
     invalidatePublicCaches({ lobby: true }),
   ]);
   const meta = profileMap.get(userId);

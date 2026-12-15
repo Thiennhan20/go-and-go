@@ -58,7 +58,7 @@ export class SupabaseRepository implements DataRepository {
   }
 
   previewInvite(token: string) {
-    return roomOps.previewInvite(token);
+    return roomOps.previewInvite(this.ctx, token);
   }
 
   joinGroupByInvite(token: string) {

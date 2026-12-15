@@ -3,10 +3,11 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import { isRoomExpired } from "../../domain/session-types";
 import type { GroupAccessPreview, GroupRole, Profile } from "../../domain/types";
-import { getSiteUrl, isSupabaseConfigured } from "../../env";
+import { getSiteUrl, getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
 import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cache";
 import { runInBackground } from "../../server/background";
 import { createPresignedR2Url } from "../../storage/r2";
+import { createSupabaseAdminClient } from "../../supabase/admin";
 import { SUPABASE_AUTH_COOKIE_RE } from "../../supabase/cookies";
 import { createSupabaseServerClient } from "../../supabase/server";
 import {
@@ -26,18 +27,24 @@ import {
 
 export type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
-const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+export type PublicRpcName = "rpc_preview_invite" | "rpc_lobby_room_stats";
+export type ViewerRpcName =
+  | "rpc_list_lobby_groups"
+  | "rpc_get_lobby_group"
+  | "rpc_public_profiles";
+export type AuthenticatedRpcName =
+  | "rpc_create_group"
+  | "rpc_join_group_by_invite"
+  | "rpc_join_public_group"
+  | "rpc_expire_stale_polls"
+  | "rpc_open_daily_poll"
+  | "rpc_nominate_place"
+  | "rpc_set_vote"
+  | "rpc_finalize_poll"
+  | "rpc_confirm_visit"
+  | "rpc_set_group_password";
 
-export function isMissingDbObjectError(
-  error: { code?: string; message?: string } | null | undefined,
-  objectName: string,
-): boolean {
-  if (!error) return false;
-  if (error.code === "42P01" || error.code === "42883" || error.code === "PGRST202" || error.code === "PGRST205") {
-    return true;
-  }
-  return Boolean(error.message?.toLowerCase().includes(objectName.toLowerCase()));
-}
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 
 interface CachedJwksEntry {
   url: string;
@@ -111,6 +118,45 @@ export class SupabaseRepoContext {
   }
 
   readonly getServerClient = cache(() => createSupabaseServerClient());
+
+  readonly getAdminClient = cache(() => {
+    this.ensureConfigured();
+    if (!getSupabaseServiceRoleKey()) {
+      console.error("[SUPABASE_ADMIN] Missing SUPABASE_SERVICE_ROLE_KEY");
+      throw new AppError(
+        "SERVICE_UNAVAILABLE",
+        "Kết nối máy chủ tạm thời chưa sẵn sàng.",
+        503,
+      );
+    }
+    return createSupabaseAdminClient();
+  });
+
+  callPublicRpc(fn: PublicRpcName, args: Record<string, unknown>) {
+    return this.getAdminClient().rpc(fn, args);
+  }
+
+  callViewerRpc(
+    fn: ViewerRpcName,
+    args: Record<string, unknown>,
+    viewerId: string | null,
+  ) {
+    return this.getAdminClient().rpc(fn, {
+      ...args,
+      p_viewer_id: viewerId,
+    });
+  }
+
+  async callAuthenticatedRpc(
+    fn: AuthenticatedRpcName,
+    args: Record<string, unknown>,
+  ) {
+    const { user } = await this.requireUser();
+    return this.getAdminClient().rpc(fn, {
+      ...args,
+      p_user_id: user.id,
+    });
+  }
 
   readonly readAuthContext = cache(async () => {
     const [supabase, hasAuthCookie] = await Promise.all([
@@ -265,8 +311,8 @@ export class SupabaseRepoContext {
   }
 
   async fetchProfileMetaMap(
-    supabase: SupabaseServerClient,
     userIds: string[],
+    viewerId: string | null,
   ): Promise<Map<string, ProfileMeta>> {
     const map = new Map<string, ProfileMeta>();
     const unique = Array.from(new Set(userIds.filter(Boolean)));
@@ -278,20 +324,14 @@ export class SupabaseRepoContext {
       avatar_key: string | null;
     };
 
-    let rows: PublicProfileRow[] = [];
-    const { data: rpcProfiles, error: rpcErr } = await supabase.rpc("rpc_public_profiles", {
-      p_user_ids: unique,
-    });
+    const { data: rpcProfiles, error: rpcErr } = await this.callViewerRpc(
+      "rpc_public_profiles",
+      { p_user_ids: unique },
+      viewerId,
+    );
 
-    if (!rpcErr && Array.isArray(rpcProfiles)) {
-      rows = rpcProfiles as PublicProfileRow[];
-    } else if (isMissingDbObjectError(rpcErr, "rpc_public_profiles")) {
-      const { data: fallbackProfiles } = await supabase
-        .from("profiles")
-        .select("id, display_name, avatar_key")
-        .in("id", unique);
-      rows = (fallbackProfiles ?? []) as PublicProfileRow[];
-    }
+    const rows =
+      !rpcErr && Array.isArray(rpcProfiles) ? (rpcProfiles as PublicProfileRow[]) : [];
 
     await Promise.all(
       rows.map(async (p) => {
@@ -315,8 +355,8 @@ export class SupabaseRepoContext {
     groupId: string,
     userId: string | null,
   ) {
-    const [{ data: rpcRows, error: rpcErr }, { data: membership }] = await Promise.all([
-      supabase.rpc("rpc_get_lobby_group", { p_group_id: groupId }),
+    const [{ data: rpcRows, error: grpErr }, { data: membership }] = await Promise.all([
+      this.callViewerRpc("rpc_get_lobby_group", { p_group_id: groupId }, userId),
       userId
         ? supabase
             .from("group_members")
@@ -327,15 +367,7 @@ export class SupabaseRepoContext {
         : Promise.resolve({ data: null }),
     ]);
 
-    let groupRow = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as DbGroupRow | null;
-    let grpErr = rpcErr;
-
-    if (grpErr && isMissingDbObjectError(grpErr, "rpc_get_lobby_group")) {
-      const fallback = await supabase.from("groups").select("*").eq("id", groupId).maybeSingle();
-      groupRow = fallback.data as DbGroupRow | null;
-      grpErr = fallback.error;
-    }
-
+    const groupRow = (Array.isArray(rpcRows) ? rpcRows[0] : rpcRows) as DbGroupRow | null;
     return { groupRow, grpErr, membership };
   }
 
@@ -396,7 +428,7 @@ export class SupabaseRepoContext {
 
       const [signedGroup, profileMap] = await Promise.all([
         signGroupCover(mapped, groupRow.cover_storage_path),
-        this.fetchProfileMetaMap(supabase, [mapped.createdBy]),
+        this.fetchProfileMetaMap([mapped.createdBy], user?.id ?? null),
       ]);
       const creatorMeta = profileMap.get(mapped.createdBy);
 
@@ -422,8 +454,8 @@ export class SupabaseRepoContext {
     return { userId: user.id };
   }
 
-  readonly expireStalePolls = cache(async (supabase: SupabaseServerClient, groupId: string) => {
-    await supabase.rpc("rpc_expire_stale_polls", { p_group_id: groupId });
+  readonly expireStalePolls = cache(async (groupId: string) => {
+    await this.callAuthenticatedRpc("rpc_expire_stale_polls", { p_group_id: groupId });
   });
 
   async requireMemberRole(groupId: string): Promise<{

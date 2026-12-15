@@ -189,7 +189,7 @@ export async function buildPollDetailFromDb(
     ...photoRows.map((p) => p.uploaded_by),
   ];
   const [profileMap, hydratedMap] = await Promise.all([
-    ctx.fetchProfileMetaMap(supabase, userIds),
+    ctx.fetchProfileMetaMap(userIds, viewerId),
     hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace)),
   ]);
 
@@ -226,7 +226,7 @@ export async function getTodayPoll(
   if (!isMember) {
     const [group, { data: statsData }] = await Promise.all([
       signGroupCover(rawGroup, groupRow.cover_storage_path),
-      supabase.rpc("rpc_lobby_room_stats", { p_group_ids: [groupId] }),
+      ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] }),
     ]);
 
     const memberCount = Array.isArray(statsData) && statsData[0]
@@ -357,11 +357,11 @@ export async function getTodayPoll(
   ];
 
   const [allProfiles, hydratedMap] = await Promise.all([
-    ctx.fetchProfileMetaMap(supabase, allUserIds),
+    ctx.fetchProfileMetaMap(allUserIds, userId),
     pollRow
       ? hydratePlaces(((placesData ?? []) as DbPlaceRow[]).map(mapPlace))
       : Promise.resolve(new Map<string, HydratedPlace>()),
-    hasStaleOpenPoll ? ctx.expireStalePolls(supabase, groupId) : Promise.resolve(),
+    hasStaleOpenPoll ? ctx.expireStalePolls(groupId) : Promise.resolve(),
   ]);
 
   const photos = await signR2Photos(
@@ -469,7 +469,7 @@ export async function getPollDetail(
 
   const row = data as DbPollRow;
   if (row.status === "open" && row.expires_at && isRoomExpired(row.expires_at)) {
-    await ctx.expireStalePolls(supabase, groupId);
+    await ctx.expireStalePolls(groupId);
   }
   return buildPollDetailFromDb(ctx, supabase, row, userId, role);
 }
@@ -478,11 +478,11 @@ export async function openDailyPoll(
   ctx: SupabaseRepoContext,
   groupId: string,
 ): Promise<DailyPoll> {
-  const { supabase, role } = await ctx.requireMemberRole(groupId);
+  const { role } = await ctx.requireMemberRole(groupId);
   if (role !== "owner") {
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được mở phiên mới.", 403);
   }
-  const { data, error } = await supabase.rpc("rpc_open_daily_poll", {
+  const { data, error } = await ctx.callAuthenticatedRpc("rpc_open_daily_poll", {
     p_group_id: groupId,
   });
   if (error) throw mapRpcError(error);
@@ -498,7 +498,7 @@ export async function nominatePlace(
 ): Promise<PollDetail> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
   const place = await createOrGetPlace(ctx, groupId, input);
-  const { error } = await supabase.rpc("rpc_nominate_place", {
+  const { error } = await ctx.callAuthenticatedRpc("rpc_nominate_place", {
     p_poll_id: pollId,
     p_place_id: place.id,
   });
@@ -514,7 +514,7 @@ export async function setVote(
   selected: boolean,
 ): Promise<PollDetail> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
-  const { error } = await supabase.rpc("rpc_set_vote", {
+  const { error } = await ctx.callAuthenticatedRpc("rpc_set_vote", {
     p_nomination_id: nominationId,
     p_selected: selected,
   });
@@ -532,7 +532,7 @@ export async function finalizePoll(
   if (role !== "owner") {
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được chốt địa điểm.", 403);
   }
-  const { error } = await supabase.rpc("rpc_finalize_poll", {
+  const { error } = await ctx.callAuthenticatedRpc("rpc_finalize_poll", {
     p_poll_id: pollId,
     p_manual_nomination_id: manualNominationId ?? null,
   });
@@ -546,11 +546,11 @@ export async function confirmVisit(
   groupId: string,
   pollId: string,
 ): Promise<PlaceVisit> {
-  const { supabase, role } = await ctx.requireMemberRole(groupId);
+  const { role } = await ctx.requireMemberRole(groupId);
   if (role !== "owner") {
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được xác nhận đã ghé.", 403);
   }
-  const { data, error } = await supabase.rpc("rpc_confirm_visit", {
+  const { data, error } = await ctx.callAuthenticatedRpc("rpc_confirm_visit", {
     p_poll_id: pollId,
   });
   if (error) throw mapRpcError(error);
