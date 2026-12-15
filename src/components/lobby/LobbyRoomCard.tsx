@@ -14,7 +14,7 @@ import {
 import Link from "next/link";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { formatRemaining24h } from "@/lib/domain/session-types";
+import { formatRemaining24h } from "@/lib/domain/room-expiry";
 import type { LobbyRoomCard as LobbyRoomCardData } from "@/lib/domain/types";
 
 interface LobbyRoomCardProps {
@@ -77,7 +77,6 @@ export function LobbyRoomCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <RoomBadges
               visibility={room.group.visibility}
-              sessionType={room.group.sessionType}
             />
 
             <span

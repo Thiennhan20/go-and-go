@@ -1,27 +1,22 @@
 "use client";
 
 import { Search } from "lucide-react";
-import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
-import type { RoomVisibility, SessionType } from "@/lib/domain/types";
+import type { RoomVisibility } from "@/lib/domain/types";
 
 interface LobbyFiltersProps {
   query: string;
-  sessionFilter: SessionType | "all";
   visibilityFilter: RoomVisibility | "all";
   showExpired: boolean;
   onQueryChange: (value: string) => void;
-  onSessionFilterChange: (value: SessionType | "all") => void;
   onVisibilityFilterChange: (value: RoomVisibility | "all") => void;
   onShowExpiredChange: (value: boolean) => void;
 }
 
 export function LobbyFilters({
   query,
-  sessionFilter,
   visibilityFilter,
   showExpired,
   onQueryChange,
-  onSessionFilterChange,
   onVisibilityFilterChange,
   onShowExpiredChange,
 }: LobbyFiltersProps) {
@@ -62,35 +57,7 @@ export function LobbyFilters({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onSessionFilterChange("all")}
-            className={`min-h-9 rounded-full border px-3 text-xs font-semibold ${
-              sessionFilter === "all"
-                ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
-                : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-            }`}
-          >
-            Mọi buổi
-          </button>
-          {ALL_SESSION_TYPES.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => onSessionFilterChange(s.id)}
-              className={`min-h-9 rounded-full border px-3 text-xs font-semibold ${
-                sessionFilter === s.id
-                  ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
-                  : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-              }`}
-            >
-              {s.shortLabel}
-            </button>
-          ))}
-        </div>
-
+      <div className="flex items-center sm:justify-end">
         <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
           <input
             type="checkbox"

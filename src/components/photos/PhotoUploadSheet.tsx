@@ -5,16 +5,14 @@ import {
   CheckCircle2,
   ImagePlus,
   Loader2,
-  LocateFixed,
-  MapPin,
   RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { LocationPickerField } from "@/components/location/LocationPickerField";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { trackEvent } from "@/lib/analytics/client";
-import { requestCurrentPosition } from "@/lib/client/geolocation";
 import {
   isLikelyImageFile,
   type PreparedPhotoPair,
@@ -69,7 +67,6 @@ export function PhotoUploadSheet({
     lat: number | null;
     lng: number | null;
   }>({ lat: defaultLat, lng: defaultLng });
-  const [geoNotice, setGeoNotice] = useState<string | null>(null);
 
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -79,7 +76,6 @@ export function PhotoUploadSheet({
     if (open) {
       setLocationLabel(defaultLocationLabel || "");
       setLocationCoords({ lat: defaultLat, lng: defaultLng });
-      setGeoNotice(null);
       setErrorMessage(null);
       setUploading(false);
       setProgress(0);
@@ -140,28 +136,6 @@ export function PhotoUploadSheet({
       if (target) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((x) => x.id !== id);
     });
-  }
-
-  async function handleAttachCurrentLocation() {
-    setGeoNotice(null);
-    const pos = await requestCurrentPosition({
-      enableHighAccuracy: false,
-      timeout: 5000,
-      maximumAge: 60_000,
-    });
-    if (!pos.ok) {
-      setGeoNotice(
-        pos.reason === "unsupported"
-          ? "Trình duyệt không hỗ trợ định vị. Bạn cứ nhập tên địa điểm ở trên."
-          : "Chưa lấy được vị trí GPS. Bạn vẫn có thể tự nhập tên quán hoặc khu vực.",
-      );
-      return;
-    }
-    setLocationCoords({ lat: pos.lat, lng: pos.lng });
-    if (!locationLabel.trim()) {
-      setLocationLabel(`Vị trí check-in (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)})`);
-    }
-    setGeoNotice(`Đã gắn tọa độ (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}).`);
   }
 
   async function startUpload() {
@@ -394,39 +368,22 @@ export function PhotoUploadSheet({
               />
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="photo-location-label"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]"
-                >
-                  <MapPin className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
-                  <span>Gắn địa điểm chụp ảnh</span>
-                </label>
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={handleAttachCurrentLocation}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[var(--status-finalized-soft)] px-2.5 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90"
-                >
-                  <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Lấy vị trí hiện tại</span>
-                </button>
-              </div>
-              <input
-                id="photo-location-label"
-                type="text"
-                maxLength={160}
-                disabled={uploading}
-                value={locationLabel}
-                onChange={(e) => setLocationLabel(e.target.value)}
-                placeholder="Nhập tên quán hoặc khu vực..."
-                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-base sm:text-sm"
-              />
-              {geoNotice && (
-                <p className="text-xs text-[var(--ink-secondary)]">{geoNotice}</p>
-              )}
-            </div>
+            <LocationPickerField
+              title="Gắn địa điểm chụp ảnh"
+              openSignal={open}
+              autoLocateOnOpen={!defaultLocationLabel && defaultLat == null}
+              allowClear
+              disabled={uploading}
+              value={{
+                label: locationLabel,
+                lat: locationCoords.lat,
+                lng: locationCoords.lng,
+              }}
+              onChange={(next) => {
+                setLocationLabel(next.label);
+                setLocationCoords({ lat: next.lat, lng: next.lng });
+              }}
+            />
 
             {uploading && (
               <div className="space-y-1.5">

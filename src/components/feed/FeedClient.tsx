@@ -9,7 +9,6 @@ import { FeedGridSkeleton } from "@/components/shell/Skeletons";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { mergeUniqueById } from "@/lib/client/pagination";
 import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
-import { getSessionLabel } from "@/lib/domain/session-types";
 import { formatVietnamDateLabel, formatVietnamTime } from "@/lib/domain/timezone";
 import type { PublicPhotoFeedItem } from "@/lib/domain/types";
 
@@ -235,27 +234,22 @@ export function FeedClient({
                   </div>
 
                   <div className="flex items-center justify-between gap-2 border-t border-[var(--border-paper)] pt-2.5 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 font-semibold text-[var(--ink-secondary)]">
-                        {getSessionLabel(item.sessionType)}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={Boolean(likingPhotoIds[item.photo.id])}
-                        onClick={() => void handleToggleLike(item.photo.id)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold transition-colors ${
-                          item.photo.likedByMe
-                            ? "bg-rose-500/15 text-rose-500"
-                            : "text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-                        }`}
-                      >
-                        <Heart
-                          className={`h-3.5 w-3.5 ${item.photo.likedByMe ? "fill-current" : ""}`}
-                          aria-hidden="true"
-                        />
-                        <span className="tabular-nums">{item.photo.likeCount}</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(likingPhotoIds[item.photo.id])}
+                      onClick={() => void handleToggleLike(item.photo.id)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold transition-colors ${
+                        item.photo.likedByMe
+                          ? "bg-rose-500/15 text-rose-500"
+                          : "text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <Heart
+                        className={`h-3.5 w-3.5 ${item.photo.likedByMe ? "fill-current" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span className="tabular-nums">{item.photo.likeCount}</span>
+                    </button>
                     <Link
                       href={`/groups/${item.groupId}/today`}
                       className="inline-flex items-center gap-1 font-semibold text-[var(--accent-brick)] hover:underline"

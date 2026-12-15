@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     template: "%s | Đi Đâu Đây",
   },
   description:
-    "Xem phòng chờ công khai và riêng tư cho mọi buổi trong ngày, tham gia bình chọn địa điểm, chốt kèo và chia sẻ ảnh kèm định vị trong 24 giờ.",
+    "Xem phòng chờ công khai và riêng tư, tham gia bình chọn địa điểm, chốt kèo và chia sẻ ảnh kèm định vị trong 24 giờ.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://thiennhan.cv"),
   icons: {
     icon: [

@@ -1,8 +1,8 @@
 "use client";
 
-import { LogIn, LogOut } from "lucide-react";
-import Link from "next/link";
+import { LogIn, LogOut, UserRound } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { ProfileModal } from "@/components/profile/ProfileModal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { identifyAnalyticsUser, resetAnalyticsUser } from "@/lib/analytics/client";
 import type { Profile } from "@/lib/domain/types";
@@ -12,14 +12,28 @@ interface AccountMenuProps {
   loading?: boolean;
   onLogin: () => void;
   onLoggedOut: () => void;
+  onProfileUpdated?: (profile: Profile) => void;
 }
 
 const BUTTON_CLASS =
   "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)] sm:h-10 sm:w-10";
 
-export function AccountMenu({ profile, loading = false, onLogin, onLoggedOut }: AccountMenuProps) {
+export function AccountMenu({
+  profile,
+  loading = false,
+  onLogin,
+  onLoggedOut,
+  onProfileUpdated,
+}: AccountMenuProps) {
   if (profile) {
-    return <AccountDropdown key={profile.id} profile={profile} onLoggedOut={onLoggedOut} />;
+    return (
+      <AccountDropdown
+        key={profile.id}
+        profile={profile}
+        onLoggedOut={onLoggedOut}
+        onProfileUpdated={onProfileUpdated}
+      />
+    );
   }
 
   if (loading) {
@@ -47,11 +61,14 @@ export function AccountMenu({ profile, loading = false, onLogin, onLoggedOut }: 
 function AccountDropdown({
   profile,
   onLoggedOut,
+  onProfileUpdated,
 }: {
   profile: Profile;
   onLoggedOut: () => void;
+  onProfileUpdated?: (profile: Profile) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
   const menuId = useId();
@@ -107,65 +124,78 @@ function AccountDropdown({
   }
 
   return (
-    <div
-      ref={rootRef}
-      className="relative shrink-0"
-      onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-          setOpen(false);
-        }
-      }}
-    >
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label="Menu tài khoản"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        title="Tài khoản"
-        onClick={() => setOpen((previous) => !previous)}
-        className={BUTTON_CLASS}
+    <>
+      <div
+        ref={rootRef}
+        className="relative shrink-0"
+        onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+            setOpen(false);
+          }
+        }}
       >
-        <UserAvatar name={accountName} avatarUrl={profile.avatarUrl} size="sm" className="sm:h-8 sm:w-8" />
-      </button>
-
-      {open && (
-        <div
-          id={menuId}
-          className="absolute right-0 top-full z-40 mt-2 w-60 max-w-[calc(100dvw-2rem)] rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-2 shadow-lg"
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label="Menu tài khoản"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          title="Tài khoản"
+          onClick={() => setOpen((previous) => !previous)}
+          className={BUTTON_CLASS}
         >
-          <div className="mb-1 border-b border-[var(--border-paper)] px-2.5 pt-1.5 pb-2">
-            <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">{accountName}</p>
-            {profile.email !== accountName && (
-              <p className="truncate text-xs text-[var(--ink-secondary)]">{profile.email}</p>
+          <UserAvatar name={accountName} avatarUrl={profile.avatarUrl} size="sm" className="sm:h-8 sm:w-8" />
+        </button>
+
+        {open && (
+          <div
+            id={menuId}
+            className="absolute right-0 top-full z-40 mt-2 w-60 max-w-[calc(100dvw-2rem)] rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-2 shadow-lg"
+          >
+            <div className="mb-1 border-b border-[var(--border-paper)] px-2.5 pt-1.5 pb-2">
+              <p className="truncate text-sm font-semibold text-[var(--ink-primary)]">{accountName}</p>
+              {profile.email !== accountName && (
+                <p className="truncate text-xs text-[var(--ink-secondary)]">{profile.email}</p>
+              )}
+              <span className="mt-1.5 inline-flex items-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                {profile.authProvider === "google" ? "Tài khoản Google" : "Tài khoản Email"}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setProfileModalOpen(true);
+              }}
+              className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium hover:bg-[var(--bg-subtle)]"
+            >
+              <UserRound className="h-4 w-4 text-[var(--ink-secondary)]" aria-hidden="true" />
+              <span>Hồ sơ cá nhân</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-60"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>{loggingOut ? "Đang đăng xuất…" : "Đăng xuất"}</span>
+            </button>
+            {logoutError && (
+              <p role="alert" className="px-2.5 pb-1.5 text-xs text-[var(--status-danger)]">
+                Chưa thể đăng xuất. Vui lòng thử lại.
+              </p>
             )}
-            <span className="mt-1.5 inline-flex items-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
-              {profile.authProvider === "google" ? "Tài khoản Google" : "Tài khoản Email"}
-            </span>
           </div>
-          <Link
-            href="/my-rooms"
-            onClick={() => setOpen(false)}
-            className="flex min-h-10 items-center rounded-xl px-2.5 text-sm font-medium hover:bg-[var(--bg-subtle)]"
-          >
-            Hồ sơ &amp; Phòng của tôi
-          </Link>
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-medium text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-60"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>{loggingOut ? "Đang đăng xuất…" : "Đăng xuất"}</span>
-          </button>
-          {logoutError && (
-            <p role="alert" className="px-2.5 pb-1.5 text-xs text-[var(--status-danger)]">
-              Chưa thể đăng xuất. Vui lòng thử lại.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+
+      <ProfileModal
+        open={profileModalOpen}
+        profile={profile}
+        onClose={() => setProfileModalOpen(false)}
+        onUpdated={(updated) => onProfileUpdated?.(updated)}
+      />
+    </>
   );
 }

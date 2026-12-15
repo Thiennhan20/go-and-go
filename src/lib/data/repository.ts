@@ -20,7 +20,6 @@ import type {
   PublicPhotoFeedItem,
   RoomComment,
   RoomVisibility,
-  SessionType,
   TodayPollPayload,
 } from "../domain/types";
 
@@ -62,7 +61,6 @@ export interface RealtimeTokenResult {
 export interface CreateGroupInput {
   name: string;
   visibility?: RoomVisibility;
-  sessionType?: SessionType;
   description?: string | null;
   meetingLat?: number | null;
   meetingLng?: number | null;
@@ -75,7 +73,6 @@ export interface CreateGroupInput {
 export interface UpdateGroupInput {
   name?: string;
   visibility?: RoomVisibility;
-  sessionType?: SessionType;
   description?: string | null;
   meetingLat?: number | null;
   meetingLng?: number | null;
@@ -133,7 +130,6 @@ export interface ListLobbyRoomsOptions {
   cursor?: string | null;
   limit?: number;
   q?: string | null;
-  session?: SessionType | "all";
   visibility?: RoomVisibility | "all";
   showExpired?: boolean;
 }

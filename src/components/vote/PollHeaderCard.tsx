@@ -42,7 +42,6 @@ export function PollHeaderCard({
         <div className="space-y-1.5">
           <RoomBadges
             visibility={data.group.visibility}
-            sessionType={data.group.sessionType}
             expiresAt={data.group.expiresAt}
             showRemaining
           />

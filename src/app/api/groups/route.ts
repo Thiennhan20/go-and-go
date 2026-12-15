@@ -20,9 +20,6 @@ const createGroupSchema = z.object({
     .min(1, "Vui lòng nhập tên phòng.")
     .max(80, "Tên phòng tối đa 80 ký tự."),
   visibility: z.enum(["public", "private"]).default("public"),
-  sessionType: z
-    .enum(["morning", "lunch", "afternoon", "evening", "hangout"])
-    .default("hangout"),
   description: z.string().trim().max(240).nullable().optional(),
   meetingLat: z.number().min(-90).max(90).nullable().optional(),
   meetingLng: z.number().min(-180).max(180).nullable().optional(),
@@ -96,10 +93,6 @@ export async function POST(req: Request) {
         typeof formData.get("visibility") === "string"
           ? formData.get("visibility")
           : "public",
-      sessionType:
-        typeof formData.get("sessionType") === "string"
-          ? formData.get("sessionType")
-          : "hangout",
       description: parseOptionalString(formData.get("description")),
       meetingLat: parseOptionalFloat(formData.get("meetingLat")),
       meetingLng: parseOptionalFloat(formData.get("meetingLng")),

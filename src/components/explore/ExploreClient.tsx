@@ -4,9 +4,14 @@ import { ArrowLeft, Map as MapIcon, Plus } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
+import { ManualAddressModal } from "@/components/location/ManualAddressModal";
 import { ManualPlaceModal } from "@/components/places/ManualPlaceModal";
 import { trackEvent } from "@/lib/analytics/client";
-import { requestCurrentPosition } from "@/lib/client/geolocation";
+import {
+  formatCoordsFallback,
+  requestCurrentPosition,
+  reverseGeocodeClient,
+} from "@/lib/client/geolocation";
 import type {
   ExplorePlaceResult,
   Group,
@@ -66,6 +71,7 @@ export function ExploreClient({
   const [geoMessage, setGeoMessage] = useState<string | null>(null);
   const [nominatingKey, setNominatingKey] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [manualAddressOpen, setManualAddressOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
@@ -164,7 +170,7 @@ export function ExploreClient({
 
   async function handleUseMyLocation() {
     setGeoMessage(null);
-    const pos = await requestCurrentPosition({ enableHighAccuracy: false, timeout: 8000 });
+    const pos = await requestCurrentPosition();
     if (!pos.ok) {
       setGeoMessage(
         pos.reason === "unsupported"
@@ -177,6 +183,9 @@ export function ExploreClient({
     const { lat, lng } = pos;
     setSearchCenter({ lat, lng });
 
+    const resolvedLabel =
+      (await reverseGeocodeClient(lat, lng)) || `Vị trí hiện tại (${formatCoordsFallback(lat, lng)})`;
+
     if (myRole === "owner") {
       const res = await fetch(`/api/groups/${groupId}`, {
         method: "PATCH",
@@ -184,7 +193,7 @@ export function ExploreClient({
         body: JSON.stringify({
           meetingLat: lat,
           meetingLng: lng,
-          meetingLabel: "Vị trí hiện tại của phòng",
+          meetingLabel: resolvedLabel,
         }),
       });
       if (res.ok) {
@@ -192,13 +201,15 @@ export function ExploreClient({
         setGroup(json.group);
       }
     }
-    setGeoMessage("Đã lấy vị trí hiện tại làm điểm tìm quán.");
+    setGeoMessage(`Đã lấy vị trí hiện tại (${resolvedLabel}) làm điểm tìm quán.`);
     await runPlacesSearch({ lat, lng });
   }
 
   async function handlePickMeetingPoint(lat: number, lng: number) {
     setPickMode(false);
     setSearchCenter({ lat, lng });
+    const resolvedLabel =
+      (await reverseGeocodeClient(lat, lng)) || `Điểm hẹn (${formatCoordsFallback(lat, lng)})`;
     if (myRole === "owner") {
       const res = await fetch(`/api/groups/${groupId}`, {
         method: "PATCH",
@@ -206,7 +217,7 @@ export function ExploreClient({
         body: JSON.stringify({
           meetingLat: lat,
           meetingLng: lng,
-          meetingLabel: `Điểm hẹn đã chọn (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+          meetingLabel: resolvedLabel,
         }),
       });
       if (res.ok) {
@@ -214,7 +225,32 @@ export function ExploreClient({
         setGroup(json.group);
       }
     }
-    setGeoMessage("Đã cập nhật điểm hẹn trên bản đồ. Bấm Tìm nếu muốn quét lại quán quanh điểm này.");
+    setGeoMessage(`Đã cập nhật điểm hẹn: ${resolvedLabel}. Bấm Tìm nếu muốn quét lại quán quanh điểm này.`);
+  }
+
+  async function handleSaveManualAddress({
+    label,
+    keepCoords,
+  }: {
+    label: string;
+    keepCoords: boolean;
+  }) {
+    if (myRole !== "owner") return;
+    const payload = keepCoords
+      ? { meetingLabel: label }
+      : { meetingLabel: label, meetingLat: null, meetingLng: null };
+    const res = await fetch(`/api/groups/${groupId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setGroup(json.group);
+      setGeoMessage(`Đã cập nhật địa chỉ điểm hẹn: ${label}`);
+    } else {
+      setGeoMessage("Chưa lưu được địa chỉ điểm hẹn. Vui lòng thử lại.");
+    }
   }
 
   function handleRadiusChange(newRadius: number) {
@@ -421,7 +457,6 @@ export function ExploreClient({
       <ExploreSearchBar
         groupId={groupId}
         myRole={myRole}
-        googleMapsPublicKey={googleMapsPublicKey}
         keyword={keyword}
         radiusM={radiusM}
         category={category}
@@ -442,6 +477,7 @@ export function ExploreClient({
           setPickMode((prev) => !prev);
           setMobileView("map");
         }}
+        onOpenManualAddress={() => setManualAddressOpen(true)}
       />
 
       {/* Chuyển Danh sách / Bản đồ trên điện thoại */}
@@ -513,6 +549,15 @@ export function ExploreClient({
         onClose={() => setManualOpen(false)}
         onSubmit={handleCreateManualPlace}
         submitLabel={pollIsOpen ? "Thêm và đề xuất vào kèo" : "Lưu quán vào phòng"}
+      />
+
+      <ManualAddressModal
+        open={manualAddressOpen}
+        title="Đổi địa chỉ điểm hẹn"
+        initialLabel={group.meetingLabel || ""}
+        hasCoords={group.meetingLat != null && group.meetingLng != null}
+        onClose={() => setManualAddressOpen(false)}
+        onSave={(input) => void handleSaveManualAddress(input)}
       />
 
       <AuthModal

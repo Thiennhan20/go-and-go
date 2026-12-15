@@ -1,7 +1,7 @@
 import type { JWK, User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { cache } from "react";
-import { isRoomExpired } from "../../domain/session-types";
+import { isRoomExpired } from "../../domain/room-expiry";
 import type { GroupAccessPreview, GroupRole, Profile } from "../../domain/types";
 import { getSiteUrl, getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
 import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cache";
@@ -443,7 +443,6 @@ export class SupabaseRepoContext {
         coverImageUrl: signedGroup.coverImageUrl,
         creatorName: creatorMeta?.name || "Thành viên",
         creatorAvatarUrl: creatorMeta?.avatarUrl ?? null,
-        sessionType: signedGroup.sessionType,
         expiresAt: signedGroup.expiresAt,
         isExpired: isRoomExpired(signedGroup.expiresAt),
         hasPassword: Boolean(signedGroup.hasPassword),

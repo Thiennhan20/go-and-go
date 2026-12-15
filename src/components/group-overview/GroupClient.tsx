@@ -11,7 +11,7 @@ import {
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
-import { formatRemaining24h } from "@/lib/domain/session-types";
+import { formatRemaining24h } from "@/lib/domain/room-expiry";
 import type { GroupOverviewPayload, Profile } from "@/lib/domain/types";
 import {
   ROOM_PASSWORD_MAX_LENGTH,
@@ -280,7 +280,6 @@ export function GroupClient({
             <div className="flex flex-wrap items-center gap-2">
               <RoomBadges
                 visibility={overview.group.visibility}
-                sessionType={overview.group.sessionType}
               />
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-brick-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-brick)] tabular-nums">
                 <Clock className="h-3 w-3" aria-hidden="true" />

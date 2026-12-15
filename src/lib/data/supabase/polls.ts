@@ -1,6 +1,6 @@
 import { encodeTimeIdCursor } from "../../domain/pagination";
 import { rankNominations } from "../../domain/ranking";
-import { isRoomExpired } from "../../domain/session-types";
+import { isRoomExpired } from "../../domain/room-expiry";
 import { getVietnamDateString } from "../../domain/timezone";
 import type {
   DailyPoll,

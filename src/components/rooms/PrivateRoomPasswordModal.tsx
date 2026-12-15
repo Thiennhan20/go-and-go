@@ -245,7 +245,6 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent p-3.5 text-white">
               <RoomBadges
                 visibility="private"
-                sessionType={preview.sessionType}
                 expiresAt={preview.expiresAt}
                 variant="overlay"
                 showRemaining

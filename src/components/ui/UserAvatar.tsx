@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 interface UserAvatarProps {
   name: string;
   avatarUrl?: string | null;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "2xl";
   className?: string;
 }
 
@@ -13,6 +13,7 @@ const SIZE_CLASSES = {
   sm: "h-7 w-7 text-[11px]",
   md: "h-9 w-9 text-xs",
   lg: "h-14 w-14 text-base",
+  "2xl": "h-44 w-44 sm:h-52 sm:w-52 text-4xl",
 };
 
 function getInitials(name: string): string {

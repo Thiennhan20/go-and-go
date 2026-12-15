@@ -222,6 +222,10 @@ export function AppShell({
                 setProfile(null);
                 router.refresh();
               }}
+              onProfileUpdated={(updated) => {
+                setProfile(updated);
+                router.refresh();
+              }}
             />
           </div>
         </div>

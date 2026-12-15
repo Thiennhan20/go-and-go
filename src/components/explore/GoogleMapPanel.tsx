@@ -1,7 +1,8 @@
 "use client";
 
-import { LocateFixed, MapPin, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { LeafletMapCanvas } from "@/components/location/LeafletMapCanvas";
 
 export interface MapMarkerItem {
   id: string;
@@ -194,24 +195,46 @@ export function GoogleMapPanel({
 
   if (!apiKey || loadFailed) {
     return (
-      <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-subtle)] p-6 text-center">
-        <MapPin className="h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
-        <h3 className="mt-3 text-base font-bold text-[var(--ink-primary)]">
-          {!apiKey
-            ? "Bản đồ Google Maps chưa cấu hình khóa"
-            : "Không thể tải bản đồ Google Maps lúc này"}
-        </h3>
-        <p className="mt-1.5 max-w-sm text-sm text-[var(--ink-secondary)]">
-          {!apiKey
-            ? "Bạn vẫn có thể xem các quán đã lưu của nhóm hoặc bấm “Thêm quán thủ công” để đề xuất và bình chọn bình thường."
-            : "Vui lòng kiểm tra khóa Google Maps hoặc dùng chức năng thêm quán thủ công ở bên cạnh."}
-        </p>
-        <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] tabular-nums">
-          <LocateFixed className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
-          <span>
-            Tọa độ điểm hẹn: {centerLat.toFixed(4)}, {centerLng.toFixed(4)} (bán kính {radiusM} m)
-          </span>
-        </div>
+      <div className="relative overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-subtle)]">
+        <LeafletMapCanvas
+          centerLat={centerLat}
+          centerLng={centerLng}
+          zoom={15}
+          pinLat={centerLat}
+          pinLng={centerLng}
+          radiusM={radiusM}
+          markers={markers}
+          selectedMarkerId={selectedMarkerId}
+          interactivePick={pickMeetingPointMode}
+          onPickPoint={onPickMeetingPoint}
+          onSelectMarker={onSelectMarker}
+          onDragEndCenter={(lat, lng) => setDraggedCenter({ lat, lng })}
+          ariaLabel="Bản đồ điểm hẹn và quán ăn quanh đây"
+          className="h-[360px] w-full lg:h-[540px]"
+        />
+
+        {pickMeetingPointMode && (
+          <div className="pointer-events-none absolute left-3 right-3 top-3 z-[10] rounded-xl bg-[var(--ink-primary)] px-3.5 py-2 text-center text-xs font-semibold text-white shadow">
+            Chạm vào một điểm trên bản đồ để đặt làm điểm hẹn chung
+          </div>
+        )}
+
+        {draggedCenter && (
+          <div className="absolute bottom-4 left-1/2 z-[10] -translate-x-1/2">
+            <button
+              type="button"
+              onClick={() => {
+                const target = draggedCenter;
+                setDraggedCenter(null);
+                onSearchArea(target.lat, target.lng);
+              }}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--ink-primary)] px-4 text-xs font-semibold text-white shadow-lg hover:opacity-95"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tìm khu vực này</span>
+            </button>
+          </div>
+        )}
       </div>
     );
   }

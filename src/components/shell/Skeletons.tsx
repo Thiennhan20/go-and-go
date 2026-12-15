@@ -1,5 +1,4 @@
 import { Plus, Search } from "lucide-react";
-import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
 
 export function LobbyCardsSkeleton({ count = 4 }: { count?: number }) {
   return (
@@ -83,20 +82,7 @@ export function LobbyPageFallback() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex min-h-9 items-center rounded-full border border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] px-3 text-xs font-semibold text-[var(--accent-brick)]">
-                Mọi buổi
-              </span>
-              {ALL_SESSION_TYPES.map((s) => (
-                <span
-                  key={s.id}
-                  className="inline-flex min-h-9 items-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-secondary)]"
-                >
-                  {s.shortLabel}
-                </span>
-              ))}
-            </div>
+          <div className="flex items-center sm:justify-end">
             <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
               <span className="h-4 w-4 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]" />
               <span>Hiện cả phòng đã hết 24h</span>
@@ -186,20 +172,13 @@ export function MyRoomsCardsSkeleton({ count = 4 }: { count?: number }) {
 
 export function MyRoomsContentSkeleton() {
   return (
-    <div role="status" aria-label="Đang tải hồ sơ và phòng của tôi" className="space-y-5">
-      <span className="sr-only">Đang tải hồ sơ và phòng của tôi…</span>
-      <div className="space-y-4 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 animate-pulse">
-        <div className="flex items-center gap-3">
-          <div className="h-14 w-14 rounded-full bg-[var(--bg-subtle)]" />
-          <div className="space-y-2">
-            <div className="h-4 w-36 rounded-lg bg-[var(--bg-subtle)]" />
-            <div className="h-3.5 w-48 rounded-lg bg-[var(--bg-subtle)]" />
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <div className="h-11 flex-1 rounded-xl bg-[var(--bg-subtle)]" />
-          <div className="h-11 w-24 rounded-xl bg-[var(--bg-subtle)]" />
-        </div>
+    <div role="status" aria-label="Đang tải danh sách phòng của tôi" className="space-y-4">
+      <span className="sr-only">Đang tải danh sách phòng của tôi…</span>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-lg font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+          Phòng của tôi
+        </h1>
+        <span className="h-4 w-14 animate-pulse rounded bg-[var(--bg-subtle)]" />
       </div>
       <MyRoomsCardsSkeleton count={4} />
     </div>
@@ -207,25 +186,7 @@ export function MyRoomsContentSkeleton() {
 }
 
 export function MyRoomsPageFallback() {
-  return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-[-0.02em]">Hồ sơ &amp; Phòng của tôi</h1>
-            <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-              Quản lý ảnh đại diện, tên hiển thị và các phòng 24h bạn đã tạo hoặc tham gia.
-            </p>
-          </div>
-          <span className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Tạo phòng 24h</span>
-          </span>
-        </div>
-      </section>
-      <MyRoomsContentSkeleton />
-    </div>
-  );
+  return <MyRoomsContentSkeleton />;
 }
 
 export function RoomHubSkeleton() {

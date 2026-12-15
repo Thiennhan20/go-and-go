@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, LocateFixed, MapPin, Search } from "lucide-react";
+import { AlertCircle, LocateFixed, MapPin, Pencil, Search } from "lucide-react";
 import Link from "next/link";
 import { SelectMenu } from "@/components/ui/SelectMenu";
 import { FILTERABLE_CATEGORIES } from "@/lib/domain/places-categories";
@@ -9,7 +9,6 @@ import type { GroupRole, PlaceCategory } from "@/lib/domain/types";
 interface ExploreSearchBarProps {
   groupId: string;
   myRole: GroupRole | null;
-  googleMapsPublicKey: string;
   keyword: string;
   radiusM: number;
   category: PlaceCategory | "all";
@@ -24,12 +23,12 @@ interface ExploreSearchBarProps {
   onSubmitSearch: () => void;
   onUseMyLocation: () => void;
   onTogglePickMode: () => void;
+  onOpenManualAddress: () => void;
 }
 
 export function ExploreSearchBar({
   groupId,
   myRole,
-  googleMapsPublicKey,
   keyword,
   radiusM,
   category,
@@ -44,6 +43,7 @@ export function ExploreSearchBar({
   onSubmitSearch,
   onUseMyLocation,
   onTogglePickMode,
+  onOpenManualAddress,
 }: ExploreSearchBarProps) {
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4 space-y-3.5">
@@ -129,19 +129,30 @@ export function ExploreSearchBar({
           <span>Dùng vị trí của tôi</span>
         </button>
 
-        {myRole === "owner" && googleMapsPublicKey && (
-          <button
-            type="button"
-            onClick={onTogglePickMode}
-            className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold ${
-              pickMode
-                ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
-                : "border-[var(--border-strong)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-            }`}
-          >
-            <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{pickMode ? "Đang chọn trên bản đồ..." : "Chọn trên bản đồ"}</span>
-          </button>
+        {myRole === "owner" && (
+          <>
+            <button
+              type="button"
+              onClick={onTogglePickMode}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold ${
+                pickMode
+                  ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
+                  : "border-[var(--border-strong)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{pickMode ? "Đang chọn trên bản đồ..." : "Chọn trên bản đồ"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenManualAddress}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Nhập địa chỉ</span>
+            </button>
+          </>
         )}
       </div>
 

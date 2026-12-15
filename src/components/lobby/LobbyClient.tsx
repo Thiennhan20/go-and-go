@@ -19,7 +19,6 @@ import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import type {
   LobbyRoomCard as LobbyRoomCardData,
   RoomVisibility,
-  SessionType,
 } from "@/lib/domain/types";
 import { LobbyFilters } from "./LobbyFilters";
 import { LobbyRoomCard } from "./LobbyRoomCard";
@@ -33,7 +32,6 @@ interface LobbyClientProps {
 
 const DEFAULT_FILTER_SIG = JSON.stringify({
   q: "",
-  session: "all",
   visibility: "all",
   showExpired: false,
 });
@@ -41,7 +39,6 @@ const DEFAULT_FILTER_SIG = JSON.stringify({
 function buildLobbyUrl(params: {
   cursor?: string | null;
   q: string;
-  session: SessionType | "all";
   visibility: RoomVisibility | "all";
   showExpired: boolean;
   includeProfile?: boolean;
@@ -51,7 +48,6 @@ function buildLobbyUrl(params: {
   sp.set("includeProfile", params.includeProfile ? "1" : "0");
   if (params.cursor) sp.set("cursor", params.cursor);
   if (params.q) sp.set("q", params.q);
-  if (params.session !== "all") sp.set("session", params.session);
   if (params.visibility !== "all") sp.set("visibility", params.visibility);
   if (params.showExpired) sp.set("showExpired", "1");
   return `/api/rooms?${sp.toString()}`;
@@ -72,7 +68,6 @@ export function LobbyClient({
 
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [sessionFilter, setSessionFilter] = useState<SessionType | "all">("all");
   const [visibilityFilter, setVisibilityFilter] = useState<RoomVisibility | "all">("all");
   const [showExpired, setShowExpired] = useState(false);
 
@@ -109,7 +104,6 @@ export function LobbyClient({
 
   const filterSig = JSON.stringify({
     q: debouncedQuery.trim(),
-    session: sessionFilter,
     visibility: visibilityFilter,
     showExpired,
   });
@@ -126,7 +120,6 @@ export function LobbyClient({
         const res = await fetch(
           buildLobbyUrl({
             q: debouncedQuery.trim(),
-            session: sessionFilter,
             visibility: visibilityFilter,
             showExpired,
             includeProfile: opts.includeProfile,
@@ -151,7 +144,7 @@ export function LobbyClient({
         }
       }
     },
-    [debouncedQuery, sessionFilter, visibilityFilter, showExpired],
+    [debouncedQuery, visibilityFilter, showExpired],
   );
 
   useEffect(() => {
@@ -183,7 +176,6 @@ export function LobbyClient({
         buildLobbyUrl({
           cursor: cursorSnapshot,
           q: debouncedQuery.trim(),
-          session: sessionFilter,
           visibility: visibilityFilter,
           showExpired,
           includeProfile: false,
@@ -216,7 +208,6 @@ export function LobbyClient({
     loadingFilters,
     filterSig,
     debouncedQuery,
-    sessionFilter,
     visibilityFilter,
     showExpired,
   ]);
@@ -367,11 +358,9 @@ export function LobbyClient({
 
           <LobbyFilters
             query={query}
-            sessionFilter={sessionFilter}
             visibilityFilter={visibilityFilter}
             showExpired={showExpired}
             onQueryChange={setQuery}
-            onSessionFilterChange={setSessionFilter}
             onVisibilityFilterChange={setVisibilityFilter}
             onShowExpiredChange={setShowExpired}
           />

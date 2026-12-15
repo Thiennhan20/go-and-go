@@ -7,7 +7,7 @@ import {
   encodeTimeIdCursor,
   sanitizeSearchToken,
 } from "../../domain/pagination";
-import { isRoomExpired } from "../../domain/session-types";
+import { isRoomExpired } from "../../domain/room-expiry";
 import { getVietnamDateString } from "../../domain/timezone";
 import type {
   Group,
@@ -22,7 +22,6 @@ import type {
   PaginatedResult,
   PollHistoryItem,
   PublicPhotoFeedItem,
-  SessionType,
 } from "../../domain/types";
 import { getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
 import {
@@ -394,7 +393,6 @@ async function fetchLobbyGroupRows(
   ctx: SupabaseRepoContext,
   params: {
     showExpired: boolean;
-    session: SessionType | "all";
     visibility: "all" | "public" | "private";
     q: string;
     cursor: { ts: string; id: string } | null;
@@ -405,7 +403,6 @@ async function fetchLobbyGroupRows(
     "rpc_list_lobby_groups",
     {
       p_show_expired: params.showExpired,
-      p_session_type: params.session !== "all" ? params.session : null,
       p_visibility: params.visibility !== "all" ? params.visibility : null,
       p_query: params.q || null,
       p_cursor_ts: params.cursor?.ts ?? null,
@@ -427,13 +424,11 @@ export async function listLobbyRoomsPage(
   const limit = clampPageLimit(options.limit, 8, 24);
   const cursor = decodeTimeIdCursor(options.cursor);
   const q = sanitizeSearchToken(options.q || "");
-  const session: SessionType | "all" =
-    options.session && options.session !== "all" ? options.session : "all";
   const visibility: "all" | "public" | "private" =
     options.visibility && options.visibility !== "all" ? options.visibility : "all";
   const showExpired = Boolean(options.showExpired);
   const isDefaultPage1 =
-    !cursor && limit === 8 && !q && session === "all" && visibility === "all" && !showExpired;
+    !cursor && limit === 8 && !q && visibility === "all" && !showExpired;
 
   const [{ supabase, user }, cachedPage1] = await Promise.all([
     ctx.readAuthContext(),
@@ -457,7 +452,6 @@ export async function listLobbyRoomsPage(
 
   const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
     showExpired,
-    session,
     visibility,
     q,
     cursor,
@@ -494,7 +488,6 @@ export async function warmLobbyPage1CacheIfStale(ctx: SupabaseRepoContext): Prom
   const limit = 8;
   const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
     showExpired: false,
-    session: "all",
     visibility: "all",
     q: "",
     cursor: null,
@@ -518,7 +511,7 @@ async function hydrateFeedItemsForRows(
   ctx: SupabaseRepoContext,
   supabase: Awaited<ReturnType<typeof ctx.getServerClient>>,
   rows: DbPhotoWithLikesRow[],
-  groupMap: Map<string, { id: string; name: string; session_type: SessionType }>,
+  groupMap: Map<string, { id: string; name: string }>,
   userId: string,
 ): Promise<PublicPhotoFeedItem[]> {
   if (rows.length === 0) return [];
@@ -538,7 +531,6 @@ async function hydrateFeedItemsForRows(
       photo,
       groupId: grp.id,
       groupName: grp.name,
-      sessionType: grp.session_type ?? "hangout",
       pollDate: getVietnamDateString(new Date(photo.createdAt)),
     };
   });
@@ -547,22 +539,22 @@ async function hydrateFeedItemsForRows(
 async function fetchViewerJoinedPublicGroups(
   supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
   userId: string,
-): Promise<Array<{ id: string; name: string; session_type: SessionType }>> {
+): Promise<Array<{ id: string; name: string }>> {
   const { data: joinedData, error } = await supabase
     .from("group_members")
-    .select("group_id, groups!inner(id, name, session_type, visibility)")
+    .select("group_id, groups!inner(id, name, visibility)")
     .eq("user_id", userId)
     .eq("groups.visibility", "public");
 
   if (error || !joinedData) return [];
 
   const seen = new Set<string>();
-  const result: Array<{ id: string; name: string; session_type: SessionType }> = [];
+  const result: Array<{ id: string; name: string }> = [];
   for (const row of joinedData as unknown as Array<{
     group_id: string;
     groups:
-      | { id: string; name: string; session_type: SessionType }
-      | Array<{ id: string; name: string; session_type: SessionType }>
+      | { id: string; name: string }
+      | Array<{ id: string; name: string }>
       | null;
   }>) {
     const grp = Array.isArray(row.groups) ? row.groups[0] : row.groups;
@@ -571,7 +563,6 @@ async function fetchViewerJoinedPublicGroups(
       result.push({
         id: grp.id,
         name: grp.name,
-        session_type: grp.session_type,
       });
     }
   }
@@ -777,7 +768,6 @@ export async function createGroup(
       p_meeting_lng: input.meetingLng ?? null,
       p_meeting_label: input.meetingLabel ?? null,
       p_visibility: visibility,
-      p_session_type: input.sessionType ?? "hangout",
       p_description: input.description ?? null,
       p_group_id: groupId,
       p_cover_storage_path: coverKey,
@@ -1010,7 +1000,6 @@ export async function updateGroup(
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (input.name !== undefined) patch.name = input.name.trim();
   if (input.visibility !== undefined) patch.visibility = input.visibility;
-  if (input.sessionType !== undefined) patch.session_type = input.sessionType;
   if (input.description !== undefined) patch.description = input.description?.trim() || null;
   if (input.meetingLat !== undefined) patch.meeting_lat = input.meetingLat;
   if (input.meetingLng !== undefined) patch.meeting_lng = input.meetingLng;

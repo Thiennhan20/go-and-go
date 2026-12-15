@@ -4,7 +4,6 @@ import type {
   GroupPlace,
   PlaceVisit,
   RoomVisibility,
-  SessionType,
 } from "../../domain/types";
 import { createPresignedR2Url } from "../../storage/r2";
 import { AppError } from "../repository";
@@ -18,7 +17,6 @@ export interface DbGroupRow {
   name: string;
   created_by: string;
   visibility?: RoomVisibility;
-  session_type?: SessionType;
   description?: string | null;
   cover_storage_path?: string | null;
   has_password?: boolean;
@@ -136,7 +134,6 @@ export function mapGroup(r: DbGroupRow, coverImageUrl: string | null = null): Gr
     name: r.name,
     createdBy: r.created_by,
     visibility: r.visibility ?? "public",
-    sessionType: r.session_type ?? "hangout",
     description: r.description ?? null,
     coverImageUrl,
     hasPassword: Boolean(r.has_password),

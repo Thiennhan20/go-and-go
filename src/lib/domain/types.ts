@@ -2,8 +2,6 @@ export type GroupRole = "owner" | "member";
 
 export type RoomVisibility = "public" | "private";
 
-export type SessionType = "morning" | "lunch" | "afternoon" | "evening" | "hangout";
-
 export type PlaceSource = "google" | "manual";
 
 export type PlaceCategory =
@@ -35,7 +33,6 @@ export interface Group {
   name: string;
   createdBy: string;
   visibility: RoomVisibility;
-  sessionType: SessionType;
   description: string | null;
   coverImageUrl: string | null;
   hasPassword?: boolean;
@@ -284,7 +281,6 @@ export type GroupAccessPreview =
       coverImageUrl: string | null;
       creatorName: string;
       creatorAvatarUrl: string | null;
-      sessionType: SessionType;
       expiresAt: string;
       isExpired: boolean;
       hasPassword: boolean;
@@ -311,6 +307,5 @@ export interface PublicPhotoFeedItem {
   photo: LunchPhoto;
   groupId: string;
   groupName: string;
-  sessionType: SessionType;
   pollDate: string;
 }

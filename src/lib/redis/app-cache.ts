@@ -10,7 +10,7 @@ import {
   redisSetJson,
 } from "./client";
 
-const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v3:p1:lim8";
+const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v4:p1:lim8";
 const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";
@@ -85,7 +85,7 @@ function parseNamespaceVersion(raw: unknown): number {
 }
 
 function buildUserFeedPage1EnvelopeKey(userId: string): string {
-  return `cache:feed:p1:v2:lim12:user:${userId}`;
+  return `cache:feed:p1:v3:lim12:user:${userId}`;
 }
 
 export async function getCachedUserPhotoFeedPage1(

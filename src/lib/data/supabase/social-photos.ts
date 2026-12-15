@@ -12,7 +12,7 @@ import {
   encodeTimeIdCursor,
 } from "../../domain/pagination";
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
-import { isRoomExpired } from "../../domain/session-types";
+import { isRoomExpired } from "../../domain/room-expiry";
 import type { LunchPhoto, PaginatedResult, RoomComment } from "../../domain/types";
 import { invalidatePublicCaches } from "../../redis/app-cache";
 import {

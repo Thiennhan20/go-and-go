@@ -221,6 +221,11 @@
   scroll-padding-block: 0.75rem;
 }
 
+.modal-footer {
+  flex-shrink: 0;
+  padding: 0.875rem 1.25rem 1.125rem;
+}
+
 /* Trang trí mùa đông Giáng Sinh */
 .seasonal-garland-bar {
   height: 3px;
@@ -297,4 +302,67 @@
   .animate-pin-float {
     animation: none;
   }
+}
+
+.tdd-map-pin {
+  background: transparent;
+  border: none;
+}
+
+[data-theme="dark"] .leaflet-tile-pane {
+  filter: brightness(0.9) contrast(1.03);
+}
+
+.tdd-leaflet-map .leaflet-control-zoom.leaflet-bar {
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.tdd-leaflet-map .leaflet-control-zoom.leaflet-bar a {
+  width: 34px;
+  height: 34px;
+  line-height: 32px;
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  border-bottom: 1px solid var(--border-paper);
+  font-size: 16px;
+  font-weight: 600;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.tdd-leaflet-map .leaflet-control-zoom.leaflet-bar a:last-child {
+  border-bottom: none;
+}
+
+.tdd-leaflet-map .leaflet-control-zoom.leaflet-bar a:hover {
+  background-color: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.tdd-leaflet-map .leaflet-control-zoom.leaflet-bar a.leaflet-disabled {
+  opacity: 0.45;
+  background-color: var(--bg-surface);
+  color: var(--ink-muted);
+}
+
+.tdd-leaflet-map .leaflet-control-attribution.leaflet-control {
+  background-color: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  color: var(--ink-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 2px 7px;
+  border-top-left-radius: 0.5rem;
+  backdrop-filter: blur(4px);
+}
+
+.tdd-leaflet-map .leaflet-control-attribution.leaflet-control a {
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+
+.tdd-leaflet-map .leaflet-control-attribution.leaflet-control a:hover {
+  text-decoration: underline;
 }

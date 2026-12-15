@@ -9,7 +9,6 @@ import {
 const updateGroupSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   visibility: z.enum(["public", "private"]).optional(),
-  sessionType: z.enum(["morning", "lunch", "afternoon", "evening", "hangout"]).optional(),
   description: z.string().trim().max(240).nullable().optional(),
   meetingLat: z.number().min(-90).max(90).nullable().optional(),
   meetingLng: z.number().min(-180).max(180).nullable().optional(),

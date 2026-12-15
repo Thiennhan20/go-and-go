@@ -135,6 +135,10 @@ export function MainShell({
                     updateProfile(null);
                     router.refresh();
                   }}
+                  onProfileUpdated={(updated) => {
+                    updateProfile(updated);
+                    router.refresh();
+                  }}
                 />
               </div>
             </div>

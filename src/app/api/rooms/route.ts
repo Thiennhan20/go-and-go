@@ -1,9 +1,8 @@
 import { getRepository, handleApiError } from "@/lib/data";
 import { clampPageLimit } from "@/lib/domain/pagination";
-import type { RoomVisibility, SessionType } from "@/lib/domain/types";
+import type { RoomVisibility } from "@/lib/domain/types";
 import { noStoreJson } from "@/lib/security/http";
 
-const VALID_SESSIONS = new Set<string>(["all", "morning", "lunch", "afternoon", "evening", "hangout"]);
 const VALID_VISIBILITIES = new Set<string>(["all", "public", "private"]);
 
 export async function GET(req: Request) {
@@ -12,8 +11,6 @@ export async function GET(req: Request) {
     const cursor = searchParams.get("cursor");
     const limit = clampPageLimit(searchParams.get("limit"), 8, 24);
     const q = searchParams.get("q");
-    const rawSession = searchParams.get("session") || "all";
-    const session = (VALID_SESSIONS.has(rawSession) ? rawSession : "all") as SessionType | "all";
     const rawVisibility = searchParams.get("visibility") || "all";
     const visibility = (VALID_VISIBILITIES.has(rawVisibility) ? rawVisibility : "all") as
       | RoomVisibility
@@ -25,7 +22,7 @@ export async function GET(req: Request) {
 
     const repo = getRepository();
     const [page, profile] = await Promise.all([
-      repo.listLobbyRoomsPage({ cursor, limit, q, session, visibility, showExpired }),
+      repo.listLobbyRoomsPage({ cursor, limit, q, visibility, showExpired }),
       includeProfile ? repo.getCurrentProfile() : Promise.resolve(undefined),
     ]);
 

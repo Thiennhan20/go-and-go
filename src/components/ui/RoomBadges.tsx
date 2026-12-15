@@ -1,12 +1,11 @@
 "use client";
 
 import { Clock, Globe, Lock } from "lucide-react";
-import { formatRemaining24h, getSessionLabel } from "@/lib/domain/session-types";
-import type { RoomVisibility, SessionType } from "@/lib/domain/types";
+import { formatRemaining24h } from "@/lib/domain/room-expiry";
+import type { RoomVisibility } from "@/lib/domain/types";
 
 interface RoomBadgesProps {
   visibility: RoomVisibility;
-  sessionType: SessionType;
   expiresAt?: string;
   variant?: "default" | "overlay";
   showRemaining?: boolean;
@@ -15,7 +14,6 @@ interface RoomBadgesProps {
 
 export function RoomBadges({
   visibility,
-  sessionType,
   expiresAt,
   variant = "default",
   showRemaining = false,
@@ -34,9 +32,6 @@ export function RoomBadges({
             <Globe className="h-3 w-3" aria-hidden="true" />
           )}
           <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
-        </span>
-        <span className="rounded-full bg-white/20 px-2.5 py-1 backdrop-blur-xs">
-          {getSessionLabel(sessionType)}
         </span>
         {showRemaining && remaining && (
           <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 tabular-nums backdrop-blur-xs">
@@ -63,9 +58,6 @@ export function RoomBadges({
           <Globe className="h-3 w-3" aria-hidden="true" />
         )}
         <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
-      </span>
-      <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
-        {getSessionLabel(sessionType)}
       </span>
       {showRemaining && remaining && (
         <span

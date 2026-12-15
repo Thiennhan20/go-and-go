@@ -29,7 +29,6 @@ export function RoomHeroCard({ data, totalPhotoCount }: RoomHeroCardProps) {
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent p-4 text-white">
           <RoomBadges
             visibility={data.group.visibility}
-            sessionType={data.group.sessionType}
             expiresAt={data.group.expiresAt}
             variant="overlay"
             showRemaining

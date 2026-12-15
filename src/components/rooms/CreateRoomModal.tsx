@@ -2,30 +2,25 @@
 
 import {
   Camera,
-  CheckCircle2,
   Eye,
   EyeOff,
   Globe,
   ImagePlus,
   KeyRound,
-  Loader2,
-  LocateFixed,
   Lock,
-  MapPin,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { LocationPickerField } from "@/components/location/LocationPickerField";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { trackEvent } from "@/lib/analytics/client";
-import { requestCurrentPosition } from "@/lib/client/geolocation";
 import {
   type CompressedPhotoResult,
   compressPhotoInBrowser,
   isLikelyImageFile,
 } from "@/lib/client/image-compress";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
-import { ALL_SESSION_TYPES } from "@/lib/domain/session-types";
-import type { Group, RoomVisibility, SessionType } from "@/lib/domain/types";
+import type { Group, RoomVisibility } from "@/lib/domain/types";
 import {
   ROOM_PASSWORD_MAX_LENGTH,
   ROOM_PASSWORD_MIN_LENGTH,
@@ -49,7 +44,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
   const [roomPassword, setRoomPassword] = useState("");
   const [showRoomPassword, setShowRoomPassword] = useState(false);
-  const [sessionType, setSessionType] = useState<SessionType>("hangout");
   const [description, setDescription] = useState("");
   const [meetingLabel, setMeetingLabel] = useState("");
   const [meetingCoords, setMeetingCoords] = useState<{
@@ -60,8 +54,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
 
-  const [locating, setLocating] = useState(false);
-  const [geoMessage, setGeoMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,9 +66,9 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
   useEffect(() => {
     if (!open) {
       setError(null);
-      setGeoMessage(null);
-      setLocating(false);
       setSubmitting(false);
+      setMeetingLabel("");
+      setMeetingCoords({ lat: null, lng: null });
       setRoomPassword("");
       setShowRoomPassword(false);
       preparedCoverRef.current = null;
@@ -115,32 +107,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     };
   }
 
-  async function handleGetCurrentLocation() {
-    setGeoMessage(null);
-    setError(null);
-    setLocating(true);
-    const pos = await requestCurrentPosition({
-      enableHighAccuracy: false,
-      timeout: 5000,
-      maximumAge: 60_000,
-    });
-    if (!pos.ok) {
-      setGeoMessage(
-        pos.reason === "unsupported"
-          ? "Trình duyệt chưa hỗ trợ GPS. Bạn hãy tự nhập tên địa điểm ở ô bên dưới."
-          : "Chưa lấy được vị trí (bị từ chối hoặc yếu sóng). Bạn có thể tự nhập địa điểm.",
-      );
-      setLocating(false);
-      return;
-    }
-    setMeetingCoords({ lat: pos.lat, lng: pos.lng });
-    if (!meetingLabel.trim()) {
-      setMeetingLabel(`Vị trí hiện tại (${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)})`);
-    }
-    setGeoMessage(`Đã lấy tọa độ GPS (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}).`);
-    setLocating(false);
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) {
@@ -164,7 +130,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       return;
     }
     if (meetingCoords.lat == null && !meetingLabel.trim()) {
-      setError("Vui lòng bấm \"Lấy vị trí hiện tại\" hoặc nhập địa điểm buổi hẹn.");
+      setError("Vui lòng lấy vị trí GPS, chọn trên bản đồ hoặc nhập địa điểm buổi hẹn.");
       return;
     }
 
@@ -182,7 +148,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       const formData = new FormData();
       formData.append("name", name.trim());
       formData.append("visibility", visibility);
-      formData.append("sessionType", sessionType);
       if (description.trim()) {
         formData.append("description", description.trim());
       }
@@ -213,7 +178,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       setDescription("");
       setMeetingLabel("");
       setMeetingCoords({ lat: null, lng: null });
-      trackEvent("room_created", { visibility, session_type: sessionType });
+      trackEvent("room_created", { visibility });
       onCreated(data.group);
       onClose();
     } catch {
@@ -410,65 +375,23 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
             </div>
           )}
 
-          <div>
-            <span className="block text-sm font-semibold text-[var(--ink-primary)]">
-              Buổi đi chơi
-            </span>
-            <div className="mt-1.5 flex flex-wrap gap-2">
-              {ALL_SESSION_TYPES.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSessionType(opt.id)}
-                  className={`min-h-9 rounded-full border px-3 text-xs font-semibold transition-colors ${
-                    sessionType === opt.id
-                      ? "border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-paper)]"
-                      : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--ink-primary)]">
-                <MapPin className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-                Vị trí hiện tại của bạn <span className="text-[var(--accent-brick)]">*</span>
-              </span>
-              <button
-                type="button"
-                disabled={locating}
-                onClick={handleGetCurrentLocation}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90 disabled:opacity-60"
-              >
-                {locating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : meetingCoords.lat != null ? (
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{locating ? "Đang lấy GPS..." : "Lấy vị trí hiện tại"}</span>
-              </button>
-            </div>
-
-            {geoMessage && (
-              <p className="text-xs font-medium text-[var(--status-finalized)]">{geoMessage}</p>
-            )}
-
-            <input
-              id="room-location"
-              type="text"
-              maxLength={160}
-              value={meetingLabel}
-              onChange={(e) => setMeetingLabel(e.target.value)}
-              placeholder="Tên quán, địa chỉ hoặc ghi chú điểm gặp..."
-              className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-base sm:text-sm"
-            />
-          </div>
+          <LocationPickerField
+            title="Vị trí buổi hẹn"
+            required
+            openSignal={open}
+            autoLocateOnOpen
+            disabled={submitting}
+            value={{
+              label: meetingLabel,
+              lat: meetingCoords.lat,
+              lng: meetingCoords.lng,
+            }}
+            onChange={(next) => {
+              setMeetingLabel(next.label);
+              setMeetingCoords({ lat: next.lat, lng: next.lng });
+              setError(null);
+            }}
+          />
 
           <div>
             <label
