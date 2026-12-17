@@ -1,3 +1,5 @@
+import { parseAdminUserIds } from "./security/admin-allowlist";
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
@@ -35,6 +37,10 @@ export function getSiteUrl(): string {
 
 export function getSupabaseServiceRoleKey(): string {
   return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+}
+
+export function getAdminUserIds(): Set<string> {
+  return parseAdminUserIds(process.env.ADMIN_USER_IDS);
 }
 
 export interface GoogleOAuthConfig {

@@ -25,6 +25,7 @@ export interface Profile {
   hasCustomAvatar?: boolean;
   hasDefaultAvatar?: boolean;
   authProvider?: AuthProvider;
+  isAdmin?: boolean;
   createdAt: string;
 }
 

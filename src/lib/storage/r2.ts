@@ -152,6 +152,20 @@ export async function deleteObjectFromR2(objectKey: string): Promise<void> {
   }
 }
 
+export async function deleteObjectsFromR2InBatches(
+  objectKeys: Iterable<string>,
+  batchSize: number = 10,
+): Promise<void> {
+  const unique = Array.from(new Set(Array.from(objectKeys).filter(Boolean)));
+  if (unique.length === 0) return;
+
+  const safeBatchSize = Math.max(1, Math.min(25, Math.floor(batchSize)));
+  for (let i = 0; i < unique.length; i += safeBatchSize) {
+    const slice = unique.slice(i, i + safeBatchSize);
+    await Promise.allSettled(slice.map((k) => deleteObjectFromR2(k)));
+  }
+}
+
 function resolvePresignedBucket(expiresInSeconds: number): {
   datetime: string;
   effectiveExpiresSeconds: number;

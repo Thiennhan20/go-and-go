@@ -2,6 +2,7 @@ import { sanitizeAndCompressAvatar } from "../../domain/image-sanitizer";
 import type { Profile } from "../../domain/types";
 import { isSupabaseConfigured } from "../../env";
 import { invalidatePublicCaches, invalidateUserProfileCache } from "../../redis/app-cache";
+import { verifyAdminDualKey } from "../../security/admin-auth";
 import {
   buildAvatarObjectKey,
   createPresignedR2Url,
@@ -36,6 +37,7 @@ function mapProfileRow(
     created_at: string;
   },
   avatarUrl: string | null,
+  isAdmin: boolean = false,
 ): Profile {
   return {
     id: row.id,
@@ -44,6 +46,7 @@ function mapProfileRow(
     avatarUrl: avatarUrl || null,
     ...computeAvatarFlags(row.avatar_key, row.default_avatar_key),
     authProvider: extractUserAuthProvider(user, row.auth_provider),
+    isAdmin: isAdmin || undefined,
     createdAt: row.created_at,
   };
 }
@@ -264,26 +267,43 @@ export async function updateDisplayName(
   if (trimmed.length < 1 || trimmed.length > 50) {
     throw new AppError("INVALID_NAME", "Tên hiển thị cần từ 1 đến 50 ký tự.", 400);
   }
-  const { data, error } = await supabase
+  const { data: existing } = await supabase
     .from("profiles")
-    .upsert({
-      id: user.id,
-      email: extractUserContactEmail(user),
-      display_name: trimmed,
-      updated_at: new Date().toISOString(),
-    })
-    .select("*")
-    .single();
+    .select("id")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const { data, error } = existing
+    ? await supabase
+        .from("profiles")
+        .update({
+          display_name: trimmed,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", user.id)
+        .select("*")
+        .single()
+    : await supabase
+        .from("profiles")
+        .insert({
+          id: user.id,
+          email: extractUserContactEmail(user),
+          display_name: trimmed,
+          updated_at: new Date().toISOString(),
+        })
+        .select("*")
+        .single();
   if (error) throw mapRpcError(error);
 
   const avatarKey = (data.avatar_key as string | null) ?? null;
-  const [avatarUrl] = await Promise.all([
+  const [avatarUrl, adminCheck] = await Promise.all([
     avatarKey ? createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : Promise.resolve(null),
+    verifyAdminDualKey(user.id),
     invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
 
-  return mapProfileRow(user, data, avatarUrl || null);
+  return mapProfileRow(user, data, avatarUrl || null, Boolean(adminCheck));
 }
 
 export async function uploadAvatar(
@@ -305,17 +325,27 @@ export async function uploadAvatar(
 
   await uploadBufferToR2(newAvatarKey, sanitized.buffer, sanitized.mimeType);
 
-  const { data: updated, error } = await supabase
-    .from("profiles")
-    .upsert({
-      id: user.id,
-      email: extractUserContactEmail(user, existing?.email as string | null | undefined),
-      display_name: existing?.display_name ?? "",
-      avatar_key: newAvatarKey,
-      updated_at: new Date().toISOString(),
-    })
-    .select("*")
-    .single();
+  const { data: updated, error } = existing
+    ? await supabase
+        .from("profiles")
+        .update({
+          avatar_key: newAvatarKey,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", user.id)
+        .select("*")
+        .single()
+    : await supabase
+        .from("profiles")
+        .insert({
+          id: user.id,
+          email: extractUserContactEmail(user),
+          display_name: "",
+          avatar_key: newAvatarKey,
+          updated_at: new Date().toISOString(),
+        })
+        .select("*")
+        .single();
 
   if (error) {
     await deleteObjectFromR2(newAvatarKey).catch(() => {});
@@ -326,12 +356,13 @@ export async function uploadAvatar(
     await deleteObjectFromR2(oldAvatarKey).catch(() => {});
   }
 
-  const [avatarUrl] = await Promise.all([
+  const [avatarUrl, adminCheck] = await Promise.all([
     createPresignedR2Url(newAvatarKey, AVATAR_URL_TTL),
+    verifyAdminDualKey(user.id),
     invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
-  return mapProfileRow(user, updated, avatarUrl || null);
+  return mapProfileRow(user, updated, avatarUrl || null, Boolean(adminCheck));
 }
 
 export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
@@ -352,8 +383,11 @@ export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
   const hasCustom = Boolean(oldKey && oldKey !== defaultKey);
 
   if (!hasCustom) {
-    const currentUrl = oldKey ? await createPresignedR2Url(oldKey, AVATAR_URL_TTL) : null;
-    return mapProfileRow(user, existing, currentUrl || null);
+    const [currentUrl, adminCheck] = await Promise.all([
+      oldKey ? createPresignedR2Url(oldKey, AVATAR_URL_TTL) : Promise.resolve(null),
+      verifyAdminDualKey(user.id),
+    ]);
+    return mapProfileRow(user, existing, currentUrl || null, Boolean(adminCheck));
   }
 
   const { data: updated, error } = await supabase
@@ -368,14 +402,15 @@ export async function deleteAvatar(ctx: SupabaseRepoContext): Promise<Profile> {
 
   if (error) throw mapRpcError(error);
 
-  const [restoredUrl] = await Promise.all([
+  const [restoredUrl, adminCheck] = await Promise.all([
     defaultKey ? createPresignedR2Url(defaultKey, AVATAR_URL_TTL) : Promise.resolve(null),
+    verifyAdminDualKey(user.id),
     deleteObjectFromR2(oldKey!).catch(() => {}),
     invalidateUserProfileCache(user.id),
     invalidatePublicCaches({ lobby: true, feed: true }),
   ]);
 
-  return mapProfileRow(user, updated, restoredUrl || null);
+  return mapProfileRow(user, updated, restoredUrl || null, Boolean(adminCheck));
 }
 
 export async function logout(): Promise<void> {

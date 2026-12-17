@@ -41,7 +41,12 @@ import {
   verifyRoomPassword,
 } from "../../security/room-password";
 import { runInBackground } from "../../server/background";
-import { buildCoverObjectKey, deleteObjectFromR2, uploadBufferToR2 } from "../../storage/r2";
+import {
+  buildCoverObjectKey,
+  deleteObjectFromR2,
+  deleteObjectsFromR2InBatches,
+  uploadBufferToR2,
+} from "../../storage/r2";
 import {
   AppError,
   type CreateGroupInput,
@@ -1025,7 +1030,7 @@ export async function deleteGroup(
   if (keySet.size > 0) {
     const keys = Array.from(keySet);
     runInBackground(async () => {
-      await Promise.allSettled(keys.map((k) => deleteObjectFromR2(k)));
+      await deleteObjectsFromR2InBatches(keys, 10);
     });
   }
 

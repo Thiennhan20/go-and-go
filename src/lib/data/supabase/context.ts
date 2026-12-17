@@ -7,6 +7,7 @@ import { getSiteUrl, getSupabaseServiceRoleKey, isSupabaseConfigured } from "../
 import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cache";
 import { runInBackground } from "../../server/background";
 import { createPresignedR2Url } from "../../storage/r2";
+import { verifyAdminDualKey } from "../../security/admin-auth";
 import { createSupabaseAdminClient } from "../../supabase/admin";
 import { SUPABASE_AUTH_COOKIE_RE } from "../../supabase/cookies";
 import { createSupabaseServerClient } from "../../supabase/server";
@@ -255,7 +256,11 @@ export class SupabaseRepoContext {
       (cachedProfile.displayName.trim() || !metaDisplayName) &&
       (!fallbackEmail || cachedProfile.email.trim())
     ) {
-      return cachedProfile;
+      const adminCheck = await verifyAdminDualKey(user.id);
+      return {
+        ...cachedProfile,
+        isAdmin: adminCheck ? true : undefined,
+      };
     }
 
     const { data: profileRow } = await supabase
@@ -277,28 +282,42 @@ export class SupabaseRepoContext {
     let displayName = (profileRow?.display_name as string | null) ?? "";
 
     if (!displayName.trim() && metaDisplayName) {
-      const { data: synced } = await supabase
-        .from("profiles")
-        .upsert({
-          id: user.id,
-          email: contactEmail,
-          display_name: metaDisplayName.slice(0, 50),
-          updated_at: new Date().toISOString(),
-        })
-        .select("*")
-        .maybeSingle();
+      const trimmedMetaName = metaDisplayName.slice(0, 50);
+      const { data: synced } = profileRow
+        ? await supabase
+            .from("profiles")
+            .update({
+              display_name: trimmedMetaName,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", user.id)
+            .select("*")
+            .maybeSingle()
+        : await supabase
+            .from("profiles")
+            .insert({
+              id: user.id,
+              email: contactEmail,
+              display_name: trimmedMetaName,
+              updated_at: new Date().toISOString(),
+            })
+            .select("*")
+            .maybeSingle();
       if (synced?.display_name) {
         displayName = synced.display_name;
       } else {
-        displayName = metaDisplayName.slice(0, 50);
+        displayName = trimmedMetaName;
       }
     }
 
     const avatarKey = (profileRow?.avatar_key as string | null) ?? null;
     const defaultAvatarKey = (profileRow?.default_avatar_key as string | null) ?? null;
-    const avatarUrl = avatarKey ? await createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : null;
+    const [avatarUrl, adminCheck] = await Promise.all([
+      avatarKey ? createPresignedR2Url(avatarKey, AVATAR_URL_TTL) : Promise.resolve(null),
+      verifyAdminDualKey(user.id),
+    ]);
 
-    const profile: Profile = {
+    const cacheableProfile: Profile = {
       id: user.id,
       email: contactEmail,
       displayName,
@@ -308,9 +327,12 @@ export class SupabaseRepoContext {
       createdAt: profileRow?.created_at ?? new Date().toISOString(),
     };
 
-    runInBackground(() => setCachedUserProfile(profile));
+    runInBackground(() => setCachedUserProfile(cacheableProfile));
 
-    return profile;
+    return {
+      ...cacheableProfile,
+      isAdmin: adminCheck ? true : undefined,
+    };
   }
 
   async fetchProfileMetaMap(

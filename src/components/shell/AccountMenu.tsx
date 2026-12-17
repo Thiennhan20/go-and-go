@@ -1,6 +1,7 @@
 "use client";
 
-import { LogIn, LogOut, UserRound } from "lucide-react";
+import { LogIn, LogOut, ShieldCheck, UserRound } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { ProfileModal } from "@/components/profile/ProfileModal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -161,6 +162,16 @@ function AccountDropdown({
                 {profile.authProvider === "google" ? "Tài khoản Google" : "Tài khoản Email"}
               </span>
             </div>
+            {profile.isAdmin && (
+              <Link
+                href="/admin"
+                onClick={() => setOpen(false)}
+                className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm font-semibold text-[var(--accent-brick)] hover:bg-[var(--accent-brick-soft)]"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Trang quản trị</span>
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {

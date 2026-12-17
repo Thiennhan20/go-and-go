@@ -168,12 +168,20 @@ export async function GET(request: NextRequest) {
   const metadataName = extractUserDisplayName(authedUser);
 
   if (!hasDisplayName && metadataName) {
-    const { error: syncErr } = await supabase.from("profiles").upsert({
-      id: authedUser.id,
-      email: extractUserContactEmail(authedUser),
-      display_name: metadataName,
-      updated_at: new Date().toISOString(),
-    });
+    const { error: syncErr } = profileRow
+      ? await supabase
+          .from("profiles")
+          .update({
+            display_name: metadataName,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", authedUser.id)
+      : await supabase.from("profiles").insert({
+          id: authedUser.id,
+          email: extractUserContactEmail(authedUser),
+          display_name: metadataName,
+          updated_at: new Date().toISOString(),
+        });
     if (!syncErr) {
       hasDisplayName = true;
     }
