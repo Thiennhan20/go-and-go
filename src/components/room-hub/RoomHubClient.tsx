@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertCircle, Lock, UserPlus } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -72,11 +73,16 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [likingPhotoIds, setLikingPhotoIds] = useState<Record<string, boolean>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [roomDeleted, setRoomDeleted] = useState(false);
   const resumedRef = useRef(false);
 
   const refreshRoom = useCallback(async () => {
     try {
       const res = await fetch(`/api/groups/${groupId}/polls/today`, { cache: "no-store" });
+      if (res.status === 404) {
+        setRoomDeleted(true);
+        return;
+      }
       if (res.ok) {
         const next = (await res.json()) as TodayPollPayload;
         setData((prev) => {
@@ -185,7 +191,12 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     }
   }, [groupId, commentsHasMore, commentsNextCursor, loadingOlderComments]);
 
-  useGroupRealtime(groupId, refreshRoom, data.isMember);
+  const { onlineCount } = useGroupRealtime(
+    groupId,
+    refreshRoom,
+    data.isMember && !roomDeleted,
+    data.viewerId ?? null,
+  );
 
   const activePollId = data.pollDetail?.poll.id ?? null;
 
@@ -473,9 +484,35 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     }
   }
 
+  if (roomDeleted) {
+    return (
+      <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--status-danger-soft)] text-[var(--status-danger)]">
+          <AlertCircle className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <div className="mx-auto max-w-md space-y-1.5">
+          <h2 className="text-lg font-bold text-[var(--ink-primary)]">
+            Phòng này đã bị xóa hoặc không còn tồn tại
+          </h2>
+          <p className="text-sm text-[var(--ink-secondary)]">
+            Chủ phòng vừa giải tán phòng này hoặc đường dẫn không còn hiệu lực.
+          </p>
+        </div>
+        <div>
+          <Link
+            href="/"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+          >
+            Quay về sảnh phòng chờ
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <RoomHeroCard data={data} totalPhotoCount={totalPhotoCount} />
+      <RoomHeroCard data={data} totalPhotoCount={totalPhotoCount} onlineCount={onlineCount} />
 
       {errorMessage && (
         <div

@@ -1,5 +1,4 @@
 import type {
-  DailyPoll,
   Group,
   GroupAccessPreview,
   GroupInvite,
@@ -7,14 +6,12 @@ import type {
   GroupPlace,
   GroupSummary,
   GroupSwitcherItem,
-  HydratedPlace,
   InvitePreview,
   LobbyRoomCard,
   LunchPhoto,
   PaginatedResult,
   PlaceCategory,
   PlaceSource,
-  PlaceVisit,
   PollDetail,
   Profile,
   PublicPhotoFeedItem,
@@ -65,7 +62,6 @@ export interface CreateGroupInput {
   meetingLat?: number | null;
   meetingLng?: number | null;
   meetingLabel?: string | null;
-  searchRadiusM?: number;
   roomPassword?: string | null;
   coverBuffer: Buffer;
 }
@@ -77,7 +73,6 @@ export interface UpdateGroupInput {
   meetingLat?: number | null;
   meetingLng?: number | null;
   meetingLabel?: string | null;
-  searchRadiusM?: number;
   roomPassword?: string | null;
 }
 
@@ -165,7 +160,6 @@ export interface DataRepository {
   listPublicPhotoFeedPage(options?: CursorPageOptions): Promise<PaginatedResult<PublicPhotoFeedItem>>;
   listMyGroupsPage(options?: CursorPageOptions): Promise<PaginatedResult<GroupSummary>>;
   listMyGroupSwitcher(): Promise<GroupSwitcherItem[]>;
-  verifyPlacesAccess(groupId: string): Promise<{ userId: string }>;
   getGroupAccessPreview(groupId: string): Promise<GroupAccessPreview | null>;
   createGroup(input: CreateGroupInput): Promise<Group>;
   getGroupOverview(groupId: string): Promise<GroupOverviewPayload>;
@@ -175,12 +169,9 @@ export interface DataRepository {
   revokeActiveInvite(groupId: string): Promise<void>;
   removeMember(groupId: string, targetUserId: string): Promise<void>;
 
-  listGroupPlaces(groupId: string): Promise<HydratedPlace[]>;
   createOrGetPlace(groupId: string, input: CreatePlaceInput): Promise<GroupPlace>;
 
   getTodayPoll(groupId: string): Promise<TodayPollPayload>;
-  getPollDetail(groupId: string, pollId: string): Promise<PollDetail>;
-  openDailyPoll(groupId: string): Promise<DailyPoll>;
   nominatePlace(groupId: string, pollId: string, input: CreatePlaceInput): Promise<PollDetail>;
   setVote(
     groupId: string,
@@ -193,7 +184,6 @@ export interface DataRepository {
     pollId: string,
     manualNominationId?: string | null,
   ): Promise<PollDetail>;
-  confirmVisit(groupId: string, pollId: string): Promise<PlaceVisit>;
 
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions): Promise<PaginatedResult<LunchPhoto>>;
   createDirectPhotoUploadTicket(

@@ -10,7 +10,7 @@ import {
   redisSetJson,
 } from "./client";
 
-const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v4:p1:lim8";
+const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v5:p1:lim8";
 const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";

@@ -450,12 +450,6 @@ export class SupabaseRepoContext {
     },
   );
 
-  async verifyPlacesAccess(groupId: string): Promise<{ userId: string }> {
-    const { user } = await this.requireUser();
-    await this.getReadableGroupContext(groupId);
-    return { userId: user.id };
-  }
-
   readonly expireStalePolls = cache(async (groupId: string) => {
     await this.callAuthenticatedRpc("rpc_expire_stale_polls", { p_group_id: groupId });
   });

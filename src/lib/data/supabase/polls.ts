@@ -3,11 +3,10 @@ import { rankNominations } from "../../domain/ranking";
 import { isRoomExpired } from "../../domain/room-expiry";
 import { getVietnamDateString } from "../../domain/timezone";
 import type {
-  DailyPoll,
   GroupRole,
   HydratedPlace,
   LunchPhoto,
-  PlaceVisit,
+  NominationVoter,
   PollDetail,
   RoomComment,
   TodayPollPayload,
@@ -21,12 +20,10 @@ import {
   type DbPhotoRow,
   type DbPlaceRow,
   type DbPollRow,
-  type DbVisitRow,
   type DbVoteRow,
   mapPlace,
   mapPoll,
   mapRpcError,
-  mapVisit,
   maskGroupLocationForNonMember,
   type ProfileMeta,
   signGroupCover,
@@ -39,23 +36,11 @@ import {
   signR2Photos,
 } from "./social-photos";
 
-export function buildLastVisitMap(visits: DbVisitRow[]): Map<string, string> {
-  const lastVisitMap = new Map<string, string>();
-  for (const v of visits) {
-    const prev = lastVisitMap.get(v.place_id);
-    if (!prev || v.visited_date > prev) {
-      lastVisitMap.set(v.place_id, v.visited_date);
-    }
-  }
-  return lastVisitMap;
-}
-
 export function assembleRankedNominations(
   nominations: DbNominationRow[],
   votes: DbVoteRow[],
   hydratedMap: Map<string, HydratedPlace>,
   profileMap: Map<string, ProfileMeta>,
-  lastVisitMap: Map<string, string>,
   viewerId: string | null,
 ) {
   const votesByNomination = new Map<string, DbVoteRow[]>();
@@ -74,6 +59,14 @@ export function assembleRankedNominations(
         const place = hydratedMap.get(nom.place_id);
         if (!place) return null;
         const nomVotes = votesByNomination.get(nom.id) ?? [];
+        const voters: NominationVoter[] = nomVotes.map((v) => {
+          const meta = profileMap.get(v.user_id);
+          return {
+            userId: v.user_id,
+            name: meta?.name || "Thành viên",
+            avatarUrl: meta?.avatarUrl ?? null,
+          };
+        });
         return {
           id: nom.id,
           pollId: nom.poll_id,
@@ -86,9 +79,10 @@ export function assembleRankedNominations(
           place,
           voteCount: nomVotes.length,
           voterUserIds: nomVotes.map((v) => v.user_id),
-          voterNames: nomVotes.map((v) => profileMap.get(v.user_id)?.name || "Thành viên"),
+          voterNames: voters.map((v) => v.name),
+          voters,
           votedByMe: Boolean(viewerId && nomVotes.some((v) => v.user_id === viewerId)),
-          lastVisitedDate: lastVisitMap.get(nom.place_id) ?? null,
+          lastVisitedDate: null,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null),
@@ -99,7 +93,6 @@ export function assemblePollDetail(params: {
   pollRow: DbPollRow;
   nominations: DbNominationRow[];
   votes: DbVoteRow[];
-  visits: DbVisitRow[];
   hydratedMap: Map<string, HydratedPlace>;
   profileMap: Map<string, ProfileMeta>;
   photos: LunchPhoto[];
@@ -107,17 +100,14 @@ export function assemblePollDetail(params: {
   viewerId: string | null;
 }): PollDetail {
   const poll = mapPoll(params.pollRow);
-  const lastVisitMap = buildLastVisitMap(params.visits);
   const ranked = assembleRankedNominations(
     params.nominations,
     params.votes,
     params.hydratedMap,
     params.profileMap,
-    lastVisitMap,
     params.viewerId,
   );
 
-  const pollVisitRow = params.visits.find((v) => v.poll_id === poll.id);
   const winningNomination = poll.winningNominationId
     ? ranked.find((r) => r.id === poll.winningNominationId) ?? null
     : null;
@@ -130,7 +120,6 @@ export function assemblePollDetail(params: {
     nominations: ranked,
     uniqueVoterCount: new Set(params.votes.map((v) => v.user_id)).size,
     totalMemberCount: params.totalMemberCount,
-    visit: pollVisitRow ? mapVisit(pollVisitRow) : null,
     photos: params.photos,
     winningNomination,
     isReadOnly: effectiveStatus !== "open",
@@ -149,7 +138,6 @@ export async function buildPollDetailFromDb(
     { data: placesData },
     { data: nomsData },
     { data: votesData },
-    { data: visitsData },
     { data: photosData },
     { data: likesData, error: likesErr },
     { count: memberCount },
@@ -161,7 +149,6 @@ export async function buildPollDetailFromDb(
       .eq("poll_id", poll.id)
       .order("nomination_order", { ascending: true }),
     supabase.from("poll_votes").select("nomination_id, poll_id, user_id").eq("poll_id", poll.id),
-    supabase.from("place_visits").select("*").eq("group_id", poll.groupId),
     supabase
       .from("lunch_photos")
       .select("*")
@@ -206,7 +193,6 @@ export async function buildPollDetailFromDb(
     pollRow,
     nominations: nomRows,
     votes: voteRows,
-    visits: (visitsData ?? []) as DbVisitRow[],
     hydratedMap,
     profileMap,
     photos,
@@ -240,6 +226,7 @@ export async function getTodayPoll(
       isMember: false,
       isOwner: false,
       isAuthenticated: Boolean(userId),
+      viewerId: userId ?? null,
       isExpired: isRoomExpired(group.expiresAt),
       memberCount,
       pollDetail: null,
@@ -268,7 +255,6 @@ export async function getTodayPoll(
     { data: placesData },
     { data: nomsData },
     { data: votesData },
-    { data: visitsData },
   ] = await Promise.all([
     signGroupCover(rawGroup, groupRow.cover_storage_path),
     supabase
@@ -310,7 +296,6 @@ export async function getTodayPoll(
       .eq("group_id", groupId)
       .order("nomination_order", { ascending: true }),
     supabase.from("poll_votes").select("nomination_id, poll_id, user_id").eq("group_id", groupId),
-    supabase.from("place_visits").select("*").eq("group_id", groupId),
   ]);
 
   const rows = (pollsData ?? []) as DbPollRow[];
@@ -379,7 +364,6 @@ export async function getTodayPoll(
         pollRow,
         nominations: nomRows,
         votes: voteRows,
-        visits: (visitsData ?? []) as DbVisitRow[],
         hydratedMap,
         profileMap: allProfiles,
         photos: photos.filter((p) => p.pollId === pollRow.id),
@@ -409,6 +393,7 @@ export async function getTodayPoll(
     isMember: true,
     isOwner: role === "owner",
     isAuthenticated: Boolean(userId),
+    viewerId: userId ?? null,
     isExpired: isRoomExpired(group.expiresAt),
     memberCount: resolvedMemberCount,
     pollDetail,
@@ -443,51 +428,6 @@ async function loadPollDetailDirect(
     throw new AppError("POLL_NOT_FOUND", "Không tìm thấy phiên hoạt động này.", 404);
   }
   return buildPollDetailFromDb(ctx, supabase, data as DbPollRow, userId, role);
-}
-
-export async function getPollDetail(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-  pollId: string,
-): Promise<PollDetail> {
-  const { supabase, userId, role, isMember } = await ctx.getReadableGroupContext(groupId);
-  if (!isMember) {
-    throw new AppError("FORBIDDEN", "Bạn cần tham gia phòng để xem bình chọn và ảnh chi tiết.", 403);
-  }
-
-  const { data, error } = await supabase
-    .from("daily_polls")
-    .select("*")
-    .eq("id", pollId)
-    .eq("group_id", groupId)
-    .maybeSingle();
-
-  if (error) throw mapRpcError(error);
-  if (!data) {
-    throw new AppError("POLL_NOT_FOUND", "Không tìm thấy phiên hoạt động này.", 404);
-  }
-
-  const row = data as DbPollRow;
-  if (row.status === "open" && row.expires_at && isRoomExpired(row.expires_at)) {
-    await ctx.expireStalePolls(groupId);
-  }
-  return buildPollDetailFromDb(ctx, supabase, row, userId, role);
-}
-
-export async function openDailyPoll(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-): Promise<DailyPoll> {
-  const { role } = await ctx.requireMemberRole(groupId);
-  if (role !== "owner") {
-    throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được mở phiên mới.", 403);
-  }
-  const { data, error } = await ctx.callAuthenticatedRpc("rpc_open_daily_poll", {
-    p_group_id: groupId,
-  });
-  if (error) throw mapRpcError(error);
-  await invalidatePublicCaches({ lobby: true });
-  return mapPoll(data as DbPollRow);
 }
 
 export async function nominatePlace(
@@ -564,21 +504,5 @@ export async function finalizePoll(
 
   await invalidatePublicCaches({ lobby: true });
   return pollDetail;
-}
-
-export async function confirmVisit(
-  ctx: SupabaseRepoContext,
-  groupId: string,
-  pollId: string,
-): Promise<PlaceVisit> {
-  const { role } = await ctx.requireMemberRole(groupId);
-  if (role !== "owner") {
-    throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được xác nhận đã ghé.", 403);
-  }
-  const { data, error } = await ctx.callAuthenticatedRpc("rpc_confirm_visit", {
-    p_poll_id: pollId,
-  });
-  if (error) throw mapRpcError(error);
-  return mapVisit(data as DbVisitRow);
 }
 

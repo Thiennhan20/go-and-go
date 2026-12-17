@@ -1,9 +1,12 @@
 "use client";
 
-import { Ban, Check, Copy, Link2, RefreshCw, Share2 } from "lucide-react";
+import { Ban, Check, Copy, Link2, QrCode, RefreshCw, Share2 } from "lucide-react";
+import { useState } from "react";
+import { QrCodeModal } from "@/components/ui/QrCodeModal";
 
 interface InviteLinkSectionProps {
   inviteUrl: string | null;
+  roomName?: string;
   isOwner: boolean;
   copied: boolean;
   canNativeShare: boolean;
@@ -16,6 +19,7 @@ interface InviteLinkSectionProps {
 
 export function InviteLinkSection({
   inviteUrl,
+  roomName,
   isOwner,
   copied,
   canNativeShare,
@@ -25,6 +29,7 @@ export function InviteLinkSection({
   onRotateInvite,
   onRevokeInvite,
 }: InviteLinkSectionProps) {
+  const [qrOpen, setQrOpen] = useState(false);
   return (
     <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-3">
       <div className="flex items-center gap-2">
@@ -66,6 +71,15 @@ export function InviteLinkSection({
                 <span>Chia sẻ ngay</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              <span>Mã QR</span>
+            </button>
 
             {isOwner && (
               <>
@@ -110,6 +124,15 @@ export function InviteLinkSection({
             </button>
           )}
         </div>
+      )}
+
+      {inviteUrl && (
+        <QrCodeModal
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          url={inviteUrl}
+          roomName={roomName}
+        />
       )}
     </section>
   );

@@ -1,9 +1,11 @@
 "use client";
 
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Users, UtensilsCrossed } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ThemeControls } from "@/components/theme/ThemeControls";
+import { BrandMark } from "@/components/ui/BrandMark";
 import { trackEvent } from "@/lib/analytics/client";
 import type { InvitePreview, Profile } from "@/lib/domain/types";
 
@@ -25,7 +27,7 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
     try {
       if (profile && !profile.displayName.trim()) {
         if (!displayName.trim()) {
-          setError("Vui lòng nhập tên hiển thị trước khi vào nhóm.");
+          setError("Vui lòng nhập tên hiển thị trước khi vào phòng.");
           setJoining(false);
           return;
         }
@@ -44,9 +46,9 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
       const res = await fetch(`/api/invites/${encodeURIComponent(token)}`, {
         method: "POST",
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error?.message || "Không thể tham gia nhóm từ link này.");
+        setError(data.error?.message || "Không thể tham gia phòng từ link này.");
         setJoining(false);
         return;
       }
@@ -62,11 +64,12 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
   return (
     <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-10 text-[var(--ink-primary)]">
       <div className="mx-auto max-w-md space-y-6">
-        <div className="flex items-center justify-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-brick)] text-white">
-            <UtensilsCrossed className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="text-lg font-bold">Đi Đâu Đây</span>
+        <div className="flex items-center justify-between gap-2">
+          <Link href="/" className="flex items-center gap-2.5">
+            <BrandMark className="h-9 w-9" />
+            <span className="text-lg font-bold tracking-[-0.02em]">Đi Đâu Đây</span>
+          </Link>
+          <ThemeControls />
         </div>
 
         {preview.status !== "valid" ? (
@@ -86,11 +89,11 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
               </h1>
               <p className="text-sm text-[var(--ink-secondary)]">
                 {preview.status === "expired" &&
-                  `Link mời vào ${preview.groupName || "nhóm"} đã quá hạn sử dụng. Hãy nhắn chủ nhóm tạo link mời mới.`}
+                  `Link mời vào ${preview.groupName || "phòng"} đã quá hạn sử dụng. Hãy nhắn chủ phòng tạo link mời mới.`}
                 {preview.status === "revoked" &&
-                  `Chủ nhóm ${preview.groupName || ""} đã thu hồi link mời này. Hãy xin link mời mới để tham gia.`}
+                  `Chủ phòng ${preview.groupName || ""} đã thu hồi link mời này. Hãy xin link mời mới để tham gia.`}
                 {preview.status === "not_found" &&
-                  "Link mời này không đúng hoặc không còn tồn tại. Vui lòng kiểm tra lại tin nhắn từ nhóm."}
+                  "Link mời này không đúng hoặc không còn tồn tại. Vui lòng kiểm tra lại tin nhắn từ bạn bè."}
               </p>
             </div>
             <div className="pt-2">
@@ -120,13 +123,13 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
               <div className="space-y-3 pt-2">
                 <p className="text-center text-sm text-[var(--ink-secondary)]">
                   Đăng nhập hoặc đăng ký (xác nhận email để kích hoạt), hệ thống sẽ đưa bạn vào
-                  thẳng nhóm này.
+                  thẳng phòng này.
                 </p>
                 <Link
                   href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
                   className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
                 >
-                  <span>Đăng nhập để tham gia nhóm</span>
+                  <span>Đăng nhập để tham gia phòng</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
               </div>
@@ -135,7 +138,7 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
                 {!profile.displayName.trim() && (
                   <div>
                     <label htmlFor="invite-display-name" className="block text-sm font-semibold">
-                      Tên hiển thị của bạn trong nhóm
+                      Tên hiển thị của bạn trong phòng
                     </label>
                     <input
                       id="invite-display-name"

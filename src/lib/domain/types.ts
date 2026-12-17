@@ -40,7 +40,6 @@ export interface Group {
   meetingLat: number | null;
   meetingLng: number | null;
   meetingLabel: string | null;
-  searchRadiusM: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -87,17 +86,10 @@ export interface GroupPlace {
   createdAt: string;
 }
 
-export interface GoogleAttribution {
-  provider: string;
-  providerUri?: string;
-}
-
 export interface HydratedPlace extends GroupPlace {
   displayName: string;
   displayAddress: string | null;
   googleMapsUrl: string;
-  attributions?: GoogleAttribution[];
-  googleHydrated?: boolean;
 }
 
 export interface DailyPoll {
@@ -115,6 +107,12 @@ export interface DailyPoll {
   createdAt: string;
 }
 
+export interface NominationVoter {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+}
+
 export interface RankedNomination {
   id: string;
   pollId: string;
@@ -128,19 +126,10 @@ export interface RankedNomination {
   voteCount: number;
   voterUserIds: string[];
   voterNames: string[];
+  voters: NominationVoter[];
   votedByMe: boolean;
   lastVisitedDate: string | null;
   tieBreakReason: string | null;
-}
-
-export interface PlaceVisit {
-  id: string;
-  groupId: string;
-  placeId: string;
-  pollId: string;
-  visitedDate: string;
-  confirmedBy: string;
-  confirmedAt: string;
 }
 
 export interface LunchPhoto {
@@ -183,7 +172,6 @@ export interface PollDetail {
   nominations: RankedNomination[];
   uniqueVoterCount: number;
   totalMemberCount: number;
-  visit: PlaceVisit | null;
   photos: LunchPhoto[];
   winningNomination: RankedNomination | null;
   isReadOnly: boolean;
@@ -202,6 +190,7 @@ export interface TodayPollPayload {
   isMember: boolean;
   isOwner: boolean;
   isAuthenticated: boolean;
+  viewerId?: string | null;
   isExpired: boolean;
   memberCount: number;
   pollDetail: PollDetail | null;
@@ -213,33 +202,6 @@ export interface TodayPollPayload {
   commentsNextCursor?: string | null;
   commentsHasMore?: boolean;
   totalCommentCount?: number;
-}
-
-export interface PollHistoryItem {
-  poll: DailyPoll;
-  winningPlace: HydratedPlace | null;
-  visit: PlaceVisit | null;
-  totalVotes: number;
-  photoCount: number;
-  nominations: RankedNomination[];
-}
-
-export interface ExplorePlaceResult {
-  googlePlaceId: string;
-  name: string;
-  address: string | null;
-  category: PlaceCategory;
-  primaryTypeLabel: string;
-  lat: number;
-  lng: number;
-  attributions: GoogleAttribution[];
-}
-
-export interface PlacesSearchResponse {
-  status: "ok" | "unconfigured" | "quota_exceeded" | "rate_limited" | "error";
-  message?: string;
-  results: ExplorePlaceResult[];
-  source: "nearby" | "text" | "saved";
 }
 
 export interface GroupSummary {
@@ -262,8 +224,6 @@ export interface GroupOverviewPayload {
   memberCount: number;
   members: GroupMember[];
   activeInvite: GroupInvite | null;
-  history: PollHistoryItem[];
-  savedPlaces: HydratedPlace[];
 }
 
 export type GroupAccessPreview =

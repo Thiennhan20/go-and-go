@@ -2,7 +2,6 @@ import type {
   DailyPoll,
   Group,
   GroupPlace,
-  PlaceVisit,
   RoomVisibility,
 } from "../../domain/types";
 import { createPresignedR2Url } from "../../storage/r2";
@@ -24,7 +23,6 @@ export interface DbGroupRow {
   meeting_lat: number | null;
   meeting_lng: number | null;
   meeting_label: string | null;
-  search_radius_m: number;
   created_at: string;
   updated_at: string;
 }
@@ -64,16 +62,6 @@ export interface DbPollRow {
   finalized_by: string | null;
   finalized_at: string | null;
   created_at: string;
-}
-
-export interface DbVisitRow {
-  id: string;
-  group_id: string;
-  place_id: string;
-  poll_id: string;
-  visited_date: string;
-  confirmed_by: string;
-  confirmed_at: string;
 }
 
 export interface DbPhotoRow {
@@ -143,7 +131,6 @@ export function mapGroup(r: DbGroupRow, coverImageUrl: string | null = null): Gr
     meetingLat: r.meeting_lat,
     meetingLng: r.meeting_lng,
     meetingLabel: r.meeting_label,
-    searchRadiusM: r.search_radius_m,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -181,18 +168,6 @@ export function mapPoll(r: DbPollRow): DailyPoll {
     finalizedBy: r.finalized_by,
     finalizedAt: r.finalized_at,
     createdAt: r.created_at,
-  };
-}
-
-export function mapVisit(r: DbVisitRow): PlaceVisit {
-  return {
-    id: r.id,
-    groupId: r.group_id,
-    placeId: r.place_id,
-    pollId: r.poll_id,
-    visitedDate: r.visited_date,
-    confirmedBy: r.confirmed_by,
-    confirmedAt: r.confirmed_at,
   };
 }
 

@@ -1,7 +1,7 @@
 # Lộ trình nâng cấp & vận hành — Đi Đâu Đây (`thiennhan.cv`)
 
 > Ghi chú theo dõi tiến độ tích hợp hạ tầng cho **Đi Đâu Đây** (`d:\Cursor\go-and-go`).  
-> Cập nhật đối chiếu theo mã nguồn thực tế ngày: **13/12/2026**.
+> Cập nhật đối chiếu theo mã nguồn thực tế ngày: **17/12/2026**.
 
 ---
 
@@ -31,8 +31,8 @@
 ### 2.1. Upstash Redis (Rate limit toàn cầu + Cache) — ✅ ĐÃ XONG & CHẠY THẬT
 - *Kiểm tra code hiện tại:* Đã cài `@upstash/redis` ([src/lib/redis/client.ts](../src/lib/redis/client.ts), [src/lib/redis/app-cache.ts](../src/lib/redis/app-cache.ts)) và nâng cấp [src/lib/domain/rate-limit.ts](../src/lib/domain/rate-limit.ts) dùng Lua sliding window toàn cầu (tự fallback về RAM khi chưa gắn key).
 - [x] Cài `@upstash/redis` (`@upstash/redis/cloudflare` chạy chuẩn Node.js & Cloudflare Workers, timeout `1200ms`).
-- [x] Nâng cấp `checkSlidingRateLimit` dùng Upstash Redis cho toàn bộ 12 API route nhạy cảm (`/api/auth/*`, `/api/places/search`, bình luận, thả tim).
-- [x] Thêm cache Redis an toàn theo quyền riêng tư cho sảnh phòng ([listLobbyRooms](../src/lib/data/supabase/rooms.ts)), feed ảnh theo user ([listPublicPhotoFeed](../src/lib/data/supabase/rooms.ts)) và chi tiết Google Places ([getPlaceDetailsBatch](../src/lib/google/places-server.ts)), tự xóa/tăng version cache khi có thay đổi.
+- [x] Nâng cấp `checkSlidingRateLimit` dùng Upstash Redis cho toàn bộ các API route nhạy cảm (`/api/auth/*`, tạo/vào phòng, bình chọn, upload, bình luận, thả tim).
+- [x] Thêm cache Redis an toàn theo quyền riêng tư cho sảnh phòng ([listLobbyRooms](../src/lib/data/supabase/rooms.ts)), feed ảnh theo user ([listPublicPhotoFeed](../src/lib/data/supabase/rooms.ts)) và định vị Nominatim ([geocoding-server.ts](../src/lib/location/geocoding-server.ts)), tự xóa/tăng version cache khi có thay đổi.
 - [x] **Thao tác trên Upstash & Cloudflare:** Đã tạo Redis Database trên Upstash (`suitable-condor-199370.upstash.io`), nạp `UPSTASH_REDIS_REST_URL` (đồng bộ vào [wrangler.jsonc](../wrangler.jsonc)) + `UPSTASH_REDIS_REST_TOKEN` (Secret) trên Cloudflare Workers (`go-and-go`) và đã kiểm thử chạy thật trên `thiennhan.cv`.
 
 ### 2.2. UptimeRobot & PostHog (Giám sát & Đo lường hành vi) — ✅ ĐÃ XONG & CHẠY THẬT
@@ -44,28 +44,22 @@
 
 ---
 
-## Giai đoạn 3 — Khi cần tìm quán bản đồ & tối ưu chi phí R2
+## Giai đoạn 3 — Bản đồ OpenStreetMap & tối ưu chi phí R2
 
-**Trạng thái tổng quan:** Đang làm dở phần nền (`Places` có code nền cần gắn key + Redis cache; `Cron dọn ảnh R2` chưa làm)
+**Trạng thái tổng quan:** ✅ ĐÃ HOÀN THIỆN Giai đoạn 3 (`OpenStreetMap + Leaflet + Nominatim` miễn phí 100%, đã dọn code thừa và giữ nguyên chính sách lưu ảnh vĩnh viễn theo phòng trên R2).
 
-### 3.1. Bật Google Places (Kẹp giới hạn quota + Redis cache) — 🔧 ĐÃ CÓ CODE NỀN, CHƯA BẬT PRODUCTION
-- *Đã có trong code:*
-  - [src/lib/google/places-server.ts](../src/lib/google/places-server.ts): Đã giới hạn `SEARCH_FIELD_MASK` / `DETAILS_FIELD_MASK` tối giản để giảm cước Places API, có sẵn cache RAM 10 phút + cache Redis 30 phút (`cache:places:detail:v1:<placeId>`) cho `place details`, và phân loại lỗi `quota_exceeded`.
-  - [src/app/api/places/search/route.ts](../src/app/api/places/search/route.ts): Đã kẹp giới hạn `15` lượt/phút theo `userId` và `40` lượt/phút theo `groupId` (dùng Upstash Redis).
-- *Còn cần làm khi bật chính thức:*
-  - [ ] Tạo & giới hạn API Key (`GOOGLE_PLACES_API_KEY`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`) trên Google Cloud + **đặt trần quota cứng theo ngày (Daily Quota Cap)** trên Google Cloud Billing để tuyệt đối không phát sinh chi phí ngoài ý muốn.
-  - [ ] Nối **Upstash Redis cache** cho kết quả tìm kiếm Nearby/Text theo tọa độ làm tròn + bán kính + từ khóa (cache 15–60 phút) để hạn chế tối đa lượt gọi Google API.
+### 3.1. Bản đồ & định vị OpenStreetMap + Nominatim + QR mời phòng — ✅ ĐÃ HOÀN THIỆN
+- [x] Dùng **Leaflet + OpenStreetMap** kết hợp **Nominatim** ([geocoding-server.ts](../src/lib/location/geocoding-server.ts), có Upstash Redis cache 6h–24h + chuẩn hóa địa chỉ tiếng Việt [address-format.ts](../src/lib/domain/address-format.ts)) — miễn phí 100%, không cần API key trả phí.
+- [x] Gỡ bỏ toàn bộ code thừa Google Places / `/visited` / poll lịch sử cũ, bổ sung **Mã QR mời phòng** ([QrCodeModal.tsx](../src/components/ui/QrCodeModal.tsx)), **Realtime Presence** (`onlineCount`), avatar người bình chọn và bộ unit test (`npm test`).
 
-### 3.2. Cron dọn ảnh R2 cũ / ảnh mồ côi — ⏳ CHƯA LÀM
-- *Kiểm tra code hiện tại:* Đã có xóa ngay lập tức khi user đổi/xóa avatar hoặc xóa bài đăng (`deleteObjectFromR2` trong [src/lib/storage/r2.ts](../src/lib/storage/r2.ts)), nhưng **chưa có tác vụ tự động định kỳ** dọn ảnh của các phòng đã hết hạn 24h hoặc ảnh upload lỗi/mồ côi trên R2 (`posts/`, `thumbs/`, `covers/`).
-- [ ] Chốt chính sách giữ ảnh sau 24h (ví dụ: giữ 7 ngày / 30 ngày cho tab *Ảnh vui chơi* & lịch sử, hay xóa ngay sau N ngày).
-- [ ] Chọn 1 trong 2 cách triển khai:
-  - **Cách nhanh gọn (0 code):** Bật **R2 Object Lifecycle Rules** trên Cloudflare Dashboard tự động xóa object quá `N` ngày theo prefix (`posts/`, `thumbs/`, `covers/`).
-  - **Cách chủ động theo DB:** Bổ sung Cloudflare Cron Trigger (`[triggers] crons` trong [wrangler.jsonc](../wrangler.jsonc)) chạy định kỳ hàng ngày để xóa đúng ảnh thuộc các phòng đã quá hạn hoặc object mồ côi không có trong Postgres.
+### 3.2. Chính sách lưu & dọn ảnh trên Cloudflare R2 — ✅ ĐÃ CHỐT (GIỮ ẢNH VĨNH VIỄN)
+- [x] **Giữ ảnh kỷ niệm vĩnh viễn theo phòng (không bật R2 Lifecycle Rule 30 ngày):** phòng hết hạn 24h vẫn còn bản ghi trong Postgres để xem ở tab **Ảnh vui chơi** (`/feed`) và **Phòng của tôi** (`/my-rooms`), nên giữ object trên R2 giúp không bị vỡ ảnh cũ.
+- [x] **Tự động xóa R2 ngay khi người dùng thao tác:** đổi/gỡ avatar ([auth.ts](../src/lib/data/supabase/auth.ts)), xóa bài đăng ([social-photos.ts](../src/lib/data/supabase/social-photos.ts)), chủ phòng xóa phòng ([rooms.ts](../src/lib/data/supabase/rooms.ts)), hoặc rollback khi upload/lỗi DB đều đã gọi `deleteObjectFromR2`.
+- [ ] **Về lâu dài (tùy chọn khi dung lượng bucket tiệm cận 8–10 GB):** viết script rà soát và xóa file mồ côi trên R2 không còn bản ghi tham chiếu trong Postgres để tối ưu hạn mức 10 GB miễn phí.
 
 ---
 
-## Nhật ký quá trình các công đoạn đã hoàn thành (13/12/2026)
+## Nhật ký quá trình các công đoạn đã hoàn thành (17/12/2026)
 
 | Công đoạn | Commit Git | Kết quả triển khai & kiểm thử thực tế | Trạng thái |
 | :--- | :--- | :--- | :--- |
@@ -75,4 +69,5 @@
 | **1.2. Cloudflare Turnstile (chống spam mail)** | `40f4aa8`, `202b637` | Chặn bot ở 4 API gửi mail (`/api/auth/register`, `forgot-password`, `resend-verification`, `request-otp`); giao diện `interaction-only` ẩn gọn 0px khi qua kiểm tra ngầm. Đã test API thật (`400 CAPTCHA_REQUIRED` / `CAPTCHA_FAILED`). | ✅ Đã deploy & test |
 | **2.1. Upstash Redis (Rate limit + Cache)** | `d6b9987` | Lua sliding window toàn cầu cho 12 API nhạy cảm + cache an toàn cho `listLobbyRooms`, `listPublicPhotoFeed` và `place details` + đồng bộ `UPSTASH_REDIS_REST_URL` trong [wrangler.jsonc](../wrangler.jsonc). `/api/rooms` giảm từ `503–2718ms` xuống `101–154ms` khi hit cache. | ✅ Đã deploy & test |
 | **2.2. `/api/health` (UptimeRobot) & PostHog** | `76b3a70` | Endpoint `GET/HEAD /api/health` trả `200 OK` (`app`, `supabase`, `redis` đều `"ok"`), đã bật monitor ping 5 phút trên UptimeRobot; PostHog nạp bất đồng bộ, che token mời & query nhạy cảm, nhận đủ `phc_...` key & host US trên `thiennhan.cv`. | ✅ Đã xong |
+| **3.1. Dọn code thừa + QR + Presence + Unit Tests** | `17/12/2026` | Gỡ 6 file API/Google Places thừa, dọn `searchRadiusM` & `PlaceVisit`, nâng UX `Quản lý` / `/invite` / `/onboarding`, thêm `QrCodeModal` (`uqr`), Realtime Presence (`onlineCount`), avatar người bình chọn, unit test `node:test` và chốt giữ ảnh R2 vĩnh viễn. | ✅ Đã hoàn thiện |
 

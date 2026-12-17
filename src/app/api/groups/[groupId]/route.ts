@@ -13,7 +13,6 @@ const updateGroupSchema = z.object({
   meetingLat: z.number().min(-90).max(90).nullable().optional(),
   meetingLng: z.number().min(-180).max(180).nullable().optional(),
   meetingLabel: z.string().trim().max(160).nullable().optional(),
-  searchRadiusM: z.number().int().min(200).max(10000).optional(),
   roomPassword: z
     .string()
     .trim()

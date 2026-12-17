@@ -13,6 +13,7 @@ export interface RankableNominationInput {
   voteCount: number;
   voterUserIds: string[];
   voterNames: string[];
+  voters: RankedNomination["voters"];
   votedByMe: boolean;
   lastVisitedDate: string | null;
 }

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { SelectMenu } from "@/components/ui/SelectMenu";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { getCategoryLabel } from "@/lib/domain/places-categories";
 import { computeRankingLeader } from "@/lib/domain/ranking";
 import type { Group, PollDetail } from "@/lib/domain/types";
@@ -310,10 +311,38 @@ export function RoomPollSection({
                         )}
                       </div>
 
-                      {nom.voterNames.length > 0 && (
-                        <p className="text-xs text-[var(--ink-secondary)]">
-                          Đã chọn: {nom.voterNames.join(", ")}
-                        </p>
+                      {nom.voters && nom.voters.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <div className="flex -space-x-2 overflow-hidden">
+                            {nom.voters.slice(0, 5).map((voter) => (
+                              <span
+                                key={voter.userId}
+                                title={voter.name}
+                                className="inline-flex rounded-full ring-2 ring-[var(--bg-paper)]"
+                              >
+                                <UserAvatar
+                                  name={voter.name}
+                                  avatarUrl={voter.avatarUrl}
+                                  size="sm"
+                                />
+                              </span>
+                            ))}
+                            {nom.voters.length > 5 && (
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-paper)] bg-[var(--bg-subtle)] text-[10px] font-bold text-[var(--ink-secondary)] ring-2 ring-[var(--bg-paper)]">
+                                +{nom.voters.length - 5}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-xs text-[var(--ink-secondary)] truncate">
+                            {nom.voterNames.join(", ")}
+                          </span>
+                        </div>
+                      ) : (
+                        nom.voterNames.length > 0 && (
+                          <p className="text-xs text-[var(--ink-secondary)]">
+                            Đã chọn: {nom.voterNames.join(", ")}
+                          </p>
+                        )
                       )}
                     </div>
 

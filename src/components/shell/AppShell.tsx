@@ -4,7 +4,7 @@ import {
   ArrowLeft,
   Camera,
   ChevronDown,
-  Users,
+  Settings2,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -89,8 +89,8 @@ export function AppShell({
     },
     {
       href: `/groups/${groupId}/group`,
-      label: "Thành viên",
-      icon: Users,
+      label: "Quản lý",
+      icon: Settings2,
       active: pathname.includes(`/groups/${groupId}/group`),
     },
   ];

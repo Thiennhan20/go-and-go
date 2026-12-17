@@ -7,9 +7,10 @@ import type { TodayPollPayload } from "@/lib/domain/types";
 interface RoomHeroCardProps {
   data: TodayPollPayload;
   totalPhotoCount?: number;
+  onlineCount?: number;
 }
 
-export function RoomHeroCard({ data, totalPhotoCount }: RoomHeroCardProps) {
+export function RoomHeroCard({ data, totalPhotoCount, onlineCount = 0 }: RoomHeroCardProps) {
   const displayPhotoCount = totalPhotoCount ?? data.totalPhotoCount ?? data.photos.length;
 
   return (
@@ -47,11 +48,20 @@ export function RoomHeroCard({ data, totalPhotoCount }: RoomHeroCardProps) {
             )}
           </div>
 
-          <div className="flex items-center gap-3 text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--ink-muted)] tabular-nums">
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] px-3 py-1.5">
               <Users className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
               {data.memberCount} thành viên
             </span>
+            {data.isMember && onlineCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--status-finalized-soft)] px-3 py-1.5 text-[var(--status-finalized)]">
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-current opacity-60" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-current" />
+                </span>
+                {onlineCount} đang xem
+              </span>
+            )}
             {data.isMember && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] px-3 py-1.5">
                 <Camera className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />

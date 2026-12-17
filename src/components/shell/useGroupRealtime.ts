@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const REALTIME_DEBOUNCE_MS = 450;
@@ -11,15 +11,29 @@ export function useGroupRealtime(
   groupId: string,
   onRefresh: () => void,
   enabled = true,
-) {
+  viewerId: string | null = null,
+): { onlineCount: number } {
   const onRefreshRef = useRef(onRefresh);
+  const anonKeyRef = useRef<string | null>(null);
+  const [onlineCount, setOnlineCount] = useState(0);
 
   useEffect(() => {
     onRefreshRef.current = onRefresh;
   }, [onRefresh]);
 
   useEffect(() => {
-    if (!groupId || !enabled) return;
+    if (!groupId || !enabled) {
+      setOnlineCount(0);
+      return;
+    }
+
+    if (!anonKeyRef.current) {
+      anonKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `anon-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const presenceKey = viewerId || anonKeyRef.current;
 
     let active = true;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -99,7 +113,14 @@ export function useGroupRealtime(
     void syncRealtimeAuth(true);
 
     const channel = supabase
-      .channel(`group-live-${groupId}`)
+      .channel(`group-live-${groupId}`, {
+        config: { presence: { key: presenceKey } },
+      })
+      .on("presence", { event: "sync" }, () => {
+        if (!active) return;
+        const state = channel.presenceState();
+        setOnlineCount(Object.keys(state).length);
+      })
       .on(
         "postgres_changes",
         {
@@ -126,16 +147,6 @@ export function useGroupRealtime(
           event: "*",
           schema: "public",
           table: "poll_votes",
-          filter: `group_id=eq.${groupId}`,
-        },
-        scheduleDebouncedRefresh,
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "place_visits",
           filter: `group_id=eq.${groupId}`,
         },
         scheduleDebouncedRefresh,
@@ -180,14 +191,21 @@ export function useGroupRealtime(
         },
         scheduleDebouncedRefresh,
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED" && active) {
+          void channel.track({ onlineAt: new Date().toISOString() });
+        }
+      });
 
     return () => {
       active = false;
+      setOnlineCount(0);
       if (refreshTimer) clearTimeout(refreshTimer);
       supabase.removeChannel(channel);
       window.removeEventListener("go-and-go:reconnect", handleReconnect);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [groupId, enabled]);
+  }, [groupId, enabled, viewerId]);
+
+  return { onlineCount };
 }

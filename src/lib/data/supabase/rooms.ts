@@ -860,8 +860,6 @@ export async function getGroupOverview(
     memberCount: isMember ? members.length : nonMemberCount,
     members,
     activeInvite,
-    history: [],
-    savedPlaces: [],
   };
 }
 
@@ -895,7 +893,6 @@ export async function updateGroup(
   if (input.meetingLat !== undefined) patch.meeting_lat = input.meetingLat;
   if (input.meetingLng !== undefined) patch.meeting_lng = input.meetingLng;
   if (input.meetingLabel !== undefined) patch.meeting_label = input.meetingLabel?.trim() || null;
-  if (input.searchRadiusM !== undefined) patch.search_radius_m = input.searchRadiusM;
 
   if (newPasswordHash) {
     const { error: pwErr } = await ctx.callAuthenticatedRpc("rpc_set_group_password", {

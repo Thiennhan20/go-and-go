@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowRight, PlusCircle, Users, UtensilsCrossed } from "lucide-react";
+import { ArrowRight, PlusCircle, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
+import { ThemeControls } from "@/components/theme/ThemeControls";
+import { BrandMark } from "@/components/ui/BrandMark";
 import type { GroupSummary, Profile } from "@/lib/domain/types";
 
 interface OnboardingClientProps {
@@ -39,7 +41,7 @@ export function OnboardingClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ displayName: displayName.trim() }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error?.message || "Không thể lưu tên.");
         return;
@@ -50,6 +52,8 @@ export function OnboardingClient({
         return;
       }
       router.refresh();
+    } catch {
+      setError("Mất kết nối. Vui lòng thử lại.");
     } finally {
       setSavingName(false);
     }
@@ -83,14 +87,15 @@ export function OnboardingClient({
   return (
     <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-8 text-[var(--ink-primary)]">
       <div className="mx-auto max-w-xl space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
+          <Link href="/" className="flex items-center gap-2.5">
+            <BrandMark className="h-9 w-9" />
+            <span className="text-base font-bold tracking-[-0.02em]">Đi Đâu Đây</span>
+          </Link>
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-brick)] text-white">
-              <UtensilsCrossed className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <span className="text-base font-bold">Đi Đâu Đây</span>
+            <span className="hidden sm:inline text-xs text-[var(--ink-muted)]">{profile.email}</span>
+            <ThemeControls />
           </div>
-          <span className="text-xs text-[var(--ink-muted)]">{profile.email}</span>
         </div>
 
         <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
@@ -143,7 +148,7 @@ export function OnboardingClient({
                     <div className="font-semibold">{item.group.name}</div>
                     <div className="text-xs text-[var(--ink-muted)]">
                       {item.memberCount} thành viên ·{" "}
-                      {item.role === "owner" ? "Chủ nhóm" : "Thành viên"}
+                      {item.role === "owner" ? "Chủ phòng" : "Thành viên"}
                     </div>
                   </div>
                   <ArrowRight className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
@@ -184,7 +189,7 @@ export function OnboardingClient({
                 <h2>Tham gia bằng link mời</h2>
               </div>
               <p className="text-xs text-[var(--ink-secondary)]">
-                Dán link mời bạn bè gửi qua Zalo hoặc nhập mã mời để vào nhóm ngay.
+                Dán link mời bạn bè gửi qua Zalo hoặc nhập mã mời để vào phòng ngay.
               </p>
               <div>
                 <label

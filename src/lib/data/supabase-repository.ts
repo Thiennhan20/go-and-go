@@ -85,10 +85,6 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.listMyGroupsPage(this.ctx, options);
   }
 
-  verifyPlacesAccess(groupId: string) {
-    return this.ctx.verifyPlacesAccess(groupId);
-  }
-
   readonly getGroupAccessPreview = cache((groupId: string) =>
     this.ctx.getGroupAccessPreview(groupId),
   );
@@ -121,23 +117,11 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.removeMember(this.ctx, groupId, targetUserId);
   }
 
-  listGroupPlaces(groupId: string) {
-    return placeOps.listGroupPlaces(this.ctx, groupId);
-  }
-
   createOrGetPlace(groupId: string, input: Parameters<DataRepository["createOrGetPlace"]>[1]) {
     return placeOps.createOrGetPlace(this.ctx, groupId, input);
   }
 
   readonly getTodayPoll = cache((groupId: string) => pollOps.getTodayPoll(this.ctx, groupId));
-
-  getPollDetail(groupId: string, pollId: string) {
-    return pollOps.getPollDetail(this.ctx, groupId, pollId);
-  }
-
-  openDailyPoll(groupId: string) {
-    return pollOps.openDailyPoll(this.ctx, groupId);
-  }
 
   nominatePlace(
     groupId: string,
@@ -153,10 +137,6 @@ export class SupabaseRepository implements DataRepository {
 
   finalizePoll(groupId: string, pollId: string, manualNominationId?: string | null) {
     return pollOps.finalizePoll(this.ctx, groupId, pollId, manualNominationId);
-  }
-
-  confirmVisit(groupId: string, pollId: string) {
-    return pollOps.confirmVisit(this.ctx, groupId, pollId);
   }
 
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions) {

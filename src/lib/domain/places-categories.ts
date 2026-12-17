@@ -3,34 +3,28 @@ import type { PlaceCategory } from "./types";
 export interface CategoryMeta {
   id: PlaceCategory;
   label: string;
-  googleIncludedTypes: string[];
 }
 
 export const PLACE_CATEGORIES: Record<PlaceCategory, CategoryMeta> = {
   restaurant: {
     id: "restaurant",
     label: "Quán ăn",
-    googleIncludedTypes: ["restaurant", "meal_delivery"],
   },
   cafe: {
     id: "cafe",
     label: "Cà phê",
-    googleIncludedTypes: ["cafe", "coffee_shop", "bakery"],
   },
   takeaway: {
     id: "takeaway",
     label: "Đồ mang đi",
-    googleIncludedTypes: ["meal_takeaway", "fast_food_restaurant", "sandwich_shop"],
   },
   convenience: {
     id: "convenience",
     label: "Cửa hàng tiện lợi",
-    googleIncludedTypes: ["convenience_store", "supermarket"],
   },
   other: {
     id: "other",
     label: "Khác",
-    googleIncludedTypes: ["restaurant"],
   },
 };
 
@@ -48,26 +42,6 @@ export const ALL_PLACE_CATEGORIES: CategoryMeta[] = [
 
 export function getCategoryLabel(category: PlaceCategory): string {
   return PLACE_CATEGORIES[category]?.label ?? "Quán ăn";
-}
-
-export function inferCategoryFromGoogleTypes(
-  primaryType?: string,
-  types?: string[],
-): PlaceCategory {
-  const all = [primaryType, ...(types ?? [])].filter(Boolean) as string[];
-  if (all.some((t) => t === "convenience_store" || t === "supermarket")) {
-    return "convenience";
-  }
-  if (all.some((t) => t === "meal_takeaway" || t === "fast_food_restaurant" || t === "sandwich_shop")) {
-    return "takeaway";
-  }
-  if (all.some((t) => t === "cafe" || t === "coffee_shop" || t === "bakery")) {
-    return "cafe";
-  }
-  if (all.some((t) => t.includes("restaurant") || t === "food" || t === "meal_delivery")) {
-    return "restaurant";
-  }
-  return "restaurant";
 }
 
 export function buildGoogleMapsPlaceUrl(params: {

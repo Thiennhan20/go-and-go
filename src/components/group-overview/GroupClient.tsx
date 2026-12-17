@@ -476,6 +476,7 @@ export function GroupClient({
         <>
           <InviteLinkSection
             inviteUrl={inviteUrl}
+            roomName={overview.group.name}
             isOwner={isOwner}
             copied={copied}
             canNativeShare={canNativeShare}
@@ -600,8 +601,7 @@ export function GroupClient({
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-lg font-bold">Tham gia phòng để xem danh sách thành viên</h2>
             <p className="text-sm text-[var(--ink-secondary)]">
-              Danh sách thành viên, link mời và lịch sử hoạt động chỉ hiển thị sau khi bạn tham gia
-              phòng.
+              Danh sách thành viên và link mời chỉ hiển thị sau khi bạn tham gia phòng.
             </p>
           </div>
           {!remaining.expired && overview.group.visibility === "public" && (

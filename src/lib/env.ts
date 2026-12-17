@@ -29,14 +29,6 @@ export function isR2Configured(): boolean {
   return getR2Config() !== null;
 }
 
-export function hasGooglePlacesKey(): boolean {
-  return Boolean(process.env.GOOGLE_PLACES_API_KEY?.trim());
-}
-
-export function getGoogleMapsPublicKey(): string {
-  return process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() || "";
-}
-
 export function getSiteUrl(): string {
   return process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000";
 }
