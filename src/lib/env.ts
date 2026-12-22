@@ -43,6 +43,73 @@ export function getAdminUserIds(): Set<string> {
   return parseAdminUserIds(process.env.ADMIN_USER_IDS);
 }
 
+export type GeminiApiProvider = "aistudio" | "vertex";
+
+export interface GeminiConfig {
+  apiKey: string;
+  provider: GeminiApiProvider;
+  textModel: string;
+  imageModel: string;
+}
+
+export function getGeminiConfig(): GeminiConfig | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  if (!apiKey) return null;
+
+  const providerRaw = process.env.GEMINI_API_PROVIDER?.trim().toLowerCase();
+  const provider: GeminiApiProvider = providerRaw === "vertex" ? "vertex" : "aistudio";
+
+  const textModel =
+    process.env.GEMINI_TEXT_MODEL?.trim() ||
+    (provider === "vertex" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite");
+  const imageModel =
+    process.env.GEMINI_IMAGE_MODEL?.trim() || "gemini-nano-banana-3";
+
+  return { apiKey, provider, textModel, imageModel };
+}
+
+export function isGeminiConfigured(): boolean {
+  return getGeminiConfig() !== null;
+}
+
+export function getCronSecret(): string {
+  return process.env.CRON_SECRET?.trim() || "";
+}
+
+export type SeasonalImageProvider = "auto" | "cloudflare" | "gemini" | "none";
+
+export function getSeasonalImageProvider(): SeasonalImageProvider {
+  const raw = process.env.SEASONAL_IMAGE_PROVIDER?.trim().toLowerCase();
+  if (raw === "cloudflare" || raw === "gemini" || raw === "none") {
+    return raw;
+  }
+  return "auto";
+}
+
+export interface CloudflareAiConfig {
+  accountId: string;
+  apiToken: string;
+  imageModel: string;
+}
+
+export function getCloudflareAiConfig(): CloudflareAiConfig | null {
+  const accountId =
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || process.env.R2_ACCOUNT_ID?.trim() || "";
+  const apiToken =
+    process.env.CLOUDFLARE_AI_TOKEN?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || "";
+  const imageModel =
+    process.env.CLOUDFLARE_AI_IMAGE_MODEL?.trim() || "@cf/black-forest-labs/flux-1-schnell";
+
+  if (!accountId || !apiToken) {
+    return null;
+  }
+  return { accountId, apiToken, imageModel };
+}
+
+export function getCloudflareAiImageModel(): string {
+  return process.env.CLOUDFLARE_AI_IMAGE_MODEL?.trim() || "@cf/black-forest-labs/flux-1-schnell";
+}
+
 export interface GoogleOAuthConfig {
   clientId: string;
   clientSecret: string;

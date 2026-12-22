@@ -186,6 +186,34 @@ export default async function AdminOverviewPage() {
                 Bật ({stats.health.allowlistCount} UUID trong env)
               </dd>
             </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5">
+              <dt className="flex items-center gap-2 font-medium text-[var(--ink-secondary)]">
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                Hiệu ứng mùa lễ & AI
+              </dt>
+              <dd className="text-right text-xs font-semibold">
+                <span
+                  className={
+                    !stats.health.seasonal.globalEnabled
+                      ? "text-[var(--status-warning)]"
+                      : stats.health.seasonal.activeEventName
+                        ? "text-[var(--status-finalized)]"
+                        : "text-[var(--ink-secondary)]"
+                  }
+                >
+                  {!stats.health.seasonal.globalEnabled
+                    ? "Đang tắt toàn web"
+                    : stats.health.seasonal.activeEventName
+                      ? stats.health.seasonal.activeEventName
+                      : "Tắt (ngày thường)"}
+                </span>
+                <span className="block font-normal text-[var(--ink-muted)]">
+                  Gemini: {stats.health.seasonal.geminiConfigured ? "OK" : "Thiếu"} · Flux:{" "}
+                  {stats.health.seasonal.cloudflareAiConfigured ? "OK" : "Thiếu"}
+                </span>
+              </dd>
+            </div>
           </dl>
         </section>
 

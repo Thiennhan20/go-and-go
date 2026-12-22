@@ -1,5 +1,6 @@
 import type { Group, PaginatedResult, Profile, PublicPhotoFeedItem } from "../domain/types";
 import type { ProfileMeta } from "../data/supabase/mappers";
+import type { ActiveSeasonalPayload } from "../seasonal/schema";
 import {
   redisBumpNamespaceVersion,
   redisDeleteKeys,
@@ -17,6 +18,9 @@ const FEED_VERSION_KEY = "cache:feed:ver:v1";
 const FEED_CACHE_TTL_SECONDS = 300;
 
 const PROFILE_CACHE_TTL_SECONDS = 300;
+
+const SEASONAL_ACTIVE_CACHE_KEY = "cache:seasonal:active:v1";
+const SEASONAL_ACTIVE_CACHE_TTL_SECONDS = 900;
 
 export interface CachedLobbyStats {
   memberCount: number;
@@ -134,5 +138,24 @@ export async function invalidatePublicCaches(options: {
   if (tasks.length > 0) {
     await Promise.all(tasks);
   }
+}
+
+export async function getCachedActiveSeasonal(): Promise<ActiveSeasonalPayload | null> {
+  return redisGetJson<ActiveSeasonalPayload>(SEASONAL_ACTIVE_CACHE_KEY);
+}
+
+export async function setCachedActiveSeasonal(
+  payload: ActiveSeasonalPayload,
+  ttlSeconds: number = SEASONAL_ACTIVE_CACHE_TTL_SECONDS,
+): Promise<void> {
+  await redisSetJson(
+    SEASONAL_ACTIVE_CACHE_KEY,
+    payload,
+    Math.max(5, Math.floor(ttlSeconds)),
+  );
+}
+
+export async function invalidateActiveSeasonalCache(): Promise<void> {
+  await redisDeleteKeys(SEASONAL_ACTIVE_CACHE_KEY);
 }
 

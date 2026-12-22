@@ -1,28 +1,81 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
-  THEME_STORAGE_KEY,
-  type ColorMode,
-  type SeasonThemeId,
-} from "@/lib/theme/seasonal";
+  isCachedSeasonalPayloadFresh,
+  type ActiveSeasonalPayload,
+} from "@/lib/seasonal/schema";
+import { THEME_STORAGE_KEY, type ColorMode } from "@/lib/theme/seasonal";
+import { SeasonalOverlay } from "./SeasonalOverlay";
 
 interface ThemeContextValue {
   mode: ColorMode;
   toggleMode: () => void;
   mounted: boolean;
+  seasonal: ActiveSeasonalPayload | null;
+  seasonalResolved: boolean;
+  refreshSeasonal: (options?: { force?: boolean }) => Promise<void>;
+  hydrateSeasonalFromServer: (payload: ActiveSeasonalPayload) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function resolveThemeColorMeta(mode: ColorMode, season: SeasonThemeId): string {
-  if (season === "christmas") {
-    return mode === "dark" ? "#11161C" : "#F7F5F0";
+const SEASONAL_CACHE_STORAGE_KEY = "go-and-go-seasonal-cache:v1";
+const SEASONAL_CLIENT_CACHE_MAX_AGE_MS = 10 * 60_000;
+
+function readClientSeasonalCache():
+  | { hit: true; payload: ActiveSeasonalPayload }
+  | { hit: false } {
+  try {
+    const raw = localStorage.getItem(SEASONAL_CACHE_STORAGE_KEY);
+    if (!raw) return { hit: false };
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      payload?: ActiveSeasonalPayload;
+    };
+    if (
+      !parsed ||
+      typeof parsed.savedAt !== "number" ||
+      !parsed.payload ||
+      typeof parsed.payload !== "object"
+    ) {
+      return { hit: false };
+    }
+    if (Date.now() - parsed.savedAt >= SEASONAL_CLIENT_CACHE_MAX_AGE_MS) {
+      return { hit: false };
+    }
+    if (!isCachedSeasonalPayloadFresh(parsed.payload, new Date())) {
+      return { hit: false };
+    }
+    return { hit: true, payload: parsed.payload };
+  } catch {
+    return { hit: false };
   }
+}
+
+function writeClientSeasonalCache(payload: ActiveSeasonalPayload): void {
+  try {
+    localStorage.setItem(
+      SEASONAL_CACHE_STORAGE_KEY,
+      JSON.stringify({ savedAt: Date.now(), payload }),
+    );
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function normalizeActiveSeasonal(
+  payload: ActiveSeasonalPayload | null | undefined,
+): ActiveSeasonalPayload | null {
+  return payload?.active && payload.config ? payload : null;
+}
+
+function resolveThemeColorMeta(mode: ColorMode): string {
   return mode === "dark" ? "#171311" : "#FAF6EE";
 }
 
-function applyDomTheme(mode: ColorMode, season: SeasonThemeId) {
+function applyDomTheme(mode: ColorMode) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.dataset.theme = mode;
@@ -30,19 +83,48 @@ function applyDomTheme(mode: ColorMode, season: SeasonThemeId) {
 
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", resolveThemeColorMeta(mode, season));
+    meta.setAttribute("content", resolveThemeColorMeta(mode));
   }
 }
 
 export function ThemeProvider({
-  initialSeason,
   children,
 }: {
-  initialSeason: SeasonThemeId;
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const isAdminRoute = Boolean(
+    pathname && (pathname === "/admin" || pathname.startsWith("/admin/")),
+  );
   const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<ColorMode>("light");
+  const [seasonal, setSeasonal] = useState<ActiveSeasonalPayload | null>(null);
+  const [seasonalResolved, setSeasonalResolved] = useState(false);
+  const serverHydratedRef = useRef(false);
+
+  const hydrateSeasonalFromServer = useCallback((payload: ActiveSeasonalPayload) => {
+    serverHydratedRef.current = true;
+    setSeasonal(normalizeActiveSeasonal(payload));
+    setSeasonalResolved(true);
+    writeClientSeasonalCache(payload);
+  }, []);
+
+  const refreshSeasonal = useCallback(async (options?: { force?: boolean }) => {
+    try {
+      const res = await fetch(
+        "/api/seasonal/active",
+        options?.force ? { cache: "no-store" } : undefined,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as ActiveSeasonalPayload;
+      if (!options?.force && serverHydratedRef.current) return;
+      setSeasonal(normalizeActiveSeasonal(data));
+      setSeasonalResolved(true);
+      writeClientSeasonalCache(data);
+    } catch {
+      // Giữ trạng thái sạch mặc định nếu lỗi mạng
+    }
+  }, []);
 
   useEffect(() => {
     let initialMode: ColorMode = "light";
@@ -62,12 +144,27 @@ export function ThemeProvider({
 
     setMode(initialMode);
     setMounted(true);
-  }, []);
+
+    if (!serverHydratedRef.current) {
+      const cached = readClientSeasonalCache();
+      if (cached.hit) {
+        setSeasonal(normalizeActiveSeasonal(cached.payload));
+        setSeasonalResolved(true);
+      }
+      void refreshSeasonal({ force: false });
+    }
+
+    const handleSeasonalUpdated = () => {
+      void refreshSeasonal({ force: true });
+    };
+    window.addEventListener("go-and-go:seasonal-updated", handleSeasonalUpdated);
+    return () => window.removeEventListener("go-and-go:seasonal-updated", handleSeasonalUpdated);
+  }, [refreshSeasonal]);
 
   useEffect(() => {
     if (!mounted) return;
-    applyDomTheme(mode, initialSeason);
-  }, [mounted, mode, initialSeason]);
+    applyDomTheme(mode);
+  }, [mounted, mode]);
 
   const toggleMode = useCallback(() => {
     setMode((prev) => {
@@ -87,11 +184,52 @@ export function ThemeProvider({
         mode,
         toggleMode,
         mounted,
+        seasonal,
+        seasonalResolved,
+        refreshSeasonal,
+        hydrateSeasonalFromServer,
       }}
     >
+      {!isAdminRoute && (
+        <SeasonalOverlay
+          config={seasonal?.active ? seasonal.config : null}
+          seed={seasonal?.revisionId ?? seasonal?.eventId ?? "seasonal"}
+          mode={mode}
+        />
+      )}
       {children}
     </ThemeContext.Provider>
   );
+}
+
+function serializeSeasonalKey(payload: ActiveSeasonalPayload): string {
+  return [
+    payload.active ? "1" : "0",
+    payload.eventId ?? "",
+    payload.revisionId ?? "",
+    payload.bannerUrl ?? "",
+    payload.isPinned ? "1" : "0",
+  ].join("|");
+}
+
+export function SeasonalHydrator({
+  initialSeasonal,
+}: {
+  initialSeasonal: ActiveSeasonalPayload | null | undefined;
+}) {
+  const ctx = useContext(ThemeContext);
+  const hydrateSeasonalFromServer = ctx?.hydrateSeasonalFromServer;
+  const prevKeyRef = useRef<string | null>(null);
+  const nextKey = initialSeasonal ? serializeSeasonalKey(initialSeasonal) : null;
+
+  useEffect(() => {
+    if (!initialSeasonal || !hydrateSeasonalFromServer || nextKey === null) return;
+    if (prevKeyRef.current === nextKey) return;
+    prevKeyRef.current = nextKey;
+    hydrateSeasonalFromServer(initialSeasonal);
+  }, [initialSeasonal, nextKey, hydrateSeasonalFromServer]);
+
+  return null;
 }
 
 export function useTheme(): ThemeContextValue {
@@ -101,4 +239,3 @@ export function useTheme(): ThemeContextValue {
   }
   return ctx;
 }
-

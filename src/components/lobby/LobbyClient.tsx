@@ -8,6 +8,8 @@ import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
 import { PrivateRoomPasswordModal } from "@/components/rooms/PrivateRoomPasswordModal";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
 import { LobbyCardsSkeleton } from "@/components/shell/Skeletons";
+import { SeasonalBanner } from "@/components/theme/SeasonalBanner";
+import { SeasonalHydrator } from "@/components/theme/ThemeProvider";
 import { trackEvent } from "@/lib/analytics/client";
 import { mergeUniqueById } from "@/lib/client/pagination";
 import {
@@ -20,6 +22,7 @@ import type {
   LobbyRoomCard as LobbyRoomCardData,
   RoomVisibility,
 } from "@/lib/domain/types";
+import type { ActiveSeasonalPayload } from "@/lib/seasonal/schema";
 import { LobbyFilters } from "./LobbyFilters";
 import { LobbyRoomCard } from "./LobbyRoomCard";
 
@@ -28,6 +31,7 @@ interface LobbyClientProps {
   initialNextCursor: string | null;
   initialHasMore: boolean;
   serviceReady: boolean;
+  initialSeasonal?: ActiveSeasonalPayload | null;
 }
 
 const DEFAULT_FILTER_SIG = JSON.stringify({
@@ -58,6 +62,7 @@ export function LobbyClient({
   initialNextCursor,
   initialHasMore,
   serviceReady,
+  initialSeasonal,
 }: LobbyClientProps) {
   const router = useRouter();
   const { profile, setProfile } = useMainProfile();
@@ -318,7 +323,10 @@ export function LobbyClient({
 
   return (
     <>
+      <SeasonalHydrator initialSeasonal={initialSeasonal} />
       <div className="space-y-5">
+        <SeasonalBanner initialSeasonal={initialSeasonal} />
+
         {!serviceReady && (
           <div
             role="status"

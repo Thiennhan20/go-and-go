@@ -5,13 +5,45 @@ import { hardenAuthCookieOptions, SUPABASE_AUTH_COOKIE_RE } from "@/lib/supabase
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-function applySecurityHeaders(response: NextResponse, pathname: string): NextResponse {
+function buildReportOnlyCsp(): string {
+  const scriptSrc =
+    process.env.NODE_ENV !== "production"
+      ? "'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com"
+      : "'self' 'unsafe-inline' https://challenges.cloudflare.com";
+
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://*.r2.cloudflarestorage.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
+    "font-src 'self' data:",
+    "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.r2.cloudflarestorage.com https://us.i.posthog.com https://us-assets.i.posthog.com https://eu.i.posthog.com https://eu-assets.i.posthog.com https://challenges.cloudflare.com",
+    "frame-src 'self' https://challenges.cloudflare.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+function applySecurityHeaders(
+  response: NextResponse,
+  pathname: string,
+  request: NextRequest,
+): NextResponse {
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   response.headers.set("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()");
+  response.headers.set("Content-Security-Policy-Report-Only", buildReportOnlyCsp());
 
-  if (pathname.startsWith("/api/auth/")) {
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  if (request.nextUrl.protocol === "https:" || forwardedProto === "https") {
+    response.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+
+  if (pathname.startsWith("/api/auth/") || pathname.startsWith("/api/cron/")) {
     response.headers.set("Cache-Control", "no-store, max-age=0");
     response.headers.set("Pragma", "no-cache");
   } else if (
@@ -153,19 +185,19 @@ export async function middleware(request: NextRequest) {
         },
         { status: 403 },
       );
-      return applySecurityHeaders(forbidden, pathname);
+      return applySecurityHeaders(forbidden, pathname, request);
     }
   }
 
   // Các /api/* tự xác thực qua getUser() và có quyền ghi cookie trực tiếp -> bỏ qua lần gọi trùng ở middleware
   if (pathname.startsWith("/api/") || !needsMiddlewareTokenRefresh(request)) {
-    return applySecurityHeaders(NextResponse.next(), pathname);
+    return applySecurityHeaders(NextResponse.next(), pathname, request);
   }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anonKey) {
-    return applySecurityHeaders(NextResponse.next(), pathname);
+    return applySecurityHeaders(NextResponse.next(), pathname, request);
   }
 
   let response = NextResponse.next({
@@ -190,7 +222,7 @@ export async function middleware(request: NextRequest) {
   });
 
   await supabase.auth.getUser();
-  return applySecurityHeaders(response, pathname);
+  return applySecurityHeaders(response, pathname, request);
 }
 
 export const config = {

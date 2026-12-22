@@ -89,6 +89,18 @@ export function buildCoverObjectKey(groupId: string): string {
   return `covers/${groupId}/cover_${Date.now()}.jpg`;
 }
 
+/**
+ * Quy ước đặt tên ảnh banner mùa lễ sinh bởi Gemini trên R2:
+ *   seasonal/<eventId>/banner_<revisionId>.<ext>
+ */
+export function buildSeasonalBannerObjectKey(
+  eventId: string,
+  revisionId: string,
+  ext: "jpg" | "png" | "webp" = "jpg",
+): string {
+  return `seasonal/${eventId}/banner_${revisionId}.${ext}`;
+}
+
 export async function uploadBufferToR2(
   objectKey: string,
   buffer: Buffer,
@@ -100,7 +112,6 @@ export async function uploadBufferToR2(
   const headers = {
     "Content-Type": contentType,
     "Cache-Control": "private, max-age=3600",
-    "Content-Length": String(buffer.byteLength),
   };
 
   const signed = await client.sign(url, {
@@ -109,9 +120,14 @@ export async function uploadBufferToR2(
     body: bodyBytes,
   });
 
+  // Để runtime Fetch tự tính Content-Length cho body Uint8Array, tránh bị ghép thành "N, N"
+  // khiến dispatcher undici của wrangler báo lỗi UND_ERR_INVALID_ARG.
+  const uploadHeaders = new Headers(signed.headers);
+  uploadHeaders.delete("content-length");
+
   const res = await fetch(signed.url, {
     method: "PUT",
-    headers: signed.headers,
+    headers: uploadHeaders,
     body: bodyBytes,
     cache: "no-store",
   });

@@ -137,3 +137,21 @@ export async function redisBumpNamespaceVersion(versionKey: string): Promise<voi
   }
 }
 
+/**
+ * Khóa phân tán ngắn hạn (NX + EX) tránh chạy trùng Cron hoặc thao tác sinh AI.
+ * Nếu chưa cấu hình Redis thì trả true để không chặn luồng chính.
+ */
+export async function redisAcquireLock(key: string, ttlSeconds: number): Promise<boolean> {
+  const redis = getRedisClient();
+  if (!redis) return true;
+  try {
+    const result = await redis.set(key, "1", {
+      nx: true,
+      ex: Math.max(5, Math.floor(ttlSeconds)),
+    });
+    return result === "OK";
+  } catch {
+    return true;
+  }
+}
+

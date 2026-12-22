@@ -21,22 +21,47 @@ function formatVietnamDateTime(iso: string): string {
   }
 }
 
+const ACTION_FILTER_OPTIONS = [
+  { value: "all", label: "Tất cả hành động" },
+  { value: "room.delete", label: "Xóa phòng (room.delete)" },
+  { value: "seasonal.event.generate", label: "Tạo hiệu ứng AI (seasonal.event.generate)" },
+  { value: "seasonal.chat.refine", label: "Chat sửa hiệu ứng (seasonal.chat.refine)" },
+  { value: "seasonal.banner.upload", label: "Tải ảnh banner (seasonal.banner.upload)" },
+  { value: "seasonal.settings.update", label: "Đổi cài đặt mùa lễ (seasonal.settings.update)" },
+  { value: "seasonal.event.create", label: "Thêm dịp lễ (seasonal.event.create)" },
+  { value: "seasonal.event.update", label: "Sửa dịp lễ (seasonal.event.update)" },
+  { value: "seasonal.event.delete", label: "Xóa dịp lễ (seasonal.event.delete)" },
+  { value: "seasonal.revision.activate", label: "Khôi phục phiên bản (seasonal.revision.activate)" },
+  { value: "seasonal.prepare.run", label: "Chạy lịch chuẩn bị (seasonal.prepare.run)" },
+] as const;
+
 export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
   const [items, setItems] = useState<AdminAuditLogItem[]>(initialPage.items);
   const [nextCursor, setNextCursor] = useState<string | null>(initialPage.nextCursor);
   const [hasMore, setHasMore] = useState<boolean>(initialPage.hasMore);
+  const [actionFilter, setActionFilter] = useState<string>("all");
+  const [loadingFilter, setLoadingFilter] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleLoadMore() {
-    if (!hasMore || !nextCursor || loadingMore) return;
-    setLoadingMore(true);
+  async function fetchAuditLogs(opts: {
+    action: string;
+    cursor?: string | null;
+    append?: boolean;
+  }) {
+    if (opts.append) {
+      setLoadingMore(true);
+    } else {
+      setLoadingFilter(true);
+    }
     setError(null);
     try {
-      const res = await fetch(
-        `/api/admin/audit?cursor=${encodeURIComponent(nextCursor)}&limit=25`,
-        { cache: "no-store" },
-      );
+      const sp = new URLSearchParams();
+      sp.set("limit", "25");
+      if (opts.action && opts.action !== "all") sp.set("action", opts.action);
+      if (opts.cursor) sp.set("cursor", opts.cursor);
+
+      const res = await fetch(`/api/admin/audit?${sp.toString()}`, { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminAuditLogItem>
       > & { error?: { message?: string } };
@@ -45,26 +70,55 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
         return;
       }
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setItems((prev) => [...prev, ...incoming]);
+      setItems((prev) => (opts.append ? [...prev, ...incoming] : incoming));
       setNextCursor(data.nextCursor ?? null);
       setHasMore(Boolean(data.hasMore));
     } catch {
       setError("Mất kết nối khi tải nhật ký.");
     } finally {
+      setLoadingFilter(false);
       setLoadingMore(false);
     }
   }
 
+  function handleActionFilterChange(nextAction: string) {
+    setActionFilter(nextAction);
+    void fetchAuditLogs({ action: nextAction });
+  }
+
+  async function handleLoadMore() {
+    if (!hasMore || !nextCursor || loadingMore || loadingFilter) return;
+    await fetchAuditLogs({ action: actionFilter, cursor: nextCursor, append: true });
+  }
+
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-1">
-        <div className="flex items-center gap-2">
-          <ClipboardList className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
-          <h1 className="text-xl font-bold tracking-[-0.02em]">Nhật ký quản trị</h1>
+      <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ClipboardList className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
+            <h1 className="text-xl font-bold tracking-[-0.02em]">Nhật ký quản trị</h1>
+          </div>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Ghi nhận tự động mọi thao tác quản trị (chỉ thêm mới, không chỉnh sửa từ phía ứng dụng).
+          </p>
         </div>
-        <p className="text-xs text-[var(--ink-secondary)]">
-          Ghi nhận tự động mọi thao tác quản trị (chỉ thêm mới, không chỉnh sửa từ phía ứng dụng).
-        </p>
+
+        <label className="flex shrink-0 flex-col gap-1 text-xs font-semibold text-[var(--ink-secondary)]">
+          <span>Lọc hành động</span>
+          <select
+            value={actionFilter}
+            disabled={loadingFilter}
+            onChange={(e) => handleActionFilterChange(e.target.value)}
+            className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-primary)]"
+          >
+            {ACTION_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {error && (
@@ -76,7 +130,11 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
         </div>
       )}
 
-      {items.length === 0 ? (
+      {loadingFilter ? (
+        <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
+          Đang lọc nhật ký…
+        </div>
+      ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
           Chưa có bản ghi nhật ký nào.
         </div>

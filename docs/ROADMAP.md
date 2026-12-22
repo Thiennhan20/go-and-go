@@ -1,7 +1,7 @@
 # Lộ trình nâng cấp & vận hành — Đi Đâu Đây (`thiennhan.cv`)
 
 > Ghi chú theo dõi tiến độ tích hợp hạ tầng cho **Đi Đâu Đây** (`d:\Cursor\go-and-go`).  
-> Cập nhật đối chiếu theo mã nguồn thực tế ngày: **17/12/2026**.
+> Cập nhật đối chiếu theo mã nguồn thực tế ngày: **21/12/2026**.
 
 ---
 
@@ -59,7 +59,24 @@
 
 ---
 
-## Nhật ký quá trình các công đoạn đã hoàn thành (17/12/2026)
+## Giai đoạn 4 — Khu vực quản trị Dual-Key & Hiệu ứng mùa lễ AI
+
+**Trạng thái tổng quan:** Đã hoàn thiện trong mã nguồn (`4.1` đã deploy live; `4.2` đang hoàn thiện cục bộ trước khi nạp secret & push Production)
+
+### 4.1. Admin Console bảo vệ 2 lớp (Dual-Key) — ✅ ĐÃ DEPLOY LIVE
+- [x] Bảng `public.admin_users`, nhật ký bất biến `public.admin_audit_logs`, trigger bảo vệ cột `public.profiles` ([0015_admin_security_and_profiles_hardening.sql](../supabase/migrations/0015_admin_security_and_profiles_hardening.sql)).
+- [x] Xác thực kép `ADMIN_USER_IDS` + `admin_users` ([admin-allowlist.ts](../src/lib/security/admin-allowlist.ts), [admin-auth.ts](../src/lib/security/admin-auth.ts)), che hoàn toàn trang `/admin` (trả `404` & ẩn metadata khi chưa xác thực).
+- [x] Trang Tổng quan (`/admin`), Quản lý phòng (`/admin/rooms`), Nhật ký (`/admin/audit` có bộ lọc hành động) và bộ unit test `tests/admin-security.test.mjs`.
+
+### 4.2. Seasonal AI Studio (Gemini + Cloudflare Workers AI Flux) — 🧪 ĐANG TEST LOCAL
+- [x] Bảng `seasonal_settings`, `seasonal_events`, `seasonal_revisions`, `seasonal_chat_messages` khóa RLS `service_role` + seed sẵn 14 dịp lễ Việt Nam & Quốc tế 2026–2028 ([0016_seasonal_ai_studio.sql](../supabase/migrations/0016_seasonal_ai_studio.sql)).
+- [x] Tạo hiệu ứng vector SVG an toàn (zero `dangerouslySetInnerHTML`) & chat chỉnh sửa tiếng Việt bằng Gemini (`gemini-3.5-flash-lite`), tạo ảnh banner miễn phí bằng Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) qua binding `AI` + upload banner thủ công lên R2.
+- [x] Tự động chuyển mùa theo `00:00` giờ Việt Nam, tắt hẳn giữa các dịp lễ, GitHub Actions Cron hằng ngày ([seasonal-cron.yml](../.github/workflows/seasonal-cron.yml)) có `CRON_SECRET` timing-safe + rate limit theo IP, cache Redis TTL động và fallback khi ảnh lỗi.
+- [ ] **Checklist trước khi push Production:** đổi mới `GEMINI_API_KEY` (nếu cần), nạp `GEMINI_API_KEY` & `CRON_SECRET` lên Cloudflare Workers Secrets, nạp `CRON_SECRET` lên GitHub Actions Secrets.
+
+---
+
+## Nhật ký quá trình các công đoạn đã hoàn thành (17/12/2026 – 21/12/2026)
 
 | Công đoạn | Commit Git | Kết quả triển khai & kiểm thử thực tế | Trạng thái |
 | :--- | :--- | :--- | :--- |
@@ -69,5 +86,7 @@
 | **1.2. Cloudflare Turnstile (chống spam mail)** | `40f4aa8`, `202b637` | Chặn bot ở 4 API gửi mail (`/api/auth/register`, `forgot-password`, `resend-verification`, `request-otp`); giao diện `interaction-only` ẩn gọn 0px khi qua kiểm tra ngầm. Đã test API thật (`400 CAPTCHA_REQUIRED` / `CAPTCHA_FAILED`). | ✅ Đã deploy & test |
 | **2.1. Upstash Redis (Rate limit + Cache)** | `d6b9987` | Lua sliding window toàn cầu cho 12 API nhạy cảm + cache an toàn cho `listLobbyRooms`, `listPublicPhotoFeed` và `place details` + đồng bộ `UPSTASH_REDIS_REST_URL` trong [wrangler.jsonc](../wrangler.jsonc). `/api/rooms` giảm từ `503–2718ms` xuống `101–154ms` khi hit cache. | ✅ Đã deploy & test |
 | **2.2. `/api/health` (UptimeRobot) & PostHog** | `76b3a70` | Endpoint `GET/HEAD /api/health` trả `200 OK` (`app`, `supabase`, `redis` đều `"ok"`), đã bật monitor ping 5 phút trên UptimeRobot; PostHog nạp bất đồng bộ, che token mời & query nhạy cảm, nhận đủ `phc_...` key & host US trên `thiennhan.cv`. | ✅ Đã xong |
-| **3.1. Dọn code thừa + QR + Presence + Unit Tests** | `17/12/2026` | Gỡ 6 file API/Google Places thừa, dọn `searchRadiusM` & `PlaceVisit`, nâng UX `Quản lý` / `/invite` / `/onboarding`, thêm `QrCodeModal` (`uqr`), Realtime Presence (`onlineCount`), avatar người bình chọn, unit test `node:test` và chốt giữ ảnh R2 vĩnh viễn. | ✅ Đã hoàn thiện |
+| **3.1. Dọn code thừa + QR + Presence + Unit Tests** | `add3464` | Gỡ 6 file API/Google Places thừa, dọn `searchRadiusM` & `PlaceVisit`, nâng UX `Quản lý` / `/invite` / `/onboarding`, thêm `QrCodeModal` (`uqr`), Realtime Presence (`onlineCount`), avatar người bình chọn, unit test `node:test` và chốt giữ ảnh R2 vĩnh viễn. | ✅ Đã deploy |
+| **4.1. Admin Console Dual-Key + Audit Logs** | `043450d`, `63af04c` | Thêm `/admin`, `/admin/rooms`, `/admin/audit`, bảo vệ 2 lớp (`ADMIN_USER_IDS` + `admin_users`), trigger khóa cột `profiles`, test bảo mật. | ✅ Đã deploy |
+| **4.2. Seasonal AI Studio (Gemini + Flux)** | *(chưa commit)* | Thêm `/admin/seasonal`, lịch 14 dịp lễ 2026–2028, chat Gemini chỉnh hiệu ứng vector, tạo banner AI miễn phí bằng Cloudflare Flux, upload banner tay, sửa lỗi `Content-Length` R2, siết Cron + cache TTL động + dọn CSS cũ. | 🧪 Đang test local |
 

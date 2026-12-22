@@ -1,3 +1,5 @@
+import { isCloudflareAiAvailable } from "@/lib/ai/cloudflare-ai";
+import { getActiveSeasonalPayload } from "@/lib/data/seasonal";
 import { AppError } from "@/lib/data/repository";
 import {
   buildKeysetCursorFilter,
@@ -8,7 +10,7 @@ import {
 } from "@/lib/domain/pagination";
 import { isRoomExpired } from "@/lib/domain/room-expiry";
 import type { PaginatedResult, RoomVisibility } from "@/lib/domain/types";
-import { getAdminUserIds, isR2Configured } from "@/lib/env";
+import { getAdminUserIds, isGeminiConfigured, isR2Configured } from "@/lib/env";
 import { invalidatePublicCaches } from "@/lib/redis/app-cache";
 import { getRedisClient } from "@/lib/redis/client";
 import {
@@ -61,6 +63,12 @@ export interface AdminDashboardStats {
     storage: "ok" | "unconfigured";
     dualKeyEnabled: boolean;
     allowlistCount: number;
+    seasonal: {
+      geminiConfigured: boolean;
+      cloudflareAiConfigured: boolean;
+      activeEventName: string | null;
+      globalEnabled: boolean;
+    };
   };
   adminDirectory: AdminDirectoryEntry[];
   recentAuditLogs: AdminAuditLogItem[];
@@ -122,6 +130,7 @@ export async function getAdminDashboardStats(
     adminRowsRes,
     recentLogsRes,
     redisStatus,
+    seasonalStatus,
   ] = await Promise.all([
     adminClient.from("profiles").select("id", { count: "exact", head: true }),
     adminClient.from("groups").select("id", { count: "exact", head: true }),
@@ -150,6 +159,29 @@ export async function getAdminDashboardStats(
       } catch {
         return "degraded";
       }
+    })(),
+    (async () => {
+      const [cloudflareAiConfigured, settingsRes, activePayload] = await Promise.all([
+        isCloudflareAiAvailable().catch(() => false),
+        adminClient
+          .from("seasonal_settings")
+          .select("global_enabled")
+          .eq("id", 1)
+          .maybeSingle()
+          .then(
+            (res) => res,
+            () => ({ data: null }),
+          ),
+        getActiveSeasonalPayload().catch(() => null),
+      ]);
+      const globalEnabled =
+        (settingsRes.data as { global_enabled?: boolean } | null)?.global_enabled ?? true;
+      return {
+        geminiConfigured: isGeminiConfigured(),
+        cloudflareAiConfigured,
+        activeEventName: activePayload?.active ? activePayload.name : null,
+        globalEnabled,
+      };
     })(),
   ]);
 
@@ -193,6 +225,7 @@ export async function getAdminDashboardStats(
       storage: isR2Configured() ? "ok" : "unconfigured",
       dualKeyEnabled: allowlist.size > 0,
       allowlistCount: allowlist.size,
+      seasonal: seasonalStatus,
     },
     adminDirectory: rawAdmins.map((a) => {
       const profile = profileById.get(a.user_id);

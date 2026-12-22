@@ -2,10 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
 import { PostHogProvider } from "@/components/analytics/PostHogProvider";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
-import { SeasonalOverlay } from "@/components/theme/SeasonalOverlay";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { getPostHogPublicConfig } from "@/lib/env";
-import { resolveScheduledSeason } from "@/lib/theme/seasonal";
 import "./globals.css";
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -81,14 +79,12 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const initialSeason = resolveScheduledSeason();
   const posthogConfig = getPostHogPublicConfig();
 
   return (
     <html
       lang="vi"
       className={beVietnamPro.variable}
-      data-season={initialSeason}
       suppressHydrationWarning
     >
       <head>
@@ -99,8 +95,7 @@ export default function RootLayout({
           initialKey={posthogConfig?.key || ""}
           initialHost={posthogConfig?.host || ""}
         />
-        <ThemeProvider initialSeason={initialSeason}>
-          <SeasonalOverlay season={initialSeason} />
+        <ThemeProvider>
           <OfflineBanner />
           {children}
         </ThemeProvider>

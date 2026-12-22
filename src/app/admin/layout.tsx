@@ -5,13 +5,25 @@ import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Quản trị hệ thống",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const admin = await getVerifiedAdminSession();
+  if (!admin) {
+    return {
+      title: "Không tìm thấy trang",
+      robots: {
+        index: false,
+        follow: false,
+      },
+    };
+  }
+  return {
+    title: "Quản trị hệ thống",
+    robots: {
+      index: false,
+      follow: false,
+    },
+  };
+}
 
 export default async function AdminLayout({
   children,

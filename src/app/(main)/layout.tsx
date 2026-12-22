@@ -1,13 +1,23 @@
 import { Suspense } from "react";
 import { MainProfileHydrator } from "@/components/shell/MainProfileContext";
 import { MainShell } from "@/components/shell/MainShell";
+import { SeasonalHydrator } from "@/components/theme/ThemeProvider";
 import { getPageRepository } from "@/lib/data";
+import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 
 async function MainProfileSync() {
-  const profile = await getPageRepository()
-    .getCurrentProfile()
-    .catch(() => null);
-  return <MainProfileHydrator initialProfile={profile} />;
+  const [profile, seasonal] = await Promise.all([
+    getPageRepository()
+      .getCurrentProfile()
+      .catch(() => null),
+    getRequestActiveSeasonalPayload(),
+  ]);
+  return (
+    <>
+      <MainProfileHydrator initialProfile={profile} />
+      <SeasonalHydrator initialSeasonal={seasonal} />
+    </>
+  );
 }
 
 export default function MainLayout({
