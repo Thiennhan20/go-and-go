@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
+import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getClientIp, parseOptionalFloat } from "@/lib/security/http";
@@ -22,6 +24,9 @@ export async function POST(
   context: { params: Promise<{ groupId: string; pollId: string }> },
 ) {
   try {
+    const adminSession = await getVerifiedAdminSession();
+    await assertPhotoUploadsAllowed(Boolean(adminSession));
+
     const { groupId, pollId } = await context.params;
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`photo:upload:${ip}:${groupId}`, 30, 5 * 60_000);

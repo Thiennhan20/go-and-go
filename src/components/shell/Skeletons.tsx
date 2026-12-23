@@ -50,8 +50,7 @@ export function LobbyPageFallback() {
               Phòng chờ ăn uống &amp; vui chơi
             </h1>
             <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-              Xem tự do mọi phòng đang mở trong 24 giờ không cần đăng nhập. Muốn tham gia, tạo phòng
-              hoặc đăng ảnh check-in kèm định vị thì xác minh nhanh qua email.
+              Mở phòng hẹn 24h, bình chọn địa điểm và chia sẻ ảnh cùng bạn bè.
             </p>
           </div>
           <span className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white">
@@ -62,7 +61,7 @@ export function LobbyPageFallback() {
 
         <div className="mt-4 space-y-3 border-t border-[var(--border-paper)] pt-4" aria-hidden="true">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="relative flex flex-1 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-11 pl-10 pr-3.5 text-sm text-[var(--ink-muted)]">
+            <div className="relative flex flex-1 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-11 pl-10 pr-3.5 text-base text-[var(--ink-muted)] sm:text-sm">
               <Search
                 className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[var(--ink-muted)]"
                 aria-hidden="true"

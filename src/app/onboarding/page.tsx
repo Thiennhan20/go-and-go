@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { OnboardingClient } from "@/components/onboarding/OnboardingClient";
+import { GlobalNoticeBanner } from "@/components/shell/GlobalNoticeBanner";
+import { MaintenanceScreen } from "@/components/shell/MaintenanceScreen";
 import { getPageRepository } from "@/lib/data";
+import { getMaintenanceGateState } from "@/lib/data/app-settings";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +20,11 @@ export default async function OnboardingPage({
 }: {
   searchParams: Promise<{ next?: string | string[] }>;
 }) {
+  const { blocked, isAdminBypass, settings } = await getMaintenanceGateState();
+  if (blocked) {
+    return <MaintenanceScreen message={settings.maintenanceMessage} />;
+  }
+
   const resolvedParams = await searchParams;
   const nextPath = resolveOnboardingNextPath(resolvedParams.next);
   const repo = getPageRepository();
@@ -30,11 +38,21 @@ export default async function OnboardingPage({
   }
   const groupsPage = await repo.listMyGroupsPage({ limit: 12 });
   return (
-    <OnboardingClient
-      profile={profile}
-      existingGroups={groupsPage.items}
-      nextPath={nextPath}
-    />
+    <>
+      {isAdminBypass && (
+        <GlobalNoticeBanner
+          text="Chế độ bảo trì đang bật — chỉ quản trị viên thấy nội dung này."
+          tone="warning"
+          dismissible={false}
+          adminHref="/admin/system"
+        />
+      )}
+      <OnboardingClient
+        profile={profile}
+        existingGroups={groupsPage.items}
+        nextPath={nextPath}
+      />
+    </>
   );
 }
 

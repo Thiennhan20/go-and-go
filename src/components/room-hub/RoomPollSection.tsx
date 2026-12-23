@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Loader2,
   MapPin,
   Plus,
   Sparkles,
@@ -46,6 +47,7 @@ export function RoomPollSection({
   const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false);
   const [manualWinnerId, setManualWinnerId] = useState("");
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const nominations = pollDetail?.nominations ?? [];
   const isFinalized =
@@ -95,8 +97,11 @@ export function RoomPollSection({
       }
     }
     if (ok) {
+      setCopyError(null);
       setCopiedSummary(true);
       setTimeout(() => setCopiedSummary(false), 2500);
+    } else {
+      setCopyError("Không thể sao chép tự động. Vui lòng thử lại.");
     }
   }
 
@@ -139,7 +144,7 @@ export function RoomPollSection({
               href={win.place.googleMapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--status-finalized)] px-4 text-xs font-semibold text-white hover:opacity-95"
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)]"
             >
               <span>Mở Google Maps</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -163,11 +168,16 @@ export function RoomPollSection({
               )}
             </button>
           </div>
+          {copyError && (
+            <p role="alert" className="text-xs text-[var(--status-danger)]">
+              {copyError}
+            </p>
+          )}
         </div>
 
         {nominations.length > 0 && (
-          <details className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-5 py-3.5">
-            <summary className="cursor-pointer text-sm font-semibold text-[var(--ink-primary)]">
+          <details className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-5 py-3">
+            <summary className="min-h-10 flex cursor-pointer items-center text-sm font-semibold text-[var(--ink-primary)]">
               Xem kết quả bình chọn ({pollDetail.uniqueVoterCount}/{pollDetail.totalMemberCount}{" "}
               người đã chọn)
             </summary>
@@ -278,7 +288,7 @@ export function RoomPollSection({
                         <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] px-1.5 text-xs font-bold tabular-nums text-[var(--ink-secondary)]">
                           #{idx + 1}
                         </span>
-                        <h3 className="text-base font-bold text-[var(--ink-primary)]">
+                        <h3 className="break-words text-base font-bold text-[var(--ink-primary)]">
                           {nom.place.displayName}
                         </h3>
                         <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
@@ -333,7 +343,7 @@ export function RoomPollSection({
                               </span>
                             )}
                           </div>
-                          <span className="text-xs text-[var(--ink-secondary)] truncate">
+                          <span className="min-w-0 flex-1 truncate text-xs text-[var(--ink-secondary)]">
                             {nom.voterNames.join(", ")}
                           </span>
                         </div>
@@ -367,11 +377,15 @@ export function RoomPollSection({
                           onClick={() => onToggleVote(nom.id, nom.votedByMe)}
                           className={`inline-flex min-h-10 min-w-[132px] items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors ${
                             nom.votedByMe
-                              ? "bg-[var(--accent-brick)] text-white hover:bg-[var(--accent-brick-hover)]"
+                              ? "bg-[var(--accent-brick-solid)] text-white hover:bg-[var(--accent-brick-solid-hover)]"
                               : "border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
                           } disabled:opacity-70`}
                         >
-                          {nom.votedByMe && <Check className="h-4 w-4" aria-hidden="true" />}
+                          {isPending ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            nom.votedByMe && <Check className="h-4 w-4" aria-hidden="true" />
+                          )}
                           <span>{nom.votedByMe ? "Đã chọn" : "Chọn chỗ này"}</span>
                         </button>
                       )}
@@ -400,7 +414,7 @@ export function RoomPollSection({
                     <button
                       type="button"
                       onClick={() => setConfirmFinalizeOpen(true)}
-                      className="min-h-10 shrink-0 rounded-xl bg-[var(--status-finalized)] px-4 text-xs font-semibold text-white hover:opacity-95"
+                      className="min-h-10 shrink-0 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)]"
                     >
                       Chốt địa điểm dẫn đầu
                     </button>
@@ -413,7 +427,7 @@ export function RoomPollSection({
                           setConfirmFinalizeOpen(false);
                           onFinalize();
                         }}
-                        className="min-h-10 rounded-xl bg-[var(--status-finalized)] px-4 text-xs font-semibold text-white disabled:opacity-60"
+                        className="min-h-10 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)] disabled:opacity-60"
                       >
                         {busyAction === "finalize" ? "Đang chốt..." : "Xác nhận chốt"}
                       </button>
@@ -453,7 +467,7 @@ export function RoomPollSection({
                       type="button"
                       disabled={busyAction === "finalize" || !effectiveManualId}
                       onClick={() => onFinalize(effectiveManualId)}
-                      className="min-h-10 shrink-0 rounded-xl bg-[var(--status-finalized)] px-4 text-xs font-semibold text-white disabled:opacity-60"
+                      className="min-h-10 shrink-0 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)] disabled:opacity-60"
                     >
                       {busyAction === "finalize" ? "Đang chốt..." : "Chốt thủ công"}
                     </button>
@@ -479,7 +493,7 @@ export function RoomPollSection({
             <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Địa điểm buổi hẹn</span>
           </div>
-          <p className="text-base font-bold text-[var(--ink-primary)]">
+          <p className="break-words text-base font-bold text-[var(--ink-primary)]">
             {group.meetingLabel || "Chủ phòng chưa đặt tên địa điểm cụ thể"}
           </p>
         </div>
@@ -490,7 +504,7 @@ export function RoomPollSection({
               href={googleMapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-finalized)] px-4 text-xs font-semibold text-white hover:opacity-95"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)]"
             >
               <span>Mở Google Maps</span>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

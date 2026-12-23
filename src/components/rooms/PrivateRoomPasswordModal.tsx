@@ -3,7 +3,7 @@
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, LogIn, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { RoomBadges } from "@/components/ui/RoomBadges";
@@ -19,6 +19,7 @@ interface PrivateRoomUnlockFormProps {
   onUnlocked: () => void;
   onCancel?: () => void;
   submitLabel?: string;
+  autoFocus?: boolean;
 }
 
 export function PrivateRoomUnlockForm({
@@ -27,6 +28,7 @@ export function PrivateRoomUnlockForm({
   onUnlocked,
   onCancel,
   submitLabel = "Mở khóa & vào phòng",
+  autoFocus = false,
 }: PrivateRoomUnlockFormProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -99,17 +101,21 @@ export function PrivateRoomUnlockForm({
             type={showPassword ? "text" : "password"}
             required
             maxLength={ROOM_PASSWORD_MAX_LENGTH}
-            autoFocus
+            autoFocus={autoFocus}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (error) setError(null);
+            }}
             placeholder="Nhập mật khẩu do chủ phòng đặt"
-            className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-11 pl-3.5 text-base sm:text-sm"
+            className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-12 pl-3.5 text-base sm:text-sm"
           />
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
             aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-            className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+            aria-pressed={showPassword}
+            className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
           >
             {showPassword ? (
               <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -142,7 +148,7 @@ export function PrivateRoomUnlockForm({
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
         >
           <KeyRound className="h-4 w-4" aria-hidden="true" />
           <span>{submitting ? "Đang mở khóa..." : submitLabel}</span>
@@ -165,20 +171,11 @@ export function PrivateRoomPasswordModal({
 }: PrivateRoomPasswordModalProps) {
   useBodyScrollLock(Boolean(room));
 
-  useEffect(() => {
-    if (!room) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [room, onClose]);
-
   if (!room) return null;
 
   return (
-    <ModalFrame titleId="unlock-private-room-title">
-      <header className="modal-header">
+    <ModalFrame titleId="unlock-private-room-title" onClose={onClose}>
+      <header className="modal-header items-center border-b border-[var(--border-paper)] pb-3">
         <div className="min-w-0">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-brick)]">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -197,10 +194,11 @@ export function PrivateRoomPasswordModal({
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </header>
-      <div className="modal-content pt-3">
+      <div className="modal-content pt-4">
         <PrivateRoomUnlockForm
           groupId={room.groupId}
           hasPassword={room.hasPassword}
+          autoFocus
           onCancel={onClose}
           onUnlocked={() => onUnlocked(room.groupId)}
         />
@@ -254,17 +252,19 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
 
           <div className="space-y-4 p-5">
             <div className="space-y-1.5">
-              <h1 className="text-xl font-bold text-[var(--ink-primary)]">{preview.name}</h1>
+              <h1 className="break-words text-xl font-bold text-[var(--ink-primary)]">{preview.name}</h1>
               {preview.description && (
-                <p className="text-sm text-[var(--ink-secondary)]">{preview.description}</p>
+                <p className="break-words text-sm text-[var(--ink-secondary)]">
+                  {preview.description}
+                </p>
               )}
-              <div className="flex items-center gap-2 pt-1 text-xs text-[var(--ink-muted)]">
+              <div className="flex min-w-0 items-center gap-2 pt-1 text-xs text-[var(--ink-muted)]">
                 <UserAvatar
                   name={preview.creatorName}
                   avatarUrl={preview.creatorAvatarUrl}
                   size="sm"
                 />
-                <span>Tạo bởi {preview.creatorName}</span>
+                <span className="truncate">Tạo bởi {preview.creatorName}</span>
               </div>
             </div>
 
@@ -280,7 +280,7 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
                 <button
                   type="button"
                   onClick={() => setAuthOpen(true)}
-                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
                 >
                   <LogIn className="h-4 w-4" aria-hidden="true" />
                   <span>Đăng nhập để mở khóa phòng</span>

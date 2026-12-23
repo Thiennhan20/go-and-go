@@ -72,8 +72,10 @@ export function assembleRankedNominations(
           pollId: nom.poll_id,
           groupId: nom.group_id,
           placeId: nom.place_id,
-          nominatedBy: nom.nominated_by,
-          nominatedByName: profileMap.get(nom.nominated_by)?.name || "Thành viên",
+          nominatedBy: nom.nominated_by ?? "",
+          nominatedByName: nom.nominated_by
+            ? profileMap.get(nom.nominated_by)?.name || "Thành viên"
+            : "Tài khoản đã xóa",
           nominationOrder: nom.nomination_order,
           createdAt: nom.created_at,
           place,
@@ -171,7 +173,7 @@ export async function buildPollDetailFromDb(
       : undefined;
 
   const userIds = [
-    ...nomRows.map((n) => n.nominated_by),
+    ...nomRows.map((n) => n.nominated_by ?? "").filter(Boolean),
     ...voteRows.map((v) => v.user_id),
     ...photoRows.map((p) => p.uploaded_by),
   ];
@@ -337,7 +339,7 @@ export async function getTodayPoll(
   const allUserIds = [
     ...photoRows.map((p) => p.uploaded_by),
     ...commentRows.map((c) => c.user_id),
-    ...nomRows.map((n) => n.nominated_by),
+    ...nomRows.map((n) => n.nominated_by ?? "").filter(Boolean),
     ...voteRows.map((v) => v.user_id),
   ];
 

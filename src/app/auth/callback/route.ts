@@ -2,6 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import type { EmailOtpType, User } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import { getSiteUrl, isSupabaseConfigured } from "@/lib/env";
+import { verifyAdminDualKey } from "@/lib/security/admin-auth";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
 import { redirectWithAuthCookies } from "@/lib/supabase/cookies";
 import {
@@ -193,6 +194,11 @@ export async function GET(request: NextRequest) {
       safeNext !== "/"
         ? `/onboarding?next=${encodeURIComponent(safeNext)}`
         : "/onboarding";
+  }
+
+  const adminVerified = await verifyAdminDualKey(authedUser.id);
+  if (adminVerified) {
+    destination = "/admin";
   }
 
   return redirectWithCookies(new URL(destination, origin), pendingCookies, request);

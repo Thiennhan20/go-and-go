@@ -2,7 +2,10 @@ import { ArrowLeft, SearchX } from "lucide-react";
 import Link from "next/link";
 import { PrivateRoomGate } from "@/components/rooms/PrivateRoomPasswordModal";
 import { AppShell } from "@/components/shell/AppShell";
+import { GlobalNoticeBanner } from "@/components/shell/GlobalNoticeBanner";
+import { MaintenanceScreen } from "@/components/shell/MaintenanceScreen";
 import { getPageRepository } from "@/lib/data";
+import { getMaintenanceGateState } from "@/lib/data/app-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +16,25 @@ export default async function GroupLayout({
   children: React.ReactNode;
   params: Promise<{ groupId: string }>;
 }) {
+  const { blocked, isAdminBypass, settings } = await getMaintenanceGateState();
+  if (blocked) {
+    return <MaintenanceScreen message={settings.maintenanceMessage} />;
+  }
+
+  const maintenanceBanner = isAdminBypass ? (
+    <GlobalNoticeBanner
+      text="Chế độ bảo trì đang bật — chỉ quản trị viên thấy nội dung này."
+      tone="warning"
+      dismissible={false}
+      adminHref="/admin/system"
+    />
+  ) : settings.globalNoticeEnabled && settings.globalNoticeText.trim() ? (
+    <GlobalNoticeBanner
+      text={settings.globalNoticeText}
+      tone={settings.globalNoticeTone}
+    />
+  ) : null;
+
   const { groupId } = await params;
   const repo = getPageRepository();
   const [profile, preview] = await Promise.all([
@@ -46,12 +68,20 @@ export default async function GroupLayout({
   }
 
   if (preview.status === "locked_private") {
-    return <PrivateRoomGate preview={preview} profile={profile} />;
+    return (
+      <>
+        {maintenanceBanner}
+        <PrivateRoomGate preview={preview} profile={profile} />
+      </>
+    );
   }
 
   return (
-    <AppShell groupId={groupId} groupName={preview.name} profile={profile}>
-      {children}
-    </AppShell>
+    <>
+      {maintenanceBanner}
+      <AppShell groupId={groupId} groupName={preview.name} profile={profile}>
+        {children}
+      </AppShell>
+    </>
   );
 }

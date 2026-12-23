@@ -10,6 +10,14 @@ interface SignedPhotoImageProps {
   fallbackUrl?: string;
   alt: string;
   className?: string;
+  onOpen?: () => void;
+  openLabel?: string;
+}
+
+function extractHeightClass(className: string): string {
+  const tokens = className.split(/\s+/);
+  const heightTokens = tokens.filter((t) => /^(?:[a-z]+:)?h-/.test(t));
+  return heightTokens.length > 0 ? heightTokens.join(" ") : "h-48";
 }
 
 export function SignedPhotoImage({
@@ -19,6 +27,8 @@ export function SignedPhotoImage({
   fallbackUrl,
   alt,
   className = "h-48 w-full object-cover",
+  onOpen,
+  openLabel,
 }: SignedPhotoImageProps) {
   const imgRef = useRef<HTMLImageElement>(null);
   const [src, setSrc] = useState(initialUrl);
@@ -42,7 +52,8 @@ export function SignedPhotoImage({
     }
   }, [src]);
 
-  async function handleRetry() {
+  async function handleRetry(e: React.MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
     setRetrying(true);
     setFailed(false);
     setLoading(true);
@@ -69,15 +80,18 @@ export function SignedPhotoImage({
   }
 
   if (failed) {
+    const heightCls = extractHeightClass(className);
     return (
-      <div className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-subtle)] p-4 text-center">
+      <div
+        className={`flex ${heightCls} w-full flex-col items-center justify-center gap-2 bg-[var(--bg-subtle)] p-4 text-center`}
+      >
         <ImageOff className="h-6 w-6 text-[var(--ink-muted)]" aria-hidden="true" />
         <p className="text-xs font-medium text-[var(--ink-secondary)]">Không tải được ảnh</p>
         <button
           type="button"
           onClick={handleRetry}
           disabled={retrying}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-paper)]"
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-paper)] disabled:opacity-60"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${retrying ? "animate-spin" : ""}`} aria-hidden="true" />
           <span>{retrying ? "Đang tải..." : "Thử lại"}</span>
@@ -86,12 +100,12 @@ export function SignedPhotoImage({
     );
   }
 
-  return (
+  const imageContent = (
     <div className="relative overflow-hidden bg-[var(--bg-subtle)]">
       {loading && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 animate-pulse bg-[var(--bg-subtle)]"
+          className="absolute inset-0 motion-safe:animate-pulse bg-[var(--bg-subtle)]"
         />
       )}
       <img
@@ -113,5 +127,19 @@ export function SignedPhotoImage({
       />
     </div>
   );
-}
 
+  if (onOpen) {
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={openLabel || alt}
+        className="group block w-full overflow-hidden text-left"
+      >
+        {imageContent}
+      </button>
+    );
+  }
+
+  return imageContent;
+}

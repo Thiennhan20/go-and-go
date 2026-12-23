@@ -36,17 +36,6 @@ export function ManualAddressModal({
     }
   }, [open, initialLabel]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
   if (!open) return null;
 
   function handleSubmit(e: React.FormEvent) {
@@ -65,7 +54,7 @@ export function ManualAddressModal({
       titleId="manual-address-modal-title"
       size="md"
       zIndexClass="z-[60]"
-      onBackdropClick={onClose}
+      onClose={onClose}
     >
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-3.5">
         <h2
@@ -79,7 +68,7 @@ export function ManualAddressModal({
           type="button"
           onClick={onClose}
           aria-label="Đóng hộp thoại nhập địa chỉ"
-          className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+          className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -107,7 +96,7 @@ export function ManualAddressModal({
               if (error) setError(null);
             }}
             placeholder="Ví dụ: Bún bò Cô Ba, 25 Lê Lợi, Quận 1..."
-            className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base text-[var(--ink-primary)] focus:border-[var(--accent-brick)] focus:outline-none sm:text-sm"
+            className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
           />
           <p className="mt-1 text-xs text-[var(--ink-muted)]">
             Dùng khi quán nhỏ trong hẻm chưa có trên bản đồ hoặc muốn ghi chú tên gọi riêng.
@@ -136,14 +125,14 @@ export function ManualAddressModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-10 rounded-xl border border-[var(--border-strong)] px-4 text-sm font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+            className="min-h-11 rounded-xl border border-[var(--border-strong)] px-4 text-sm font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
           >
             Hủy
           </button>
           <button
             type="submit"
             disabled={!label.trim()}
-            className="min-h-10 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-50"
+            className="min-h-11 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-50"
           >
             Lưu địa chỉ
           </button>

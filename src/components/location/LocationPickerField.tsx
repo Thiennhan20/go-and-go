@@ -171,9 +171,9 @@ export function LocationPickerField({
               }}
               aria-label="Xóa vị trí đã chọn"
               title="Xóa vị trí"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -192,7 +192,17 @@ export function LocationPickerField({
           </div>
         ) : (
           <p className="text-xs text-[var(--ink-secondary)]">
-            {hint || "Chưa có vị trí. Bạn có thể chọn trên bản đồ hoặc nhập địa chỉ."}
+            Chưa có vị trí. Bạn có thể chọn trên bản đồ hoặc nhập địa chỉ.
+          </p>
+        )}
+
+        {hint && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs font-medium text-[var(--status-warning)]"
+          >
+            {hint}
           </p>
         )}
 
@@ -201,7 +211,7 @@ export function LocationPickerField({
             type="button"
             disabled={disabled}
             onClick={() => setMapOpen(true)}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
           >
             <MapIcon className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
             <span>Chọn trên bản đồ</span>
@@ -211,7 +221,7 @@ export function LocationPickerField({
             type="button"
             disabled={disabled || locating}
             onClick={() => void runAutoLocate(false)}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90 disabled:opacity-60"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90 disabled:opacity-60"
           >
             {locating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -225,7 +235,7 @@ export function LocationPickerField({
             type="button"
             disabled={disabled}
             onClick={() => setManualOpen(true)}
-            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-paper)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-60"
+            className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-[var(--border-paper)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-60"
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />
             <span>{hasLocation ? "Nhập địa chỉ khác" : "Nhập địa chỉ"}</span>

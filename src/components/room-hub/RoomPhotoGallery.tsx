@@ -91,41 +91,39 @@ export function RoomPhotoGallery({
               key={photo.id}
               className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
             >
-              <button
-                type="button"
-                onClick={() => onSelectPhotoIndex(idx)}
-                className="group block w-full overflow-hidden text-left"
-              >
-                <SignedPhotoImage
-                  groupId={groupId}
-                  photoId={photo.id}
-                  initialUrl={photo.thumbnailUrl || photo.signedUrl}
-                  fallbackUrl={photo.signedUrl}
-                  alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
-                  className="h-48 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                />
-              </button>
+              <SignedPhotoImage
+                groupId={groupId}
+                photoId={photo.id}
+                initialUrl={photo.thumbnailUrl || photo.signedUrl}
+                fallbackUrl={photo.signedUrl}
+                alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
+                openLabel={`Xem ảnh của ${photo.uploadedByName}`}
+                onOpen={() => onSelectPhotoIndex(idx)}
+                className="h-48 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+              />
 
-              <div className="p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
-                    <UserAvatar
-                      name={photo.uploadedByName}
-                      avatarUrl={photo.uploadedByAvatarUrl}
-                      size="sm"
-                    />
-                    <span className="truncate">{photo.uploadedByName}</span>
-                  </span>
-                  <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
-                    {formatVietnamTime(photo.createdAt)}
-                  </span>
+              <div className="flex flex-1 flex-col justify-between p-3 space-y-2">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                      <UserAvatar
+                        name={photo.uploadedByName}
+                        avatarUrl={photo.uploadedByAvatarUrl}
+                        size="sm"
+                      />
+                      <span className="truncate">{photo.uploadedByName}</span>
+                    </span>
+                    <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
+                      {formatVietnamTime(photo.createdAt)}
+                    </span>
+                  </div>
+
+                  {photo.caption && (
+                    <p className="break-words text-xs leading-relaxed text-[var(--ink-secondary)]">
+                      {photo.caption}
+                    </p>
+                  )}
                 </div>
-
-                {photo.caption && (
-                  <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">
-                    {photo.caption}
-                  </p>
-                )}
 
                 <div className="flex items-center justify-between gap-2 pt-1">
                   {photo.locationLabel ? (
@@ -142,9 +140,10 @@ export function RoomPhotoGallery({
                     disabled={isExpired || likingPhotoIds[photo.id]}
                     onClick={() => onToggleLike(photo.id)}
                     aria-label={photo.likedByMe ? "Bỏ thả tim ảnh" : "Thả tim ảnh"}
+                    aria-pressed={photo.likedByMe}
                     className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
                       photo.likedByMe
-                        ? "border-rose-400/50 bg-rose-500/15 text-rose-500"
+                        ? "border-[var(--status-like-border)] bg-[var(--status-like-soft)] text-[var(--status-like)]"
                         : "border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
                     } disabled:opacity-60`}
                   >
@@ -162,7 +161,7 @@ export function RoomPhotoGallery({
       )}
 
       {loadingMore && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 animate-pulse">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 motion-safe:animate-pulse">
           {[0, 1, 2].map((idx) => (
             <div
               key={idx}

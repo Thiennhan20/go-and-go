@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { assertRegistrationsAllowed } from "@/lib/data/app-settings";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { friendlyPasswordSchema, getClientIp, noStoreJson } from "@/lib/security/http";
 import { enforceTurnstileIfConfigured } from "@/lib/security/turnstile";
@@ -47,6 +48,8 @@ export async function POST(req: Request) {
       expectedAction: "register",
     });
     if (turnstileError) return turnstileError;
+
+    await assertRegistrationsAllowed();
 
     const repo = getRepository();
     const result = await repo.registerWithPassword({

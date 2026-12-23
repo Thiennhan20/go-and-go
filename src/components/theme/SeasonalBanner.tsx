@@ -2,16 +2,45 @@
 
 import { Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ActiveSeasonalPayload } from "@/lib/seasonal/schema";
+import { getReadableTextOnHex } from "@/lib/seasonal/color";
+import {
+  buildSeasonalBannerEventKey,
+  SEASONAL_BANNER_DISMISSED_COOKIE,
+  type ActiveSeasonalPayload,
+} from "@/lib/seasonal/schema";
 import { useTheme } from "./ThemeProvider";
+
+function readDismissedCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  try {
+    const prefix = `${SEASONAL_BANNER_DISMISSED_COOKIE}=`;
+    const parts = document.cookie.split(";");
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      }
+    }
+  } catch {
+    // Ignore cookie access restrictions
+  }
+  return null;
+}
 
 export function SeasonalBanner({
   initialSeasonal,
+  initialDismissed = false,
 }: {
   initialSeasonal?: ActiveSeasonalPayload | null;
+  initialDismissed?: boolean;
 } = {}) {
   const { seasonal, seasonalResolved, mode } = useTheme();
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const initialEventKey = initialSeasonal?.active
+    ? buildSeasonalBannerEventKey(initialSeasonal.eventId, initialSeasonal.revisionId)
+    : null;
+  const [dismissedKey, setDismissedKey] = useState<string | null>(
+    initialDismissed && initialEventKey ? initialEventKey : null,
+  );
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
 
   const activeSeasonal = seasonalResolved
@@ -19,7 +48,7 @@ export function SeasonalBanner({
     : (seasonal ?? (initialSeasonal?.active && initialSeasonal.config ? initialSeasonal : null));
 
   const eventKey = activeSeasonal?.active
-    ? `${activeSeasonal.eventId ?? ""}:${activeSeasonal.revisionId ?? ""}`
+    ? buildSeasonalBannerEventKey(activeSeasonal.eventId, activeSeasonal.revisionId)
     : null;
 
   useEffect(() => {
@@ -28,17 +57,13 @@ export function SeasonalBanner({
 
   useEffect(() => {
     if (!eventKey) return;
-    try {
-      const saved = sessionStorage.getItem("go-and-go-seasonal-banner-dismissed");
-      if (saved === eventKey) {
-        setDismissedKey(eventKey);
-      } else {
-        setDismissedKey(null);
-      }
-    } catch {
-      // Ignore storage access restrictions
+    const saved = readDismissedCookie();
+    if (saved === eventKey) {
+      setDismissedKey(eventKey);
+    } else if (!initialDismissed || initialEventKey !== eventKey) {
+      setDismissedKey(null);
     }
-  }, [eventKey]);
+  }, [eventKey, initialDismissed, initialEventKey]);
 
   if (!activeSeasonal?.active || !activeSeasonal.config || !eventKey || dismissedKey === eventKey) {
     return null;
@@ -46,15 +71,17 @@ export function SeasonalBanner({
 
   const { config, bannerUrl } = activeSeasonal;
   const accent = mode === "dark" ? config.accentDark : config.accentLight;
+  const badgeInk = getReadableTextOnHex(accent);
 
   function handleDismiss() {
     setDismissedKey(eventKey);
     try {
       if (eventKey) {
-        sessionStorage.setItem("go-and-go-seasonal-banner-dismissed", eventKey);
+        const secure = window.location.protocol === "https:" ? "; secure" : "";
+        document.cookie = `${SEASONAL_BANNER_DISMISSED_COOKIE}=${encodeURIComponent(eventKey)}; path=/; max-age=86400; samesite=lax${secure}`;
       }
     } catch {
-      // Ignore storage restrictions
+      // Ignore cookie write restrictions
     }
   }
 
@@ -77,8 +104,8 @@ export function SeasonalBanner({
           <div className="relative z-10 flex w-full items-start justify-between gap-3 p-4 sm:p-5 text-white">
             <div className="max-w-xl space-y-1">
               <span
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white"
-                style={{ backgroundColor: accent }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                style={{ backgroundColor: accent, color: badgeInk }}
               >
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
                 {config.badge}
@@ -109,8 +136,8 @@ export function SeasonalBanner({
         >
           <div className="max-w-xl space-y-1">
             <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white"
-              style={{ backgroundColor: accent }}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+              style={{ backgroundColor: accent, color: badgeInk }}
             >
               <Sparkles className="h-3 w-3" aria-hidden="true" />
               {config.badge}

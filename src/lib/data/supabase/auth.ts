@@ -3,6 +3,7 @@ import type { Profile } from "../../domain/types";
 import { isSupabaseConfigured } from "../../env";
 import { invalidatePublicCaches, invalidateUserProfileCache } from "../../redis/app-cache";
 import { verifyAdminDualKey } from "../../security/admin-auth";
+import { formatBanMessage, getUserBanState } from "../../security/user-ban";
 import {
   buildAvatarObjectKey,
   createPresignedR2Url,
@@ -142,6 +143,12 @@ export async function loginWithPassword(
       "Tài khoản chưa xác nhận email kích hoạt. Vui lòng kiểm tra hộp thư.",
       403,
     );
+  }
+
+  const banStatus = await getUserBanState(data.user.id);
+  if (banStatus.isBanned) {
+    await supabase.auth.signOut();
+    throw new AppError("ACCOUNT_BANNED", formatBanMessage(banStatus), 403);
   }
 
   const profile = await ctx.loadAndSyncProfileForUser(supabase, data.user, normalizedEmail);

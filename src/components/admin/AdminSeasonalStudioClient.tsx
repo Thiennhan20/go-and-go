@@ -19,7 +19,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type {
@@ -68,6 +68,17 @@ function toDateInputValue(iso: string): string {
   } catch {
     return "2027-01-01";
   }
+}
+
+function getDefaultUpcomingDates(): { start: string; end: string } {
+  const start = new Date();
+  start.setDate(start.getDate() + 14);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return {
+    start: toDateInputValue(start.toISOString()),
+    end: toDateInputValue(end.toISOString()),
+  };
 }
 
 function dateInputToVnIso(dateStr: string): string {
@@ -159,18 +170,49 @@ export function AdminSeasonalStudioClient({
   const [chatInput, setChatInput] = useState("");
   const [regenBannerOnChat, setRegenBannerOnChat] = useState(false);
   const bannerInputRef = useRef<HTMLInputElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
+  const [eventSearch, setEventSearch] = useState("");
+  const [eventStatusFilter, setEventStatusFilter] = useState<
+    "all" | "live" | "upcoming" | "failed" | "past"
+  >("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteRevisionTarget, setDeleteRevisionTarget] = useState<{
+    id: string;
+    version: number;
+  } | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
   const [newName, setNewName] = useState("");
   const [newHint, setNewHint] = useState("");
-  const [newStart, setNewStart] = useState("2027-02-02");
-  const [newEnd, setNewEnd] = useState("2027-02-13");
+  const [newStart, setNewStart] = useState(() => getDefaultUpcomingDates().start);
+  const [newEnd, setNewEnd] = useState(() => getDefaultUpcomingDates().end);
   const [newLeadDays, setNewLeadDays] = useState(3);
   const [newGenerateBanner, setNewGenerateBanner] = useState(true);
 
-  useBodyScrollLock(createOpen || deleteConfirmOpen);
+  useBodyScrollLock(createOpen || deleteConfirmOpen || Boolean(deleteRevisionTarget));
+
+  const isChatting = busyAction === "chat" || busyAction === "generate";
+
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [detail?.messages.length, isChatting]);
+
+  function openCreateModal() {
+    const defaults = getDefaultUpcomingDates();
+    setNewName("");
+    setNewHint("");
+    setNewStart(defaults.start);
+    setNewEnd(defaults.end);
+    setNewLeadDays(3);
+    setNewGenerateBanner(true);
+    setCreateError(null);
+    setCreateOpen(true);
+  }
 
   const activeRevision = useMemo(() => {
     if (!detail) return null;
@@ -180,6 +222,24 @@ export function AdminSeasonalStudioClient({
     }
     return detail.revisions[0] ?? null;
   }, [detail]);
+
+  function applyUpdatedDetail(nextDetail: AdminSeasonalEventDetailDto) {
+    setDetail(nextDetail);
+    setSelectedEventId(nextDetail.event.id);
+    setWorkspace((prev) => ({
+      ...prev,
+      events: prev.events.map((ev) =>
+        ev.id === nextDetail.event.id ? nextDetail.event : ev,
+      ),
+      selectedDetail:
+        prev.selectedDetail?.event.id === nextDetail.event.id
+          ? nextDetail
+          : prev.selectedDetail,
+    }));
+    if (nextDetail.event.isLiveNow || nextDetail.event.isPinned) {
+      notifySeasonalUpdated();
+    }
+  }
 
   async function refreshWorkspace(targetEventId?: string | null) {
     const idToFetch = targetEventId ?? selectedEventId;
@@ -333,8 +393,11 @@ export function AdminSeasonalStudioClient({
         setError(data.error?.message || "Không thể tạo hiệu ứng bằng Gemini.");
         return;
       }
-      if (data.detail) setDetail(data.detail);
-      await refreshWorkspace(detail.event.id);
+      if (data.detail) {
+        applyUpdatedDetail(data.detail);
+      } else {
+        await refreshWorkspace(detail.event.id);
+      }
       setNotice(
         data.bannerWarning
           ? `Đã tạo hiệu ứng vector thành công. (Lưu ý banner: ${data.bannerWarning})`
@@ -376,8 +439,11 @@ export function AdminSeasonalStudioClient({
       }
       setChatInput("");
       setRegenBannerOnChat(false);
-      if (data.detail) setDetail(data.detail);
-      await refreshWorkspace(detail.event.id);
+      if (data.detail) {
+        applyUpdatedDetail(data.detail);
+      } else {
+        await refreshWorkspace(detail.event.id);
+      }
       setNotice(
         data.bannerWarning
           ? `Đã cập nhật bản mới theo yêu cầu. (Lưu ý banner: ${data.bannerWarning})`
@@ -385,6 +451,53 @@ export function AdminSeasonalStudioClient({
       );
     } catch {
       setError("Mất kết nối khi chat với Gemini.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  const filteredEvents = useMemo(() => {
+    const q = eventSearch.trim().toLowerCase();
+    const nowMs = Date.now();
+    return workspace.events.filter((ev) => {
+      if (q && !ev.name.toLowerCase().includes(q) && !ev.slug.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (eventStatusFilter === "live") return ev.isLiveNow || ev.isPinned;
+      if (eventStatusFilter === "upcoming") return new Date(ev.startsAt).getTime() > nowMs;
+      if (eventStatusFilter === "failed") return ev.status === "failed";
+      if (eventStatusFilter === "past") return new Date(ev.endsAt).getTime() <= nowMs;
+      return true;
+    });
+  }, [workspace.events, eventSearch, eventStatusFilter]);
+
+  async function handleDeleteRevision(revisionId: string, version: number) {
+    if (!detail) return;
+    setBusyAction(`del-rev-${revisionId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/admin/seasonal/events/${encodeURIComponent(detail.event.id)}/revisions/${encodeURIComponent(revisionId)}`,
+        { method: "DELETE" },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        detail?: AdminSeasonalEventDetailDto;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể xóa phiên bản.");
+        return;
+      }
+      if (data.detail) {
+        applyUpdatedDetail(data.detail);
+      } else {
+        await refreshWorkspace(detail.event.id);
+      }
+      setDeleteRevisionTarget(null);
+      setNotice(`Đã xóa phiên bản v${version}.`);
+    } catch {
+      setError("Mất kết nối khi xóa phiên bản.");
     } finally {
       setBusyAction(null);
     }
@@ -408,8 +521,11 @@ export function AdminSeasonalStudioClient({
         setError(data.error?.message || "Không thể khôi phục phiên bản.");
         return;
       }
-      if (data.detail) setDetail(data.detail);
-      await refreshWorkspace(detail.event.id);
+      if (data.detail) {
+        applyUpdatedDetail(data.detail);
+      } else {
+        await refreshWorkspace(detail.event.id);
+      }
       setNotice(`Đã chuyển về phiên bản v${version}.`);
     } catch {
       setError("Mất kết nối khi khôi phục phiên bản.");
@@ -448,8 +564,11 @@ export function AdminSeasonalStudioClient({
         setError(data.error?.message || "Không thể tải ảnh banner lên.");
         return;
       }
-      if (data.detail) setDetail(data.detail);
-      await refreshWorkspace(detail.event.id);
+      if (data.detail) {
+        applyUpdatedDetail(data.detail);
+      } else {
+        await refreshWorkspace(detail.event.id);
+      }
       setNotice("Đã tải ảnh banner thủ công lên R2!");
     } catch {
       setError("Mất kết nối khi tải ảnh banner.");
@@ -538,7 +657,7 @@ export function AdminSeasonalStudioClient({
   async function handleDeleteEvent() {
     if (!detail) return;
     setBusyAction("delete_event");
-    setError(null);
+    setDeleteError(null);
     try {
       const deletedName = detail.event.name;
       const res = await fetch(
@@ -547,14 +666,14 @@ export function AdminSeasonalStudioClient({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error?.message || "Không thể xóa dịp lễ.");
+        setDeleteError(data.error?.message || "Không thể xóa dịp lễ.");
         return;
       }
       setDeleteConfirmOpen(false);
       await refreshWorkspace(null);
       setNotice(`Đã xóa dịp "${deletedName}".`);
     } catch {
-      setError("Mất kết nối khi xóa dịp lễ.");
+      setDeleteError("Mất kết nối khi xóa dịp lễ.");
     } finally {
       setBusyAction(null);
     }
@@ -564,7 +683,7 @@ export function AdminSeasonalStudioClient({
     e.preventDefault();
     if (!newName.trim()) return;
     setBusyAction("create_event");
-    setError(null);
+    setCreateError(null);
     try {
       const res = await fetch("/api/admin/seasonal/events", {
         method: "POST",
@@ -583,7 +702,7 @@ export function AdminSeasonalStudioClient({
         error?: { message?: string };
       };
       if (!res.ok || !data.event) {
-        setError(data.error?.message || "Không thể thêm dịp lễ mới.");
+        setCreateError(data.error?.message || "Không thể thêm dịp lễ mới.");
         return;
       }
       setCreateOpen(false);
@@ -592,7 +711,7 @@ export function AdminSeasonalStudioClient({
       await refreshWorkspace(data.event.id);
       setNotice(`Đã thêm dịp "${data.event.name}".`);
     } catch {
-      setError("Mất kết nối khi thêm dịp lễ.");
+      setCreateError("Mất kết nối khi thêm dịp lễ.");
     } finally {
       setBusyAction(null);
     }
@@ -636,19 +755,28 @@ export function AdminSeasonalStudioClient({
               type="button"
               disabled={busyAction === "global_toggle"}
               onClick={() => void handleToggleGlobal()}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
                 workspace.settings.globalEnabled
                   ? "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
                   : "bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
               }`}
             >
-              <Power className="h-3.5 w-3.5" aria-hidden="true" />
+              {busyAction === "global_toggle" ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Power className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               {workspace.settings.globalEnabled ? "Toàn web: Đang bật" : "Toàn web: Đang tắt"}
             </button>
 
             <button
               type="button"
               disabled={busyAction === "prepare_now" || !workspace.capabilities.geminiConfigured}
+              title={
+                !workspace.capabilities.geminiConfigured
+                  ? "Cần cấu hình GEMINI_API_KEY để chạy tự động"
+                  : undefined
+              }
               onClick={() => void handlePrepareNow()}
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
@@ -661,8 +789,8 @@ export function AdminSeasonalStudioClient({
 
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+              onClick={openCreateModal}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Thêm dịp lễ
@@ -719,35 +847,85 @@ export function AdminSeasonalStudioClient({
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-lg items-start justify-between gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)] shadow-lg md:bottom-6"
         >
-          {error}
+          <span className="break-words">{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            aria-label="Đóng thông báo lỗi"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
       {notice && (
         <div
           role="status"
-          className="rounded-xl border border-[var(--status-finalized)]/25 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm text-[var(--status-finalized)]"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-lg items-start justify-between gap-2.5 rounded-xl border border-[var(--status-finalized)]/35 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm text-[var(--status-finalized)] shadow-lg md:bottom-6"
         >
-          {notice}
+          <span className="break-words">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Đóng thông báo"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
       <div className="grid gap-5 lg:grid-cols-[300px_1fr]">
         {/* Events Sidebar */}
-        <aside className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-3.5 space-y-2 h-fit lg:max-h-[820px] lg:overflow-y-auto">
+        <aside className="h-fit max-h-72 space-y-2 overflow-y-auto rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-3.5 lg:max-h-[820px]">
           <div className="flex items-center gap-1.5 px-1.5 pb-1 text-xs font-bold text-[var(--ink-muted)]">
             <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-            Lịch dịp lễ ({workspace.events.length})
+            Lịch dịp lễ ({filteredEvents.length}/{workspace.events.length})
           </div>
-          {workspace.events.map((ev) => {
+          <input
+            type="search"
+            value={eventSearch}
+            onChange={(e) => setEventSearch(e.target.value)}
+            placeholder="Tìm dịp lễ..."
+            aria-label="Tìm dịp lễ"
+            className="min-h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-2.5 text-xs"
+          />
+          <div className="flex flex-wrap gap-1 pb-1">
+            {(
+              [
+                ["all", "Tất cả"],
+                ["live", "Đang chạy"],
+                ["upcoming", "Sắp tới"],
+                ["failed", "Lỗi"],
+                ["past", "Đã qua"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={eventStatusFilter === val}
+                onClick={() => setEventStatusFilter(val)}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  eventStatusFilter === val
+                    ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
+                    : "bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {filteredEvents.map((ev) => {
             const active = ev.id === selectedEventId;
             return (
               <button
                 key={ev.id}
                 type="button"
+                aria-current={active ? "true" : undefined}
                 onClick={() => void handleSelectEvent(ev.id)}
-                className={`w-full rounded-xl border p-3 text-left transition-colors space-y-1 ${
+                className={`w-full space-y-1 rounded-xl border p-3 text-left transition-colors ${
                   active
                     ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)]/50"
                     : "border-[var(--border-paper)] bg-[var(--bg-paper)] hover:bg-[var(--bg-subtle)]"
@@ -770,10 +948,33 @@ export function AdminSeasonalStudioClient({
 
         {/* Main Workspace */}
         <div className="space-y-5 min-w-0">
-          {loadingDetail || !detail ? (
-            <div className="flex h-64 items-center justify-center rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] text-sm text-[var(--ink-muted)]">
+          {loadingDetail ? (
+            <div
+              role="status"
+              className="flex h-64 items-center justify-center rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] text-sm text-[var(--ink-muted)]"
+            >
               <LoaderCircle className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
               Đang tải thông tin dịp lễ…
+            </div>
+          ) : !detail ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border-paper)] bg-[var(--bg-surface)] px-6 py-12 text-center">
+              <Sparkles className="h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[var(--ink-primary)]">
+                  Chưa có dịp lễ nào
+                </h2>
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Thêm dịp lễ đầu tiên để Gemini tạo hiệu ứng và hẹn lịch tự động theo mùa.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Thêm dịp lễ
+              </button>
             </div>
           ) : (
             <>
@@ -797,10 +998,20 @@ export function AdminSeasonalStudioClient({
                       disabled={
                         busyAction === "pin" || !detail.event.activeRevisionId
                       }
+                      title={
+                        !detail.event.activeRevisionId
+                          ? "Hãy tạo ít nhất 1 phiên bản hiệu ứng trước khi ghim"
+                          : undefined
+                      }
                       onClick={() => void handleTogglePin()}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
-                      {workspace.settings.pinnedEventId === detail.event.id ? (
+                      {busyAction === "pin" ? (
+                        <>
+                          <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          Đang cập nhật…
+                        </>
+                      ) : workspace.settings.pinnedEventId === detail.event.id ? (
                         <>
                           <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
                           Bỏ ghim
@@ -817,8 +1028,11 @@ export function AdminSeasonalStudioClient({
                       type="button"
                       disabled={busyAction === "toggle_event"}
                       onClick={() => void handleToggleEventEnabled()}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
+                      {busyAction === "toggle_event" && (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      )}
                       {detail.event.isEnabled ? "Tắt dịp này" : "Bật dịp này"}
                     </button>
 
@@ -826,7 +1040,7 @@ export function AdminSeasonalStudioClient({
                       type="button"
                       disabled={busyAction === "upload_banner" || !workspace.capabilities.r2Configured}
                       onClick={() => bannerInputRef.current?.click()}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
                       {busyAction === "upload_banner" ? (
                         <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -839,6 +1053,8 @@ export function AdminSeasonalStudioClient({
                       ref={bannerInputRef}
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
+                      tabIndex={-1}
+                      aria-hidden="true"
                       className="hidden"
                       onChange={(e) => void handleUploadManualBanner(e)}
                     />
@@ -848,8 +1064,13 @@ export function AdminSeasonalStudioClient({
                       disabled={
                         busyAction === "generate" || !workspace.capabilities.geminiConfigured
                       }
+                      title={
+                        !workspace.capabilities.geminiConfigured
+                          ? "Cần cấu hình GEMINI_API_KEY để tạo hiệu ứng AI"
+                          : undefined
+                      }
                       onClick={() => void handleGenerateInitial(detail.event.generateBanner)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-50"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-50"
                     >
                       {busyAction === "generate" ? (
                         <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -883,29 +1104,45 @@ export function AdminSeasonalStudioClient({
                   )}
                 </div>
 
-                <div className="max-h-64 overflow-y-auto space-y-2.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
-                  {detail.messages.length === 0 ? (
-                    <p className="text-xs text-[var(--ink-muted)] py-4 text-center">
+                <div
+                  ref={chatScrollRef}
+                  className="max-h-64 space-y-2.5 overflow-y-auto rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3"
+                >
+                  {detail.messages.length === 0 && busyAction !== "chat" ? (
+                    <p className="py-4 text-center text-xs text-[var(--ink-muted)]">
                       Chưa có cuộc trao đổi nào. Nhắn yêu cầu tiếng Việt bên dưới để Gemini tinh
                       chỉnh hiệu ứng, màu sắc, mật độ hoặc vẽ lại banner.
                     </p>
                   ) : (
-                    detail.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                      >
+                    <>
+                      {detail.messages.map((m) => (
                         <div
-                          className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
-                            m.role === "user"
-                              ? "bg-[var(--accent-brick)] text-white"
-                              : "border border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
-                          }`}
+                          key={m.id}
+                          className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                         >
-                          {m.content}
+                          <div
+                            className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                              m.role === "user"
+                                ? "bg-[var(--accent-brick-solid)] text-white"
+                                : "border border-[var(--border-paper)] bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+                            }`}
+                          >
+                            {m.content}
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      ))}
+                      {busyAction === "chat" && (
+                        <div className="flex justify-start">
+                          <div
+                            role="status"
+                            className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs text-[var(--ink-secondary)]"
+                          >
+                            <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--accent-brick)]" aria-hidden="true" />
+                            <span>Gemini đang tạo phiên bản mới…</span>
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -915,7 +1152,7 @@ export function AdminSeasonalStudioClient({
                       key={tip}
                       type="button"
                       onClick={() => setChatInput(tip)}
-                      className="rounded-full border border-[var(--border-paper)] bg-[var(--bg-paper)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                      className="min-h-8 rounded-full border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 py-1.5 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
                     >
                       {tip}
                     </button>
@@ -923,7 +1160,11 @@ export function AdminSeasonalStudioClient({
                 </div>
 
                 <form onSubmit={(e) => void handleSendChat(e)} className="space-y-2.5">
+                  <label htmlFor="seasonal-chat-input" className="sr-only">
+                    Yêu cầu chỉnh sửa hiệu ứng mùa lễ gửi Gemini
+                  </label>
                   <textarea
+                    id="seasonal-chat-input"
                     rows={2}
                     maxLength={600}
                     value={chatInput}
@@ -932,7 +1173,7 @@ export function AdminSeasonalStudioClient({
                     className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-sm"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-secondary)] cursor-pointer">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
                       <input
                         type="checkbox"
                         checked={regenBannerOnChat}
@@ -947,6 +1188,11 @@ export function AdminSeasonalStudioClient({
                         busyAction === "chat" ||
                         !chatInput.trim() ||
                         !workspace.capabilities.geminiConfigured
+                      }
+                      title={
+                        !workspace.capabilities.geminiConfigured
+                          ? "Cần cấu hình GEMINI_API_KEY để sử dụng chat AI"
+                          : undefined
                       }
                       className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--ink-primary)] px-4 text-sm font-semibold text-[var(--bg-paper)] hover:opacity-90 disabled:opacity-50"
                     >
@@ -969,8 +1215,11 @@ export function AdminSeasonalStudioClient({
                     <button
                       type="button"
                       disabled={busyAction === "delete_event"}
-                      onClick={() => setDeleteConfirmOpen(true)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--status-danger)] hover:underline"
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteConfirmOpen(true);
+                      }}
+                      className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Xóa dịp
@@ -996,7 +1245,7 @@ export function AdminSeasonalStudioClient({
                       />
                     </label>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <label className="space-y-1 block">
                         <span className="font-semibold text-[var(--ink-secondary)]">
                           Bắt đầu (00:00 VN)
@@ -1072,18 +1321,21 @@ export function AdminSeasonalStudioClient({
                     <button
                       type="submit"
                       disabled={busyAction === "save_event"}
-                      className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 font-semibold hover:bg-[var(--bg-subtle)]"
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                     >
-                      Lưu lịch
+                      {busyAction === "save_event" && (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      )}
+                      {busyAction === "save_event" ? "Đang lưu…" : "Lưu lịch"}
                     </button>
                   </form>
                 </section>
 
                 <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-bold">
+                  <h3 className="flex items-center gap-2 text-sm font-bold">
                     <History className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
                     Phiên bản đã tạo ({detail.revisions.length})
-                  </div>
+                  </h3>
 
                   {detail.revisions.length === 0 ? (
                     <p className="text-xs text-[var(--ink-muted)]">
@@ -1143,14 +1395,30 @@ export function AdminSeasonalStudioClient({
                                   Đang chọn
                                 </span>
                               ) : (
-                                <button
-                                  type="button"
-                                  disabled={busyAction === `rev-${rev.id}`}
-                                  onClick={() => void handleActivateRevision(rev.id, rev.version)}
-                                  className="shrink-0 font-semibold text-[var(--accent-brick)] hover:underline"
-                                >
-                                  Khôi phục
-                                </button>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `rev-${rev.id}`}
+                                    onClick={() => void handleActivateRevision(rev.id, rev.version)}
+                                    className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-[var(--accent-brick)] hover:bg-[var(--accent-brick-soft)] disabled:opacity-50"
+                                  >
+                                    {busyAction === `rev-${rev.id}` && (
+                                      <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                    )}
+                                    {busyAction === `rev-${rev.id}` ? "Đang đổi…" : "Khôi phục"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `del-rev-${rev.id}`}
+                                    aria-label={`Xóa phiên bản v${rev.version}`}
+                                    onClick={() =>
+                                      setDeleteRevisionTarget({ id: rev.id, version: rev.version })
+                                    }
+                                    className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--status-danger)] hover:bg-[var(--status-danger-soft)] disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </li>
@@ -1165,14 +1433,75 @@ export function AdminSeasonalStudioClient({
         </div>
       </div>
 
+      {/* Delete Revision Confirm Modal */}
+      {deleteRevisionTarget && (
+        <ModalFrame
+          titleId="admin-delete-rev-title"
+          size="md"
+          onClose={() => setDeleteRevisionTarget(null)}
+          disableDismiss={busyAction === `del-rev-${deleteRevisionTarget.id}`}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-4">
+            <h2 id="admin-delete-rev-title" className="text-base font-bold">
+              Xóa phiên bản v{deleteRevisionTarget.version}?
+            </h2>
+            <button
+              type="button"
+              disabled={busyAction === `del-rev-${deleteRevisionTarget.id}`}
+              onClick={() => setDeleteRevisionTarget(null)}
+              aria-label="Đóng"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="space-y-4 p-5 text-sm">
+            <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--status-danger)]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p>
+                Phiên bản <strong>v{deleteRevisionTarget.version}</strong> sẽ bị xóa vĩnh viễn.
+                Ảnh banner trên R2 (nếu không còn phiên bản khác dùng) cũng sẽ được dọn sạch.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyAction === `del-rev-${deleteRevisionTarget.id}`}
+                onClick={() => setDeleteRevisionTarget(null)}
+                className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === `del-rev-${deleteRevisionTarget.id}`}
+                onClick={() =>
+                  void handleDeleteRevision(
+                    deleteRevisionTarget.id,
+                    deleteRevisionTarget.version,
+                  )
+                }
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
+              >
+                {busyAction === `del-rev-${deleteRevisionTarget.id}` && (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                )}
+                <span>Xóa phiên bản</span>
+              </button>
+            </div>
+          </div>
+        </ModalFrame>
+      )}
+
       {/* Delete Event Confirm Modal */}
       {deleteConfirmOpen && detail && (
         <ModalFrame
           titleId="admin-delete-seasonal-title"
           size="md"
-          onBackdropClick={() => busyAction !== "delete_event" && setDeleteConfirmOpen(false)}
+          onClose={() => setDeleteConfirmOpen(false)}
+          disableDismiss={busyAction === "delete_event"}
         >
-          <div className="flex items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-delete-seasonal-title" className="text-lg font-bold text-[var(--ink-primary)]">
               Xác nhận xóa dịp lễ
             </h2>
@@ -1181,16 +1510,16 @@ export function AdminSeasonalStudioClient({
               disabled={busyAction === "delete_event"}
               onClick={() => setDeleteConfirmOpen(false)}
               aria-label="Đóng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <div className="p-5 space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
             <div className="flex items-start gap-3 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] p-3.5 text-sm text-[var(--status-danger)]">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-              <div className="space-y-1">
-                <p className="font-semibold">
+              <div className="min-w-0 space-y-1">
+                <p className="break-words font-semibold">
                   Bạn sắp xóa vĩnh viễn dịp &ldquo;{detail.event.name}&rdquo;
                 </p>
                 <p className="text-xs opacity-90">
@@ -1199,12 +1528,20 @@ export function AdminSeasonalStudioClient({
                 </p>
               </div>
             </div>
+            {deleteError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger)]"
+              >
+                {deleteError}
+              </div>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={busyAction === "delete_event"}
                 onClick={() => setDeleteConfirmOpen(false)}
-                className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
+                className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
               >
                 Hủy
               </button>
@@ -1212,8 +1549,11 @@ export function AdminSeasonalStudioClient({
                 type="button"
                 disabled={busyAction === "delete_event"}
                 onClick={() => void handleDeleteEvent()}
-                className="min-h-11 rounded-xl bg-[var(--status-danger)] px-4 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
               >
+                {busyAction === "delete_event" && (
+                  <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                )}
                 {busyAction === "delete_event" ? "Đang xóa…" : "Xóa vĩnh viễn"}
               </button>
             </div>
@@ -1226,22 +1566,27 @@ export function AdminSeasonalStudioClient({
         <ModalFrame
           titleId="create-seasonal-title"
           size="md"
-          onBackdropClick={() => setCreateOpen(false)}
+          onClose={() => setCreateOpen(false)}
+          disableDismiss={busyAction === "create_event"}
         >
-          <div className="flex items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="create-seasonal-title" className="text-lg font-bold">
               Thêm dịp lễ mới
             </h2>
             <button
               type="button"
+              disabled={busyAction === "create_event"}
               onClick={() => setCreateOpen(false)}
               aria-label="Đóng"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-          <form onSubmit={(e) => void handleCreateEvent(e)} className="p-5 space-y-3.5 text-sm">
+          <form
+            onSubmit={(e) => void handleCreateEvent(e)}
+            className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-5 text-sm"
+          >
             <label className="block space-y-1">
               <span className="text-xs font-semibold">Tên dịp lễ *</span>
               <input
@@ -1265,7 +1610,7 @@ export function AdminSeasonalStudioClient({
                 className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 py-2"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-xs font-semibold">Bắt đầu</span>
                 <input
@@ -1300,7 +1645,7 @@ export function AdminSeasonalStudioClient({
                 />
                 <span>ngày</span>
               </label>
-              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
                 <input
                   type="checkbox"
                   checked={newGenerateBanner}
@@ -1310,19 +1655,31 @@ export function AdminSeasonalStudioClient({
                 Kèm ảnh banner AI
               </label>
             </div>
+            {createError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger)]"
+              >
+                {createError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
+                disabled={busyAction === "create_event"}
                 onClick={() => setCreateOpen(false)}
-                className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold"
+                className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold disabled:opacity-50"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={busyAction === "create_event"}
-                className="min-h-10 rounded-xl bg-[var(--accent-brick)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
+                {busyAction === "create_event" && (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                )}
                 {busyAction === "create_event" ? "Đang tạo…" : "Thêm dịp lễ"}
               </button>
             </div>

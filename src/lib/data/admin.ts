@@ -1,6 +1,7 @@
 import { isCloudflareAiAvailable } from "@/lib/ai/cloudflare-ai";
-import { getActiveSeasonalPayload } from "@/lib/data/seasonal";
+import { type AppSettingsDto, getAppSettings } from "@/lib/data/app-settings";
 import { AppError } from "@/lib/data/repository";
+import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 import {
   buildKeysetCursorFilter,
   clampPageLimit,
@@ -8,33 +9,59 @@ import {
   encodeTimeIdCursor,
   sanitizeSearchToken,
 } from "@/lib/domain/pagination";
-import { isRoomExpired } from "@/lib/domain/room-expiry";
-import type { PaginatedResult, RoomVisibility } from "@/lib/domain/types";
+import type { PaginatedResult } from "@/lib/domain/types";
 import { getAdminUserIds, isGeminiConfigured, isR2Configured } from "@/lib/env";
-import { invalidatePublicCaches } from "@/lib/redis/app-cache";
 import { getRedisClient } from "@/lib/redis/client";
-import {
-  type AdminRole,
-  type AdminSession,
-  recordAdminAuditLog,
-} from "@/lib/security/admin-auth";
-import { runInBackground } from "@/lib/server/background";
-import { deleteObjectsFromR2InBatches } from "@/lib/storage/r2";
+import type { AdminRole, AdminSession } from "@/lib/security/admin-auth";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { AdminDirectoryEntry } from "./admin-team";
+
+export {
+  type AdminDirectoryEntry,
+  grantAdminAccess,
+  listAdminTeam,
+  revokeAdminAccess,
+  updateAdminTeamMember,
+} from "./admin-team";
+export {
+  type AdminRoomDetailDto,
+  type AdminRoomListItem,
+  type AdminRoomsSort,
+  bulkDeleteAdminRooms,
+  createAdminRoomInvite,
+  deleteAdminPollNomination,
+  deleteAdminRoom,
+  getAdminRoomDetail,
+  listAdminRooms,
+  purgeExpiredAdminRooms,
+  removeAdminRoomMember,
+  revokeAdminRoomInvites,
+  transferAdminRoomOwner,
+  updateAdminPollStatus,
+  updateAdminRoom,
+} from "./admin-rooms";
+export {
+  type AdminUserDetailDto,
+  type AdminUserListItem,
+  type AdminUsersPageResult,
+  banAdminUser,
+  deleteAdminUser,
+  getAdminUserDetail,
+  listAdminUsers,
+  runAdminUserAuthAction,
+  unbanAdminUser,
+  updateAdminUserProfile,
+} from "./admin-users";
+export {
+  type AdminModerationCommentItem,
+  type AdminModerationPhotoItem,
+  deleteAdminComments,
+  deleteAdminPhotos,
+  listAdminComments,
+  listAdminPhotos,
+} from "./admin-moderation";
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export interface AdminDirectoryEntry {
-  userId: string;
-  role: AdminRole;
-  note: string | null;
-  displayName: string;
-  email: string;
-  hasEnvKey: boolean;
-  createdAt: string;
-}
 
 export interface AdminAuditLogItem {
   id: string;
@@ -51,11 +78,21 @@ export interface AdminAuditLogItem {
 export interface AdminDashboardStats {
   counts: {
     totalUsers: number;
+    bannedUsers: number;
     totalRooms: number;
     activeRooms: number;
     expiredRooms: number;
     totalPhotos: number;
     totalComments: number;
+    totalPhotoBytes: number;
+  };
+  growth: {
+    newUsers24h: number;
+    newUsers7d: number;
+    newRooms24h: number;
+    newRooms7d: number;
+    newPhotos24h: number;
+    newPhotos7d: number;
   };
   health: {
     database: "ok" | "error";
@@ -70,25 +107,23 @@ export interface AdminDashboardStats {
       globalEnabled: boolean;
     };
   };
+  appSettings: AppSettingsDto;
+  recentRooms: Array<{
+    id: string;
+    name: string;
+    visibility: string;
+    expiresAt: string;
+    createdAt: string;
+  }>;
+  recentUsers: Array<{
+    id: string;
+    displayName: string;
+    email: string;
+    authProvider: string;
+    createdAt: string;
+  }>;
   adminDirectory: AdminDirectoryEntry[];
   recentAuditLogs: AdminAuditLogItem[];
-}
-
-export interface AdminRoomListItem {
-  id: string;
-  name: string;
-  description: string | null;
-  visibility: RoomVisibility;
-  hasPassword: boolean;
-  meetingLabel: string | null;
-  createdBy: string;
-  creatorName: string;
-  creatorEmail: string;
-  memberCount: number;
-  photoCount: number;
-  expiresAt: string;
-  isExpired: boolean;
-  createdAt: string;
 }
 
 function mapAuditRow(row: {
@@ -117,22 +152,42 @@ function mapAuditRow(row: {
 
 export async function getAdminDashboardStats(
   adminClient: AdminClient,
+  currentAdmin?: Pick<AdminSession, "userId" | "displayName" | "email">,
 ): Promise<AdminDashboardStats> {
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const since24hIso = new Date(nowMs - 24 * 3600_000).toISOString();
+  const since7dIso = new Date(nowMs - 7 * 24 * 3600_000).toISOString();
   const allowlist = getAdminUserIds();
 
   const [
     usersCountRes,
+    bannedUsersRes,
     totalRoomsRes,
     activeRoomsRes,
     photosCountRes,
     commentsCountRes,
+    newUsers24hRes,
+    newUsers7dRes,
+    newRooms24hRes,
+    newRooms7dRes,
+    newPhotos24hRes,
+    newPhotos7dRes,
+    photoSizesRes,
+    recentRoomsRes,
+    recentUsersRes,
     adminRowsRes,
     recentLogsRes,
     redisStatus,
     seasonalStatus,
+    appSettings,
   ] = await Promise.all([
     adminClient.from("profiles").select("id", { count: "exact", head: true }),
+    adminClient
+      .from("profiles")
+      .select("id", { count: "exact", head: true })
+      .gt("banned_until", nowIso)
+      .then((r) => r, () => ({ count: 0, error: null })),
     adminClient.from("groups").select("id", { count: "exact", head: true }),
     adminClient
       .from("groups")
@@ -140,6 +195,23 @@ export async function getAdminDashboardStats(
       .gt("expires_at", nowIso),
     adminClient.from("lunch_photos").select("id", { count: "exact", head: true }),
     adminClient.from("room_comments").select("id", { count: "exact", head: true }),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
+    adminClient.from("lunch_photos").select("size_bytes").limit(2000),
+    adminClient
+      .from("groups")
+      .select("id, name, visibility, expires_at, created_at")
+      .order("created_at", { ascending: false })
+      .limit(5),
+    adminClient
+      .from("profiles")
+      .select("id, display_name, email, auth_provider, created_at")
+      .order("created_at", { ascending: false })
+      .limit(5),
     adminClient
       .from("admin_users")
       .select("user_id, role, note, created_at")
@@ -161,9 +233,13 @@ export async function getAdminDashboardStats(
       }
     })(),
     (async () => {
-      const [cloudflareAiConfigured, settingsRes, activePayload] = await Promise.all([
+      const [cloudflareAiConfigured, activePayload] = await Promise.all([
         isCloudflareAiAvailable().catch(() => false),
-        adminClient
+        getRequestActiveSeasonalPayload().catch(() => null),
+      ]);
+      let globalEnabled = true;
+      if (!activePayload?.active) {
+        const settingsRes = await adminClient
           .from("seasonal_settings")
           .select("global_enabled")
           .eq("id", 1)
@@ -171,11 +247,10 @@ export async function getAdminDashboardStats(
           .then(
             (res) => res,
             () => ({ data: null }),
-          ),
-        getActiveSeasonalPayload().catch(() => null),
-      ]);
-      const globalEnabled =
-        (settingsRes.data as { global_enabled?: boolean } | null)?.global_enabled ?? true;
+          );
+        globalEnabled =
+          (settingsRes.data as { global_enabled?: boolean } | null)?.global_enabled ?? true;
+      }
       return {
         geminiConfigured: isGeminiConfigured(),
         cloudflareAiConfigured,
@@ -183,6 +258,7 @@ export async function getAdminDashboardStats(
         globalEnabled,
       };
     })(),
+    getAppSettings(adminClient),
   ]);
 
   const rawAdmins = (adminRowsRes.data ?? []) as Array<{
@@ -193,19 +269,37 @@ export async function getAdminDashboardStats(
   }>;
 
   const adminIds = rawAdmins.map((a) => a.user_id);
-  const { data: adminProfiles } =
-    adminIds.length > 0
-      ? await adminClient
-          .from("profiles")
-          .select("id, display_name, email")
-          .in("id", adminIds)
-      : { data: [] };
+  const profileById = new Map<
+    string,
+    { id: string; display_name: string | null; email: string | null }
+  >();
+  if (currentAdmin) {
+    profileById.set(currentAdmin.userId, {
+      id: currentAdmin.userId,
+      display_name: currentAdmin.displayName || null,
+      email: currentAdmin.email || null,
+    });
+  }
 
-  const profileById = new Map(
-    ((adminProfiles ?? []) as Array<{ id: string; display_name: string | null; email: string | null }>).map(
-      (p) => [p.id, p],
-    ),
-  );
+  const missingAdminIds = adminIds.filter((id) => !profileById.has(id));
+  if (missingAdminIds.length > 0) {
+    const { data: adminProfiles } = await adminClient
+      .from("profiles")
+      .select("id, display_name, email")
+      .in("id", missingAdminIds);
+    for (const p of (adminProfiles ?? []) as Array<{
+      id: string;
+      display_name: string | null;
+      email: string | null;
+    }>) {
+      profileById.set(p.id, p);
+    }
+  }
+
+  let totalPhotoBytes = 0;
+  for (const row of (photoSizesRes.data ?? []) as Array<{ size_bytes?: number | null }>) {
+    totalPhotoBytes += Number(row.size_bytes ?? 0);
+  }
 
   const totalRooms = totalRoomsRes.count ?? 0;
   const activeRooms = activeRoomsRes.count ?? 0;
@@ -213,11 +307,21 @@ export async function getAdminDashboardStats(
   return {
     counts: {
       totalUsers: usersCountRes.count ?? 0,
+      bannedUsers: bannedUsersRes.error ? 0 : (bannedUsersRes.count ?? 0),
       totalRooms,
       activeRooms,
       expiredRooms: Math.max(0, totalRooms - activeRooms),
       totalPhotos: photosCountRes.count ?? 0,
       totalComments: commentsCountRes.count ?? 0,
+      totalPhotoBytes,
+    },
+    growth: {
+      newUsers24h: newUsers24hRes.count ?? 0,
+      newUsers7d: newUsers7dRes.count ?? 0,
+      newRooms24h: newRooms24hRes.count ?? 0,
+      newRooms7d: newRooms7dRes.count ?? 0,
+      newPhotos24h: newPhotos24hRes.count ?? 0,
+      newPhotos7d: newPhotos7dRes.count ?? 0,
     },
     health: {
       database: usersCountRes.error || totalRoomsRes.error ? "error" : "ok",
@@ -227,6 +331,33 @@ export async function getAdminDashboardStats(
       allowlistCount: allowlist.size,
       seasonal: seasonalStatus,
     },
+    appSettings,
+    recentRooms: ((recentRoomsRes.data ?? []) as Array<{
+      id: string;
+      name: string;
+      visibility: string;
+      expires_at: string;
+      created_at: string;
+    }>).map((r) => ({
+      id: r.id,
+      name: r.name,
+      visibility: r.visibility,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    })),
+    recentUsers: ((recentUsersRes.data ?? []) as Array<{
+      id: string;
+      display_name: string | null;
+      email: string | null;
+      auth_provider: string | null;
+      created_at: string;
+    }>).map((u) => ({
+      id: u.id,
+      displayName: u.display_name?.trim() || "Chưa đặt tên",
+      email: u.email?.trim() || "",
+      authProvider: u.auth_provider === "google" ? "google" : "email",
+      createdAt: u.created_at,
+    })),
     adminDirectory: rawAdmins.map((a) => {
       const profile = profileById.get(a.user_id);
       return {
@@ -245,230 +376,17 @@ export async function getAdminDashboardStats(
   };
 }
 
-export interface ListAdminRoomsOptions {
+export interface ListAdminAuditOptions {
+  action?: string | null;
+  targetType?: string | null;
   q?: string | null;
-  visibility?: "all" | "public" | "private";
-  status?: "all" | "active" | "expired";
+  fromDate?: string | null;
+  toDate?: string | null;
   cursor?: string | null;
   limit?: number;
 }
 
-export async function listAdminRooms(
-  adminClient: AdminClient,
-  options: ListAdminRoomsOptions = {},
-): Promise<PaginatedResult<AdminRoomListItem>> {
-  const limit = clampPageLimit(options.limit, 20, 40);
-  const nowIso = new Date().toISOString();
-
-  let query = adminClient
-    .from("groups")
-    .select(
-      "id, name, description, visibility, has_password, meeting_label, created_by, expires_at, created_at",
-    );
-
-  if (options.visibility === "public" || options.visibility === "private") {
-    query = query.eq("visibility", options.visibility);
-  }
-  if (options.status === "active") {
-    query = query.gt("expires_at", nowIso);
-  } else if (options.status === "expired") {
-    query = query.lte("expires_at", nowIso);
-  }
-
-  const token = options.q ? sanitizeSearchToken(options.q) : "";
-  if (token) {
-    query = query.ilike("name", `%${token}%`);
-  }
-
-  const cursor = decodeTimeIdCursor(options.cursor);
-  if (cursor) {
-    query = query.or(buildKeysetCursorFilter(cursor));
-  }
-
-  const { data, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
-
-  if (error) {
-    throw new AppError("ADMIN_ROOMS_QUERY_FAILED", "Không thể tải danh sách phòng.", 500);
-  }
-
-  type DbAdminGroupRow = {
-    id: string;
-    name: string;
-    description: string | null;
-    visibility: RoomVisibility;
-    has_password: boolean | null;
-    meeting_label: string | null;
-    created_by: string;
-    expires_at: string | null;
-    created_at: string;
-  };
-
-  const rawRows = (data ?? []) as DbAdminGroupRow[];
-  const hasMore = rawRows.length > limit;
-  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
-
-  if (pageRows.length === 0) {
-    return { items: [], nextCursor: null, hasMore: false };
-  }
-
-  const groupIds = pageRows.map((g) => g.id);
-  const creatorIds = Array.from(new Set(pageRows.map((g) => g.created_by).filter(Boolean)));
-
-  const [{ data: creatorRows }, { data: statsRows }] = await Promise.all([
-    creatorIds.length > 0
-      ? adminClient
-          .from("profiles")
-          .select("id, display_name, email")
-          .in("id", creatorIds)
-      : Promise.resolve({ data: [] }),
-    adminClient.rpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
-  ]);
-
-  const creatorMap = new Map(
-    ((creatorRows ?? []) as Array<{ id: string; display_name: string | null; email: string | null }>).map(
-      (c) => [c.id, c],
-    ),
-  );
-  const statsMap = new Map(
-    (
-      (statsRows ?? []) as Array<{
-        group_id: string;
-        member_count: number | string;
-        photo_count: number | string;
-      }>
-    ).map((s) => [
-      s.group_id,
-      {
-        memberCount: Number(s.member_count ?? 0),
-        photoCount: Number(s.photo_count ?? 0),
-      },
-    ]),
-  );
-
-  const items: AdminRoomListItem[] = pageRows.map((g) => {
-    const creator = creatorMap.get(g.created_by);
-    const stat = statsMap.get(g.id);
-    const expiresAt =
-      g.expires_at ?? new Date(new Date(g.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString();
-
-    return {
-      id: g.id,
-      name: g.name,
-      description: g.description,
-      visibility: g.visibility ?? "public",
-      hasPassword: Boolean(g.has_password),
-      meetingLabel: g.meeting_label,
-      createdBy: g.created_by,
-      creatorName: creator?.display_name?.trim() || "Thành viên",
-      creatorEmail: creator?.email?.trim() || "",
-      memberCount: stat?.memberCount ?? 0,
-      photoCount: stat?.photoCount ?? 0,
-      expiresAt,
-      isExpired: isRoomExpired(expiresAt),
-      createdAt: g.created_at,
-    };
-  });
-
-  return { items, nextCursor, hasMore };
-}
-
-export async function deleteAdminRoom(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupId: string,
-  req?: Request,
-): Promise<{ deletedRoomId: string; deletedName: string; mediaCount: number }> {
-  if (!UUID_RE.test(groupId)) {
-    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
-  }
-
-  const [{ data: groupRow }, { data: photoRows }] = await Promise.all([
-    adminClient
-      .from("groups")
-      .select("id, name, visibility, created_by, cover_storage_path")
-      .eq("id", groupId)
-      .maybeSingle(),
-    adminClient
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .eq("group_id", groupId),
-  ]);
-
-  if (!groupRow) {
-    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần xóa.", 404);
-  }
-
-  const typedGroup = groupRow as {
-    id: string;
-    name: string;
-    visibility: string;
-    created_by: string;
-    cover_storage_path?: string | null;
-  };
-
-  const { error: deleteErr } = await adminClient.from("groups").delete().eq("id", groupId);
-  if (deleteErr) {
-    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa phòng này.", 500);
-  }
-
-  const keySet = new Set<string>();
-  if (typedGroup.cover_storage_path) keySet.add(typedGroup.cover_storage_path);
-  for (const row of (photoRows ?? []) as Array<{
-    storage_path?: string | null;
-    thumbnail_storage_path?: string | null;
-  }>) {
-    if (row.storage_path) keySet.add(row.storage_path);
-    if (row.thumbnail_storage_path) keySet.add(row.thumbnail_storage_path);
-  }
-
-  if (keySet.size > 0) {
-    const keys = Array.from(keySet);
-    runInBackground(async () => {
-      await deleteObjectsFromR2InBatches(keys, 10);
-    });
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "room.delete",
-      targetType: "group",
-      targetId: groupId,
-      metadata: {
-        name: typedGroup.name,
-        visibility: typedGroup.visibility,
-        createdBy: typedGroup.created_by,
-        r2KeysQueued: keySet.size,
-      },
-      req,
-    }),
-  ]);
-
-  return {
-    deletedRoomId: groupId,
-    deletedName: typedGroup.name,
-    mediaCount: keySet.size,
-  };
-}
-
-export async function listAdminAuditLogs(
-  adminClient: AdminClient,
-  options: {
-    action?: string | null;
-    cursor?: string | null;
-    limit?: number;
-  } = {},
-): Promise<PaginatedResult<AdminAuditLogItem>> {
-  const limit = clampPageLimit(options.limit, 25, 50);
-
+function buildAuditLogsQuery(adminClient: AdminClient, options: ListAdminAuditOptions) {
   let query = adminClient
     .from("admin_audit_logs")
     .select(
@@ -479,6 +397,33 @@ export async function listAdminAuditLogs(
   if (actionFilter && actionFilter !== "all") {
     query = query.eq("action", actionFilter);
   }
+
+  const targetTypeFilter = options.targetType?.trim();
+  if (targetTypeFilter && targetTypeFilter !== "all") {
+    query = query.eq("target_type", targetTypeFilter);
+  }
+
+  const token = options.q ? sanitizeSearchToken(options.q) : "";
+  if (token) {
+    query = query.or(`actor_email.ilike.%${token}%,target_id.ilike.%${token}%`);
+  }
+
+  if (options.fromDate && /^\d{4}-\d{2}-\d{2}$/.test(options.fromDate)) {
+    query = query.gte("created_at", `${options.fromDate}T00:00:00+07:00`);
+  }
+  if (options.toDate && /^\d{4}-\d{2}-\d{2}$/.test(options.toDate)) {
+    query = query.lte("created_at", `${options.toDate}T23:59:59.999+07:00`);
+  }
+
+  return query;
+}
+
+export async function listAdminAuditLogs(
+  adminClient: AdminClient,
+  options: ListAdminAuditOptions = {},
+): Promise<PaginatedResult<AdminAuditLogItem>> {
+  const limit = clampPageLimit(options.limit, 25, 50);
+  let query = buildAuditLogsQuery(adminClient, options);
 
   const cursor = decodeTimeIdCursor(options.cursor);
   if (cursor) {
@@ -508,3 +453,19 @@ export async function listAdminAuditLogs(
   };
 }
 
+export async function exportAdminAuditLogs(
+  adminClient: AdminClient,
+  options: Omit<ListAdminAuditOptions, "cursor" | "limit"> = {},
+): Promise<AdminAuditLogItem[]> {
+  const query = buildAuditLogsQuery(adminClient, options);
+  const { data, error } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(500);
+
+  if (error) {
+    throw new AppError("ADMIN_AUDIT_EXPORT_FAILED", "Không thể xuất nhật ký quản trị.", 500);
+  }
+
+  return ((data ?? []) as Array<Parameters<typeof mapAuditRow>[0]>).map(mapAuditRow);
+}

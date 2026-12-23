@@ -65,6 +65,9 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
 
   useEffect(() => {
     if (!open) {
+      setName("");
+      setVisibility("public");
+      setDescription("");
       setError(null);
       setSubmitting(false);
       setMeetingLabel("");
@@ -189,9 +192,14 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
   }
 
   return (
-    <ModalFrame titleId="create-room-title" size="lg">
-      <header className="modal-header">
-        <div>
+    <ModalFrame
+      titleId="create-room-title"
+      size="lg"
+      onClose={onClose}
+      disableDismiss={submitting}
+    >
+      <header className="modal-header items-center border-b border-[var(--border-paper)] pb-3">
+        <div className="min-w-0">
           <h2 id="create-room-title" className="text-lg font-bold text-[var(--ink-primary)]">
             Tạo phòng mới (24 giờ)
           </h2>
@@ -201,14 +209,15 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         </div>
         <button
           type="button"
+          disabled={submitting}
           onClick={onClose}
           aria-label="Đóng hộp thoại"
-          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+          className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </header>
-      <div className="modal-content overflow-y-auto">
+      <div className="modal-content flex-1 overflow-y-auto pt-4">
         <input
           ref={cameraInputRef}
           type="file"
@@ -266,13 +275,42 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
                   alt="Xem trước ảnh bìa phòng"
                   className="h-44 w-full object-cover"
                 />
-                <button
-                  type="button"
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="absolute right-2 top-2 rounded-lg bg-black/70 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-black/85"
-                >
-                  Đổi ảnh bìa
-                </button>
+                <div className="absolute right-2 top-2 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-black/70 px-2.5 text-xs font-semibold text-white hover:bg-black/85 disabled:opacity-50"
+                  >
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Chụp lại</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-black/70 px-2.5 text-xs font-semibold text-white hover:bg-black/85 disabled:opacity-50"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Đổi ảnh</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      preparedCoverRef.current = null;
+                      setCoverFile(null);
+                      setCoverPreviewUrl((prev) => {
+                        if (prev) URL.revokeObjectURL(prev);
+                        return null;
+                      });
+                    }}
+                    aria-label="Xóa ảnh bìa đã chọn"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-black/70 text-white hover:bg-[#b92b32] disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -303,6 +341,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
             <div className="mt-1.5 grid grid-cols-2 gap-2">
               <button
                 type="button"
+                aria-pressed={visibility === "public"}
                 onClick={() => setVisibility("public")}
                 className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${
                   visibility === "public"
@@ -315,6 +354,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
               </button>
               <button
                 type="button"
+                aria-pressed={visibility === "private"}
                 onClick={() => setVisibility("private")}
                 className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ${
                   visibility === "private"
@@ -354,13 +394,14 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
                   value={roomPassword}
                   onChange={(e) => setRoomPassword(e.target.value)}
                   placeholder={`Từ ${ROOM_PASSWORD_MIN_LENGTH} đến ${ROOM_PASSWORD_MAX_LENGTH} ký tự`}
-                  className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-11 pl-3 text-base sm:text-sm"
+                  className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-12 pl-3 text-base sm:text-sm"
                 />
                 <button
                   type="button"
                   onClick={() => setShowRoomPassword((prev) => !prev)}
                   aria-label={showRoomPassword ? "Ẩn mật khẩu phòng" : "Hiện mật khẩu phòng"}
-                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                  aria-pressed={showRoomPassword}
+                  className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
                 >
                   {showRoomPassword ? (
                     <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -423,15 +464,16 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
           <div className="flex gap-2 pt-1">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+              className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-11 flex-1 rounded-xl bg-[var(--accent-brick)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="min-h-11 flex-1 rounded-xl bg-[var(--accent-brick-solid)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               {submitting ? "Đang tạo phòng..." : "Mở phòng 24h"}
             </button>

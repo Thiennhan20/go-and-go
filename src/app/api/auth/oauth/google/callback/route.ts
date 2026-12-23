@@ -9,6 +9,9 @@ import {
   readGoogleOAuthCookie,
   safeEqualText,
 } from "@/lib/google/oauth";
+import { getRequestAppSettings } from "@/lib/data/app-settings";
+import { verifyAdminDualKey } from "@/lib/security/admin-auth";
+import { getUserBanState } from "@/lib/security/user-ban";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
 import { deleteObjectFromR2 } from "@/lib/storage/r2";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -99,6 +102,14 @@ export async function GET(request: NextRequest) {
     let existingProfileName = "";
 
     if (!migrationMissing && existingProfile) {
+      const banStatus = await getUserBanState(existingProfile.id);
+      if (banStatus.isBanned) {
+        return redirectWithSessionAndCleanup(
+          `${origin}/login?next=${encodeURIComponent(safeNext)}&auth_error=account_banned`,
+          [],
+          request,
+        );
+      }
       existingProfileName = ((existingProfile.display_name as string | null) ?? "").trim();
       const { data: existingAuthUser } = await admin.auth.admin.getUserById(existingProfile.id);
       if (existingAuthUser.user?.email) {
@@ -122,6 +133,14 @@ export async function GET(request: NextRequest) {
         });
       }
     } else {
+      const appSettings = await getRequestAppSettings();
+      if (appSettings.maintenanceMode || !appSettings.allowRegistrations) {
+        return redirectWithSessionAndCleanup(
+          `${origin}/login?next=${encodeURIComponent(safeNext)}&auth_error=registrations_disabled`,
+          [],
+          request,
+        );
+      }
       const { error: createErr } = await admin.auth.admin.createUser({
         email: syntheticEmail,
         email_confirm: true,
@@ -239,6 +258,11 @@ export async function GET(request: NextRequest) {
         safeNext !== "/"
           ? `/onboarding?next=${encodeURIComponent(safeNext)}`
           : "/onboarding";
+    }
+
+    const adminVerified = await verifyAdminDualKey(authedUser.id);
+    if (adminVerified) {
+      destination = "/admin";
     }
 
     return redirectWithSessionAndCleanup(new URL(destination, origin), pendingCookies, request);

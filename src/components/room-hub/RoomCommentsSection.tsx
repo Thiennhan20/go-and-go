@@ -1,6 +1,7 @@
 "use client";
 
-import { MessageCircle, Send, Trash2 } from "lucide-react";
+import { Loader2, MessageCircle, Send, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { formatVietnamTime } from "@/lib/domain/timezone";
 import type { RoomComment } from "@/lib/domain/types";
@@ -36,6 +37,7 @@ export function RoomCommentsSection({
   onDeleteComment,
   onLoadOlder,
 }: RoomCommentsSectionProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const displayCount = totalCount ?? comments.length;
 
   return (
@@ -59,55 +61,94 @@ export function RoomCommentsSection({
                 type="button"
                 disabled={loadingOlder}
                 onClick={() => onLoadOlder?.()}
-                className="inline-flex min-h-9 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
+                className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
               >
                 {loadingOlder ? "Đang tải bình luận cũ…" : "Xem bình luận cũ hơn"}
               </button>
               {loadOlderError && (
-                <p className="mt-1 text-xs text-[var(--status-danger)]">{loadOlderError}</p>
+                <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                  {loadOlderError}
+                </p>
               )}
             </div>
           )}
 
           <ul className="space-y-2.5">
-            {comments.map((c) => (
-            <li
-              key={c.id}
-              className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5"
-            >
-              <div className="flex min-w-0 items-start gap-2.5">
-                <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="sm" />
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-bold text-[var(--ink-primary)]">{c.authorName}</span>
-                    <span className="text-[var(--ink-muted)] tabular-nums">
-                      {formatVietnamTime(c.createdAt)}
-                    </span>
-                  </div>
-                  <p className="break-words text-sm text-[var(--ink-secondary)]">{c.content}</p>
-                </div>
-              </div>
-
-              {c.canDelete && (
-                <button
-                  type="button"
-                  disabled={deletingCommentId === c.id}
-                  onClick={() => onDeleteComment(c.id)}
-                  aria-label="Xóa bình luận"
-                  className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)]"
+            {comments.map((c) => {
+              const isDeleting = deletingCommentId === c.id;
+              const isConfirming = confirmDeleteId === c.id;
+              return (
+                <li
+                  key={c.id}
+                  className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 sm:flex-nowrap"
                 >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
-            </li>
-          ))}
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <UserAvatar name={c.authorName} avatarUrl={c.authorAvatarUrl} size="sm" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold text-[var(--ink-primary)]">{c.authorName}</span>
+                        <span className="text-[var(--ink-muted)] tabular-nums">
+                          {formatVietnamTime(c.createdAt)}
+                        </span>
+                      </div>
+                      <p className="break-words text-sm text-[var(--ink-secondary)]">{c.content}</p>
+                    </div>
+                  </div>
+
+                  {c.canDelete && (
+                    isConfirming ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDeleteComment(c.id);
+                          }}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[var(--status-danger-solid)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
+                        >
+                          {isDeleting && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                          <span>Xóa</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="inline-flex min-h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={() => setConfirmDeleteId(c.id)}
+                        aria-label={`Xóa bình luận của ${c.authorName}`}
+                        className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)] disabled:opacity-50"
+                      >
+                        {isDeleting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    )
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
 
       {!isExpired ? (
         <form onSubmit={onSubmitComment} className="flex items-center gap-2">
+          <label htmlFor="room-comment-input" className="sr-only">
+            Viết bình luận
+          </label>
           <input
+            id="room-comment-input"
             type="text"
             maxLength={500}
             value={commentText}
@@ -118,9 +159,14 @@ export function RoomCommentsSection({
           <button
             type="submit"
             disabled={postingComment || !commentText.trim()}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-50"
+            aria-label={postingComment ? "Đang gửi bình luận" : "Gửi bình luận"}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3.5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-50 sm:px-4"
           >
-            <Send className="h-4 w-4" aria-hidden="true" />
+            {postingComment ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
             <span className="hidden sm:inline">{postingComment ? "Đang gửi..." : "Gửi"}</span>
           </button>
         </form>
@@ -132,4 +178,3 @@ export function RoomCommentsSection({
     </section>
   );
 }
-

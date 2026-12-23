@@ -264,7 +264,16 @@ export function LeafletMapCanvas({
     <div
       className={`tdd-leaflet-map isolate relative overflow-hidden bg-[var(--bg-subtle)] ${interactivePick ? "cursor-crosshair" : ""} ${className}`}
     >
-      <div ref={containerRef} aria-label={ariaLabel} className="h-full w-full" />
+      {!mapReady && (
+        <div
+          role="status"
+          aria-label="Đang tải bản đồ"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--bg-subtle)] text-xs font-medium text-[var(--ink-muted)]"
+        >
+          Đang tải bản đồ…
+        </div>
+      )}
+      <div ref={containerRef} role="region" aria-label={ariaLabel} className="h-full w-full" />
     </div>
   );
 }

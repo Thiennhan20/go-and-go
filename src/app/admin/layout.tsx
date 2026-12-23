@@ -41,6 +41,11 @@ export default async function AdminLayout({
         userId: admin.userId,
         email: admin.email,
         displayName: admin.displayName,
+        avatarUrl: admin.avatarUrl,
+        hasCustomAvatar: admin.hasCustomAvatar,
+        hasDefaultAvatar: admin.hasDefaultAvatar,
+        authProvider: admin.authProvider,
+        createdAt: admin.createdAt,
         role: admin.role,
       }}
     >
@@ -48,4 +53,3 @@ export default async function AdminLayout({
     </AdminShell>
   );
 }
-

@@ -8,6 +8,8 @@ import { getCachedUserProfile, setCachedUserProfile } from "../../redis/app-cach
 import { runInBackground } from "../../server/background";
 import { createPresignedR2Url } from "../../storage/r2";
 import { verifyAdminDualKey } from "../../security/admin-auth";
+import { formatBanMessage, getUserBanState } from "../../security/user-ban";
+import { getRequestAppSettings } from "../app-settings";
 import { createSupabaseAdminClient } from "../../supabase/admin";
 import { SUPABASE_AUTH_COOKIE_RE } from "../../supabase/cookies";
 import { createSupabaseServerClient } from "../../supabase/server";
@@ -225,6 +227,17 @@ export class SupabaseRepoContext {
         "Tài khoản chưa xác nhận email kích hoạt. Vui lòng kiểm tra hộp thư.",
         403,
       );
+    }
+    const banStatus = await getUserBanState(user.id);
+    if (banStatus.isBanned) {
+      throw new AppError("ACCOUNT_BANNED", formatBanMessage(banStatus), 403);
+    }
+    const appSettings = await getRequestAppSettings();
+    if (appSettings.maintenanceMode) {
+      const adminCheck = await verifyAdminDualKey(user.id);
+      if (!adminCheck) {
+        throw new AppError("MAINTENANCE_MODE", appSettings.maintenanceMessage, 503);
+      }
     }
     return { supabase, user };
   }

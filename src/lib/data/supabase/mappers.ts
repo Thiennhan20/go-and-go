@@ -54,7 +54,7 @@ export interface DbPollRow {
   group_id: string;
   poll_date: string;
   status: DailyPoll["status"];
-  opened_by: string;
+  opened_by: string | null;
   expires_at?: string;
   winning_nomination_id: string | null;
   winning_place_id: string | null;
@@ -87,7 +87,7 @@ export interface DbNominationRow {
   poll_id: string;
   group_id: string;
   place_id: string;
-  nominated_by: string;
+  nominated_by: string | null;
   nomination_order: number;
   created_at: string;
 }
@@ -158,7 +158,7 @@ export function mapPoll(r: DbPollRow): DailyPoll {
     groupId: r.group_id,
     pollDate: r.poll_date,
     status: r.status,
-    openedBy: r.opened_by,
+    openedBy: r.opened_by ?? "",
     expiresAt:
       r.expires_at ??
       new Date(new Date(r.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString(),

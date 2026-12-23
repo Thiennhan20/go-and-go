@@ -39,12 +39,14 @@ export function RoomHeroCard({ data, totalPhotoCount, onlineCount = 0 }: RoomHer
 
       <div className="p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+          <div className="min-w-0 space-y-1">
+            <h1 className="break-words text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
               {data.group.name}
             </h1>
             {data.group.description && (
-              <p className="text-sm text-[var(--ink-secondary)]">{data.group.description}</p>
+              <p className="break-words text-sm text-[var(--ink-secondary)]">
+                {data.group.description}
+              </p>
             )}
           </div>
 

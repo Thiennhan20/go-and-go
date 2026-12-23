@@ -1,7 +1,7 @@
 "use client";
 
 import { Snowflake } from "lucide-react";
-import { type CSSProperties, useMemo } from "react";
+import { type CSSProperties, memo, useMemo } from "react";
 import {
   buildDeterministicParticles,
   type SafeSvgElement,
@@ -210,7 +210,21 @@ function PresetShape({
   }
 }
 
-export function SeasonalOverlay({
+export function SeasonalShapeIcon({
+  shape,
+  size,
+  color,
+  customSvg,
+}: {
+  shape: SeasonalShapePreset;
+  size: number;
+  color: string;
+  customSvg?: SafeSvgElement[];
+}) {
+  return <PresetShape shape={shape} size={size} color={color} customSvg={customSvg} />;
+}
+
+export const SeasonalOverlay = memo(function SeasonalOverlay({
   config,
   seed = "seasonal",
   mode = "light",
@@ -275,4 +289,4 @@ export function SeasonalOverlay({
       })}
     </div>
   );
-}
+});

@@ -9,18 +9,27 @@
   --border-strong: #cfc1ac;
   --ink-primary: #2b211a;
   --ink-secondary: #625347;
-  --ink-muted: #867668;
+  --ink-muted: #736356;
   --scrollbar-thumb: color-mix(in srgb, var(--ink-muted) 85%, var(--bg-surface));
-  --accent-brick: #c4492d;
-  --accent-brick-hover: #a63b22;
+  --accent-brick: #b93f24;
+  --accent-brick-hover: #9e341c;
+  --accent-brick-solid: #b93f24;
+  --accent-brick-solid-hover: #9e341c;
   --accent-brick-soft: #fceee9;
   --status-finalized: #1e5b3a;
+  --status-finalized-solid: #1e5b3a;
+  --status-finalized-solid-hover: #17492e;
   --status-finalized-soft: #e6f3ec;
   --status-warning: #9a5b13;
   --status-warning-soft: #fef5e4;
   --status-danger: #a62c2b;
+  --status-danger-solid: #b4232c;
+  --status-danger-solid-hover: #961c24;
   --status-danger-soft: #fdecec;
-  --focus-ring: #c4492d;
+  --status-like: #be123c;
+  --status-like-soft: #ffe4e8;
+  --status-like-border: rgba(190, 18, 60, 0.28);
+  --focus-ring: #b93f24;
   --season-gold: #c89b3c;
 }
 
@@ -33,16 +42,25 @@
   --border-strong: #51433b;
   --ink-primary: #f5efe6;
   --ink-secondary: #c5b7a8;
-  --ink-muted: #96877a;
+  --ink-muted: #a69688;
   --accent-brick: #e06244;
   --accent-brick-hover: #ec7458;
+  --accent-brick-solid: #c4492d;
+  --accent-brick-solid-hover: #b33f24;
   --accent-brick-soft: rgba(224, 98, 68, 0.16);
   --status-finalized: #4ec07e;
+  --status-finalized-solid: #1f6b43;
+  --status-finalized-solid-hover: #195736;
   --status-finalized-soft: rgba(78, 192, 126, 0.16);
   --status-warning: #eab05c;
   --status-warning-soft: rgba(234, 176, 92, 0.16);
   --status-danger: #f06e6d;
+  --status-danger-solid: #b92b32;
+  --status-danger-solid-hover: #9f2228;
   --status-danger-soft: rgba(240, 110, 109, 0.16);
+  --status-like: #fb7185;
+  --status-like-soft: rgba(251, 113, 133, 0.16);
+  --status-like-border: rgba(251, 113, 133, 0.35);
   --focus-ring: #e06244;
   --season-gold: #e4bd66;
 }
@@ -128,6 +146,12 @@
     -webkit-appearance: none;
     appearance: none;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ink-muted);
+    opacity: 1;
+  }
 }
 
 @supports (-webkit-touch-callout: none) {
@@ -150,32 +174,61 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.modal-overlay {
-  padding: max(var(--modal-gap), env(safe-area-inset-top, 0px))
-    max(var(--modal-gap), env(safe-area-inset-right, 0px))
-    max(var(--modal-gap), env(safe-area-inset-bottom, 0px))
-    max(var(--modal-gap), env(safe-area-inset-left, 0px));
+@layer components {
+  .modal-overlay {
+    padding: max(var(--modal-gap), env(safe-area-inset-top, 0px))
+      max(var(--modal-gap), env(safe-area-inset-right, 0px))
+      max(var(--modal-gap), env(safe-area-inset-bottom, 0px))
+      max(var(--modal-gap), env(safe-area-inset-left, 0px));
+  }
+
+  .modal-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1.25rem 1.25rem 0.5rem;
+  }
+
+  .modal-content {
+    min-height: 0;
+    overscroll-behavior: contain;
+    padding: 0 1.25rem 1.25rem;
+    scroll-padding-block: 0.75rem;
+  }
+
+  .modal-footer {
+    flex-shrink: 0;
+    padding: 0.875rem 1.25rem 1.125rem;
+  }
 }
 
-.modal-header {
-  display: flex;
-  flex-shrink: 0;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 1.25rem 1.25rem 0.5rem;
+@keyframes seasonal-loader-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
 }
 
-.modal-content {
-  min-height: 0;
-  overscroll-behavior: contain;
-  padding: 0 1.25rem 1.25rem;
-  scroll-padding-block: 0.75rem;
+@keyframes seasonal-emblem-sway {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(4deg);
+  }
 }
 
-.modal-footer {
-  flex-shrink: 0;
-  padding: 0.875rem 1.25rem 1.125rem;
+.animate-seasonal-bar {
+  animation: seasonal-loader-bar 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-seasonal-sway {
+  animation: seasonal-emblem-sway 2.8s ease-in-out infinite;
 }
 
 @keyframes pin-gentle-float {
@@ -295,13 +348,13 @@
 
 .seasonal-particle {
   position: absolute;
-  will-change: transform, opacity;
   color: var(--p-color, currentColor);
   opacity: var(--p-opacity, 0.78);
 }
 
 .seasonal-motion-fall {
   top: -24px;
+  will-change: transform;
   animation: seasonal-fall linear infinite;
 }
 
@@ -311,6 +364,7 @@
 
 .seasonal-motion-float_up {
   top: 0;
+  will-change: transform;
   animation: seasonal-float-up ease-in-out infinite;
 }
 
@@ -324,6 +378,7 @@
 
 .seasonal-motion-confetti {
   top: -24px;
+  will-change: transform;
   animation: seasonal-confetti linear infinite;
 }
 
@@ -340,7 +395,9 @@
     display: none;
   }
 
-  .animate-pin-float {
+  .animate-pin-float,
+  .animate-seasonal-bar,
+  .animate-seasonal-sway {
     animation: none;
   }
 }

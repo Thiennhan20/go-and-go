@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { assertRoomCreationAllowed } from "@/lib/data/app-settings";
+import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
@@ -60,6 +62,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const adminSession = await getVerifiedAdminSession();
+    await assertRoomCreationAllowed(Boolean(adminSession));
+
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`room:create:${ip}`, 10, 10 * 60_000);
     if (!limit.allowed) {

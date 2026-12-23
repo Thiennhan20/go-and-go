@@ -1,8 +1,10 @@
 import { handleApiError } from "@/lib/data";
-import { listAdminRooms } from "@/lib/data/admin";
+import { type AdminRoomsSort, listAdminRooms } from "@/lib/data/admin";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import { requireAdminApi } from "@/lib/security/admin-auth";
 import { noStoreJson } from "@/lib/security/http";
+
+const VALID_SORTS = new Set<AdminRoomsSort>(["newest", "expiring_soon", "members", "photos"]);
 
 export async function GET(req: Request) {
   try {
@@ -21,10 +23,14 @@ export async function GET(req: Request) {
         ? statusParam
         : "all";
 
+    const sortParam = searchParams.get("sort") as AdminRoomsSort | null;
+    const sort: AdminRoomsSort = sortParam && VALID_SORTS.has(sortParam) ? sortParam : "newest";
+
     const page = await listAdminRooms(admin.adminClient, {
       q: searchParams.get("q"),
       visibility,
       status,
+      sort,
       cursor: searchParams.get("cursor"),
       limit: clampPageLimit(searchParams.get("limit"), 20, 40),
     });
@@ -34,4 +40,3 @@ export async function GET(req: Request) {
     return handleApiError(err);
   }
 }
-

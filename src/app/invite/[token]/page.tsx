@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { InviteClient } from "@/components/invite/InviteClient";
+import { GlobalNoticeBanner } from "@/components/shell/GlobalNoticeBanner";
+import { MaintenanceScreen } from "@/components/shell/MaintenanceScreen";
 import { getRepository } from "@/lib/data";
+import { getMaintenanceGateState } from "@/lib/data/app-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +61,11 @@ export default async function InvitePage({
 }: {
   params: Promise<{ token: string }>;
 }) {
+  const { blocked, isAdminBypass, settings } = await getMaintenanceGateState();
+  if (blocked) {
+    return <MaintenanceScreen message={settings.maintenanceMessage} />;
+  }
+
   const { token } = await params;
   const repo = getRepository();
   const [preview, profile] = await Promise.all([
@@ -65,6 +73,18 @@ export default async function InvitePage({
     repo.getCurrentProfile(),
   ]);
 
-  return <InviteClient token={token} preview={preview} profile={profile} />;
+  return (
+    <>
+      {isAdminBypass && (
+        <GlobalNoticeBanner
+          text="Chế độ bảo trì đang bật — chỉ quản trị viên thấy nội dung này."
+          tone="warning"
+          dismissible={false}
+          adminHref="/admin/system"
+        />
+      )}
+      <InviteClient token={token} preview={preview} profile={profile} />
+    </>
+  );
 }
 

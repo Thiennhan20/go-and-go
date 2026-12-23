@@ -50,6 +50,16 @@ export interface SeasonalEffectConfig {
   particles: SeasonalParticleSpec[];
 }
 
+export const SEASONAL_BANNER_DISMISSED_COOKIE = "tdd_seasonal_dismissed";
+
+export function buildSeasonalBannerEventKey(
+  eventId: string | null | undefined,
+  revisionId: string | null | undefined,
+): string | null {
+  if (!eventId && !revisionId) return null;
+  return `${eventId ?? ""}_${revisionId ?? ""}`;
+}
+
 export interface ActiveSeasonalPayload {
   active: boolean;
   eventId: string | null;

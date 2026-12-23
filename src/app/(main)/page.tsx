@@ -1,20 +1,32 @@
+import { cookies } from "next/headers";
 import { Suspense } from "react";
 import { LobbyClient } from "@/components/lobby/LobbyClient";
 import { LobbyPageFallback } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 import { isR2Configured, isSupabaseConfigured } from "@/lib/env";
+import {
+  buildSeasonalBannerEventKey,
+  SEASONAL_BANNER_DISMISSED_COOKIE,
+} from "@/lib/seasonal/schema";
 
 export const dynamic = "force-dynamic";
 
 async function LobbyDataLoader() {
   const repo = getPageRepository();
-  const [page, initialSeasonal] = await Promise.all([
+  const [page, initialSeasonal, cookieStore] = await Promise.all([
     repo
       .listLobbyRoomsPage({ limit: 8 })
       .catch(() => ({ items: [], nextCursor: null, hasMore: false })),
     getRequestActiveSeasonalPayload(),
+    cookies(),
   ]);
+
+  const dismissedVal = cookieStore.get(SEASONAL_BANNER_DISMISSED_COOKIE)?.value ?? "";
+  const activeEventKey = initialSeasonal?.active
+    ? buildSeasonalBannerEventKey(initialSeasonal.eventId, initialSeasonal.revisionId)
+    : null;
+  const initialBannerDismissed = Boolean(activeEventKey && dismissedVal === activeEventKey);
 
   return (
     <LobbyClient
@@ -23,6 +35,7 @@ async function LobbyDataLoader() {
       initialHasMore={page.hasMore}
       serviceReady={isSupabaseConfigured() && isR2Configured()}
       initialSeasonal={initialSeasonal}
+      initialBannerDismissed={initialBannerDismissed}
     />
   );
 }

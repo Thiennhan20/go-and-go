@@ -16,6 +16,7 @@ interface MainShellProps {
   profile?: Profile | null;
   onProfileChanged?: (profile: Profile | null) => void;
   profileSync?: React.ReactNode;
+  topBanner?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -23,6 +24,7 @@ export function MainShell({
   profile: controlledProfile,
   onProfileChanged,
   profileSync,
+  topBanner,
   children,
 }: MainShellProps) {
   const pathname = usePathname();
@@ -91,6 +93,7 @@ export function MainShell({
     <MainProfileContext.Provider value={profileContextValue}>
       <AuthProfileContext.Provider value={updateProfile}>
         {profileSync}
+        {topBanner}
         <div className="min-h-dvh bg-[var(--bg-paper)] text-[var(--ink-primary)] pb-safe-nav md:pb-10">
           <header className="sticky top-0 z-30 border-b border-[var(--border-paper)] bg-[var(--bg-paper)]/[0.98] md:bg-[var(--bg-paper)]/95 md:backdrop-blur-sm">
             <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4 sm:py-3">

@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Copy, Download, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { encode } from "uqr";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
@@ -13,19 +13,30 @@ interface QrCodeModalProps {
   roomName?: string;
 }
 
+function copyFallback(text: string): boolean {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   useBodyScrollLock(open);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
 
   const qr = useMemo(() => {
     if (!open || !url) return null;
@@ -49,12 +60,24 @@ export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) 
   if (!open || !qr) return null;
 
   async function handleCopy() {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(url);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      ok = copyFallback(url);
+    }
+    if (ok) {
+      setCopyError(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard bị chặn bởi trình duyệt
+    } else {
+      setCopyError("Không thể sao chép tự động. Vui lòng giữ link để sao chép.");
     }
   }
 
@@ -96,31 +119,31 @@ export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) 
   }
 
   return (
-    <ModalFrame titleId="qr-modal-title" size="md" onBackdropClick={onClose}>
-      <div className="flex items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
+    <ModalFrame titleId="qr-modal-title" size="md" onClose={onClose}>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-4">
         <div className="min-w-0">
-          <h2 id="qr-modal-title" className="text-lg font-bold text-[var(--ink-primary)] truncate">
+          <h2 id="qr-modal-title" className="truncate text-lg font-bold text-[var(--ink-primary)]">
             Mã QR mời bạn bè
           </h2>
           {roomName && (
-            <p className="text-xs text-[var(--ink-secondary)] truncate">{roomName}</p>
+            <p className="truncate text-xs text-[var(--ink-secondary)]">{roomName}</p>
           )}
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Đóng"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="space-y-4 p-5 text-center">
-        <div className="mx-auto inline-block rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-center">
+        <div className="mx-auto inline-block max-w-full rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
           <svg
             viewBox={`0 0 ${qr.size} ${qr.size}`}
-            className="h-56 w-56 sm:h-64 sm:w-64"
+            className="aspect-square w-full max-w-56 sm:max-w-64"
             shapeRendering="crispEdges"
             role="img"
             aria-label={`Mã QR mời vào phòng ${roomName || "Đi Đâu Đây"}`}
@@ -134,11 +157,17 @@ export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) 
           Đưa mã này cho bạn bè ngồi cùng bàn quét bằng camera hoặc Zalo để vào phòng ngay.
         </p>
 
+        {copyError && (
+          <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
+            {copyError}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             <span>Tải ảnh QR</span>
@@ -165,4 +194,3 @@ export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) 
     </ModalFrame>
   );
 }
-

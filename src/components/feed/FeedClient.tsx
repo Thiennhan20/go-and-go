@@ -82,9 +82,11 @@ export function FeedClient({
     const res = await fetch(`/api/groups/${target.groupId}/photos/${photoId}`, {
       method: "DELETE",
     });
-    if (res.ok) {
-      setItems((prev) => prev.filter((i) => i.photo.id !== photoId));
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error(json.error?.message || "Không thể xóa ảnh. Vui lòng thử lại.");
     }
+    setItems((prev) => prev.filter((i) => i.photo.id !== photoId));
   }
 
   async function handleToggleLike(photoId: string) {
@@ -165,7 +167,7 @@ export function FeedClient({
           </p>
           <Link
             href="/"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
           >
             <span>Xem sảnh phòng chờ</span>
           </Link>
@@ -178,25 +180,21 @@ export function FeedClient({
                 key={item.photo.id}
                 className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)]"
               >
-                <button
-                  type="button"
-                  onClick={() => setLightboxIndex(idx)}
-                  className="group block w-full overflow-hidden text-left"
-                >
-                  <SignedPhotoImage
-                    groupId={item.groupId}
-                    photoId={item.photo.id}
-                    initialUrl={item.photo.thumbnailUrl || item.photo.signedUrl}
-                    fallbackUrl={item.photo.signedUrl}
-                    alt={item.photo.caption || `Ảnh từ ${item.groupName}`}
-                    className="h-52 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                  />
-                </button>
+                <SignedPhotoImage
+                  groupId={item.groupId}
+                  photoId={item.photo.id}
+                  initialUrl={item.photo.thumbnailUrl || item.photo.signedUrl}
+                  fallbackUrl={item.photo.signedUrl}
+                  alt={item.photo.caption || `Ảnh từ ${item.groupName}`}
+                  openLabel={`Xem ảnh của ${item.photo.uploadedByName}`}
+                  onOpen={() => setLightboxIndex(idx)}
+                  className="h-52 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
 
                 <div className="flex flex-1 flex-col justify-between p-4 space-y-3">
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
                         <UserAvatar
                           name={item.photo.uploadedByName}
                           avatarUrl={item.photo.uploadedByAvatarUrl}
@@ -211,19 +209,21 @@ export function FeedClient({
                     </div>
 
                     {item.photo.caption && (
-                      <p className="text-sm text-[var(--ink-primary)]">{item.photo.caption}</p>
+                      <p className="break-words text-sm text-[var(--ink-primary)]">
+                        {item.photo.caption}
+                      </p>
                     )}
 
                     {item.photo.locationLabel && (
                       <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--status-finalized)]">
                         <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{item.photo.locationLabel}</span>
+                        <span className="break-words">{item.photo.locationLabel}</span>
                         {item.photo.googleMapsUrl && (
                           <a
                             href={item.photo.googleMapsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 underline"
+                            className="inline-flex items-center gap-0.5 py-1 underline"
                           >
                             <span>Bản đồ</span>
                             <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -237,11 +237,13 @@ export function FeedClient({
                     <button
                       type="button"
                       disabled={Boolean(likingPhotoIds[item.photo.id])}
+                      aria-label={item.photo.likedByMe ? "Bỏ thả tim ảnh" : "Thả tim ảnh"}
+                      aria-pressed={item.photo.likedByMe}
                       onClick={() => void handleToggleLike(item.photo.id)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold transition-colors ${
+                      className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold transition-colors disabled:opacity-60 ${
                         item.photo.likedByMe
-                          ? "bg-rose-500/15 text-rose-500"
-                          : "text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                          ? "border-[var(--status-like-border)] bg-[var(--status-like-soft)] text-[var(--status-like)]"
+                          : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
                       }`}
                     >
                       <Heart
@@ -252,7 +254,7 @@ export function FeedClient({
                     </button>
                     <Link
                       href={`/groups/${item.groupId}/today`}
-                      className="inline-flex items-center gap-1 font-semibold text-[var(--accent-brick)] hover:underline"
+                      className="inline-flex min-w-0 items-center gap-1 py-1.5 font-semibold text-[var(--accent-brick)] hover:underline"
                     >
                       <span className="max-w-[160px] truncate">{item.groupName}</span>
                       <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

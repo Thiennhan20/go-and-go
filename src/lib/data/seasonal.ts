@@ -544,7 +544,25 @@ export async function getAdminSeasonalWorkspace(
   selectedEventId?: string | null,
 ): Promise<AdminSeasonalWorkspaceDto> {
   const geminiCfg = getGeminiConfig();
-  const cloudflareAiConfigured = await isCloudflareAiAvailable();
+
+  // Round 1: nạp song song trạng thái Cloudflare AI, settings và toàn bộ danh sách dịp lễ
+  const [
+    cloudflareAiConfigured,
+    { data: settingsRow, error: settingsErr },
+    { data: eventRows, error: eventsErr },
+  ] = await Promise.all([
+    isCloudflareAiAvailable().catch(() => false),
+    adminClient
+      .from("seasonal_settings")
+      .select("global_enabled, pinned_event_id, updated_at")
+      .eq("id", 1)
+      .maybeSingle(),
+    adminClient
+      .from("seasonal_events")
+      .select("*")
+      .order("starts_at", { ascending: true }),
+  ]);
+
   const capabilities = {
     geminiConfigured: isGeminiConfigured(),
     geminiProvider: geminiCfg?.provider ?? null,
@@ -556,19 +574,6 @@ export async function getAdminSeasonalWorkspace(
     cronSecretConfigured: Boolean(getCronSecret()),
     r2Configured: isR2Configured(),
   };
-
-  const [{ data: settingsRow, error: settingsErr }, { data: eventRows, error: eventsErr }] =
-    await Promise.all([
-      adminClient
-        .from("seasonal_settings")
-        .select("global_enabled, pinned_event_id, updated_at")
-        .eq("id", 1)
-        .maybeSingle(),
-      adminClient
-        .from("seasonal_events")
-        .select("*")
-        .order("starts_at", { ascending: true }),
-    ]);
 
   if (isMissingSeasonalTableError(settingsErr) || isMissingSeasonalTableError(eventsErr)) {
     return {
@@ -593,28 +598,202 @@ export async function getAdminSeasonalWorkspace(
     updatedAt: typedSettings?.updated_at ?? null,
   };
 
-  const activePreview = await computeActiveSeasonalPayloadFromDb(adminClient, new Date());
+  const now = new Date();
+  const nowMs = now.getTime();
   const rawEvents = (eventRows ?? []) as DbSeasonalEventRow[];
+
+  const schedulable = rawEvents.map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    isEnabled: r.is_enabled,
+    autoGenerate: r.auto_generate,
+    activeRevisionId: r.active_revision_id,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
+    leadDays: r.lead_days,
+    retryCount: r.retry_count,
+  }));
+
+  let activeEvent = settings.globalEnabled
+    ? selectActiveEvent(schedulable, settings.pinnedEventId, now)
+    : null;
+  if (settings.globalEnabled && !activeEvent && settings.pinnedEventId) {
+    const pinnedRow = rawEvents.find(
+      (r) => r.id === settings.pinnedEventId && r.active_revision_id,
+    );
+    if (pinnedRow) {
+      activeEvent = {
+        id: pinnedRow.id,
+        slug: pinnedRow.slug,
+        name: pinnedRow.name,
+        isEnabled: pinnedRow.is_enabled,
+        autoGenerate: pinnedRow.auto_generate,
+        activeRevisionId: pinnedRow.active_revision_id,
+        startsAt: pinnedRow.starts_at,
+        endsAt: pinnedRow.ends_at,
+        leadDays: pinnedRow.lead_days,
+        retryCount: pinnedRow.retry_count,
+      };
+    }
+  }
+
+  let nextStartsAt: string | null = null;
+  if (!activeEvent || !activeEvent.activeRevisionId) {
+    let earliestMs = Number.POSITIVE_INFINITY;
+    for (const item of schedulable) {
+      if (!item.isEnabled || !item.activeRevisionId) continue;
+      const startMs = new Date(item.startsAt).getTime();
+      if (Number.isFinite(startMs) && startMs > nowMs && startMs < earliestMs) {
+        earliestMs = startMs;
+        nextStartsAt = item.startsAt;
+      }
+    }
+  }
+
+  // Ưu tiên event được chọn, sau đó event đang chạy, sau đó event sắp tới gần nhất
+  const defaultEventRow =
+    (selectedEventId ? rawEvents.find((e) => e.id === selectedEventId) : null) ??
+    (activeEvent ? rawEvents.find((e) => e.id === activeEvent!.id) : null) ??
+    rawEvents.find((e) => new Date(e.ends_at).getTime() > nowMs) ??
+    rawEvents[0] ??
+    null;
+  const defaultEventId = defaultEventRow?.id ?? null;
+
+  const needSeparateActiveRev = Boolean(
+    activeEvent &&
+      activeEvent.activeRevisionId &&
+      activeEvent.id !== defaultEventId,
+  );
+
+  // Round 2: nạp song song revisions/chat của event đang chọn và revision active (nếu khác event)
+  const [revRes, chatRes, separateActiveRevRes] = await Promise.all([
+    defaultEventId
+      ? adminClient
+          .from("seasonal_revisions")
+          .select("*")
+          .eq("event_id", defaultEventId)
+          .order("version", { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: [] as DbSeasonalRevisionRow[] }),
+    defaultEventId
+      ? adminClient
+          .from("seasonal_chat_messages")
+          .select("*")
+          .eq("event_id", defaultEventId)
+          .order("created_at", { ascending: true })
+          .limit(60)
+      : Promise.resolve({ data: [] as DbSeasonalChatRow[] }),
+    needSeparateActiveRev && activeEvent?.activeRevisionId
+      ? adminClient
+          .from("seasonal_revisions")
+          .select("id, version, config_json, banner_r2_key")
+          .eq("id", activeEvent.activeRevisionId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const rawRevisions = (revRes.data ?? []) as DbSeasonalRevisionRow[];
+  const mappedRevisions = defaultEventRow
+    ? await Promise.all(rawRevisions.map((r) => mapRevisionRow(r, defaultEventRow.name)))
+    : [];
+
+  let activePreview: ActiveSeasonalPayload = {
+    ...EMPTY_ACTIVE_PAYLOAD,
+    nextStartsAt,
+  };
+
+  if (activeEvent && activeEvent.activeRevisionId) {
+    const isPinnedActive = Boolean(
+      settings.pinnedEventId && activeEvent.id === settings.pinnedEventId,
+    );
+
+    if (activeEvent.id === defaultEventId) {
+      const matched = mappedRevisions.find((r) => r.id === activeEvent!.activeRevisionId) ?? null;
+      if (!matched) {
+        const { data: fallbackRev } = await adminClient
+          .from("seasonal_revisions")
+          .select("id, version, config_json, banner_r2_key")
+          .eq("id", activeEvent.activeRevisionId)
+          .maybeSingle();
+        if (fallbackRev) {
+          const typedFallback = fallbackRev as {
+            id: string;
+            version: number;
+            config_json: unknown;
+            banner_r2_key: string | null;
+          };
+          const bannerUrl = typedFallback.banner_r2_key
+            ? await createPresignedR2Url(typedFallback.banner_r2_key, BANNER_URL_TTL_SECONDS)
+            : null;
+          activePreview = {
+            active: true,
+            eventId: activeEvent.id,
+            slug: activeEvent.slug,
+            name: activeEvent.name,
+            revisionId: typedFallback.id,
+            version: typedFallback.version,
+            startsAt: activeEvent.startsAt,
+            endsAt: activeEvent.endsAt,
+            bannerUrl: bannerUrl || null,
+            config: sanitizeSeasonalConfig(typedFallback.config_json, activeEvent.name),
+            isPinned: isPinnedActive,
+            nextStartsAt: null,
+          };
+        }
+      } else {
+        activePreview = {
+          active: true,
+          eventId: activeEvent.id,
+          slug: activeEvent.slug,
+          name: activeEvent.name,
+          revisionId: matched.id,
+          version: matched.version,
+          startsAt: activeEvent.startsAt,
+          endsAt: activeEvent.endsAt,
+          bannerUrl: matched.bannerUrl,
+          config: matched.config,
+          isPinned: isPinnedActive,
+          nextStartsAt: null,
+        };
+      }
+    } else if (separateActiveRevRes.data) {
+      const typedRev = separateActiveRevRes.data as {
+        id: string;
+        version: number;
+        config_json: unknown;
+        banner_r2_key: string | null;
+      };
+      const bannerUrl = typedRev.banner_r2_key
+        ? await createPresignedR2Url(typedRev.banner_r2_key, BANNER_URL_TTL_SECONDS)
+        : null;
+      activePreview = {
+        active: true,
+        eventId: activeEvent.id,
+        slug: activeEvent.slug,
+        name: activeEvent.name,
+        revisionId: typedRev.id,
+        version: typedRev.version,
+        startsAt: activeEvent.startsAt,
+        endsAt: activeEvent.endsAt,
+        bannerUrl: bannerUrl || null,
+        config: sanitizeSeasonalConfig(typedRev.config_json, activeEvent.name),
+        isPinned: isPinnedActive,
+        nextStartsAt: null,
+      };
+    }
+  }
+
   const events = rawEvents.map((row) =>
     mapEventRow(row, activePreview.eventId, settings.pinnedEventId),
   );
 
-  // Ưu tiên event được chọn, sau đó event đang chạy, sau đó event sắp tới gần nhất
-  const nowMs = Date.now();
-  const defaultEventId =
-    (selectedEventId && events.some((e) => e.id === selectedEventId) ? selectedEventId : null) ??
-    activePreview.eventId ??
-    events.find((e) => new Date(e.endsAt).getTime() > nowMs)?.id ??
-    events[0]?.id ??
-    null;
-
-  const selectedDetail = defaultEventId
-    ? await getAdminEventDetail(
-        adminClient,
-        defaultEventId,
-        activePreview.eventId,
-        settings.pinnedEventId,
-      ).catch(() => null)
+  const selectedDetail: AdminSeasonalEventDetailDto | null = defaultEventRow
+    ? {
+        event: mapEventRow(defaultEventRow, activePreview.eventId, settings.pinnedEventId),
+        revisions: mappedRevisions,
+        messages: ((chatRes.data ?? []) as DbSeasonalChatRow[]).map(mapChatRow),
+      }
     : null;
 
   return {
@@ -1205,6 +1384,93 @@ export async function activateSeasonalRevision(
       req,
     }),
   ]);
+
+  const activePreview = await computeActiveSeasonalPayloadFromDb(adminClient, new Date());
+  const { data: settingsRow } = await adminClient
+    .from("seasonal_settings")
+    .select("pinned_event_id")
+    .eq("id", 1)
+    .maybeSingle();
+  const pinnedEventId =
+    (settingsRow as { pinned_event_id?: string | null } | null)?.pinned_event_id ?? null;
+
+  return getAdminEventDetail(adminClient, eventId, activePreview.eventId, pinnedEventId);
+}
+
+export async function deleteSeasonalRevision(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  eventId: string,
+  revisionId: string,
+  req?: Request,
+): Promise<AdminSeasonalEventDetailDto> {
+  if (!UUID_RE.test(eventId) || !UUID_RE.test(revisionId)) {
+    throw new AppError("INVALID_ID", "Mã dịp lễ hoặc phiên bản không hợp lệ.", 400);
+  }
+
+  const [{ data: eventRow }, { data: revRow }] = await Promise.all([
+    adminClient
+      .from("seasonal_events")
+      .select("id, active_revision_id")
+      .eq("id", eventId)
+      .maybeSingle(),
+    adminClient
+      .from("seasonal_revisions")
+      .select("id, version, banner_r2_key")
+      .eq("id", revisionId)
+      .eq("event_id", eventId)
+      .maybeSingle(),
+  ]);
+
+  if (!eventRow) {
+    throw new AppError("EVENT_NOT_FOUND", "Không tìm thấy dịp lễ.", 404);
+  }
+  if (!revRow) {
+    throw new AppError("REVISION_NOT_FOUND", "Không tìm thấy phiên bản hiệu ứng.", 404);
+  }
+
+  if ((eventRow as { active_revision_id?: string | null }).active_revision_id === revisionId) {
+    throw new AppError(
+      "CANNOT_DELETE_ACTIVE_REVISION",
+      "Không thể xóa phiên bản đang được chọn. Hãy khôi phục sang phiên bản khác trước.",
+      400,
+    );
+  }
+
+  const bannerKey = (revRow as { banner_r2_key?: string | null }).banner_r2_key ?? null;
+  const { error } = await adminClient
+    .from("seasonal_revisions")
+    .delete()
+    .eq("id", revisionId)
+    .eq("event_id", eventId);
+
+  if (error) {
+    throw new AppError("SEASONAL_REVISION_DELETE_FAILED", "Không thể xóa phiên bản hiệu ứng.", 500);
+  }
+
+  if (bannerKey) {
+    const { count } = await adminClient
+      .from("seasonal_revisions")
+      .select("id", { count: "exact", head: true })
+      .eq("banner_r2_key", bannerKey);
+    if ((count ?? 0) === 0) {
+      runInBackground(() => deleteObjectsFromR2InBatches([bannerKey], 1).catch(() => {}));
+    }
+  }
+
+  await recordAdminAuditLog(adminClient, {
+    actorUserId: actor.userId,
+    actorEmail: actor.email,
+    action: "seasonal.revision.delete",
+    targetType: "seasonal_event",
+    targetId: eventId,
+    metadata: {
+      revisionId,
+      version: (revRow as { version: number }).version,
+      bannerRemoved: Boolean(bannerKey),
+    },
+    req,
+  });
 
   const activePreview = await computeActiveSeasonalPayloadFromDb(adminClient, new Date());
   const { data: settingsRow } = await adminClient

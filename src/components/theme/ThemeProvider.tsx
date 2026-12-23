@@ -1,13 +1,14 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   isCachedSeasonalPayloadFresh,
   type ActiveSeasonalPayload,
 } from "@/lib/seasonal/schema";
 import { THEME_STORAGE_KEY, type ColorMode } from "@/lib/theme/seasonal";
 import { SeasonalOverlay } from "./SeasonalOverlay";
+import { SeasonalWelcomeCurtain } from "./SeasonalWelcomeCurtain";
 
 interface ThemeContextValue {
   mode: ColorMode;
@@ -100,6 +101,7 @@ export function ThemeProvider({
   const [mode, setMode] = useState<ColorMode>("light");
   const [seasonal, setSeasonal] = useState<ActiveSeasonalPayload | null>(null);
   const [seasonalResolved, setSeasonalResolved] = useState(false);
+  const [curtainActive, setCurtainActive] = useState(false);
   const serverHydratedRef = useRef(false);
 
   const hydrateSeasonalFromServer = useCallback((payload: ActiveSeasonalPayload) => {
@@ -145,20 +147,32 @@ export function ThemeProvider({
     setMode(initialMode);
     setMounted(true);
 
+    let fallbackFetchTimer: number | null = null;
     if (!serverHydratedRef.current) {
       const cached = readClientSeasonalCache();
       if (cached.hit) {
         setSeasonal(normalizeActiveSeasonal(cached.payload));
         setSeasonalResolved(true);
+      } else {
+        fallbackFetchTimer = window.setTimeout(() => {
+          fallbackFetchTimer = null;
+          if (!serverHydratedRef.current) {
+            void refreshSeasonal({ force: false });
+          }
+        }, 120);
       }
-      void refreshSeasonal({ force: false });
     }
 
     const handleSeasonalUpdated = () => {
       void refreshSeasonal({ force: true });
     };
     window.addEventListener("go-and-go:seasonal-updated", handleSeasonalUpdated);
-    return () => window.removeEventListener("go-and-go:seasonal-updated", handleSeasonalUpdated);
+    return () => {
+      if (fallbackFetchTimer !== null) {
+        window.clearTimeout(fallbackFetchTimer);
+      }
+      window.removeEventListener("go-and-go:seasonal-updated", handleSeasonalUpdated);
+    };
   }, [refreshSeasonal]);
 
   useEffect(() => {
@@ -178,24 +192,32 @@ export function ThemeProvider({
     });
   }, []);
 
+  const contextValue = useMemo<ThemeContextValue>(
+    () => ({
+      mode,
+      toggleMode,
+      mounted,
+      seasonal,
+      seasonalResolved,
+      refreshSeasonal,
+      hydrateSeasonalFromServer,
+    }),
+    [mode, toggleMode, mounted, seasonal, seasonalResolved, refreshSeasonal, hydrateSeasonalFromServer],
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        mode,
-        toggleMode,
-        mounted,
-        seasonal,
-        seasonalResolved,
-        refreshSeasonal,
-        hydrateSeasonalFromServer,
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {!isAdminRoute && (
-        <SeasonalOverlay
-          config={seasonal?.active ? seasonal.config : null}
-          seed={seasonal?.revisionId ?? seasonal?.eventId ?? "seasonal"}
-          mode={mode}
-        />
+        <>
+          {!curtainActive && (
+            <SeasonalOverlay
+              config={seasonal?.active ? seasonal.config : null}
+              seed={seasonal?.revisionId ?? seasonal?.eventId ?? "seasonal"}
+              mode={mode}
+            />
+          )}
+          <SeasonalWelcomeCurtain onActiveChange={setCurtainActive} />
+        </>
       )}
       {children}
     </ThemeContext.Provider>

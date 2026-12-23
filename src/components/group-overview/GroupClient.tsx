@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, Eye, EyeOff, KeyRound, Lock, Trash2, UserPlus } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Lock, Trash2, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -356,17 +356,15 @@ export function GroupClient({
       <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <RoomBadges
-                visibility={overview.group.visibility}
-              />
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-brick-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-brick)] tabular-nums">
-                <Clock className="h-3 w-3" aria-hidden="true" />
-                <span>{remaining.label}</span>
-              </span>
-            </div>
+            <RoomBadges
+              visibility={overview.group.visibility}
+              expiresAt={overview.group.expiresAt}
+              showRemaining
+            />
 
-            <h1 className="text-2xl font-bold tracking-[-0.02em]">{overview.group.name}</h1>
+            <h1 className="break-words text-2xl font-bold tracking-[-0.02em]">
+              {overview.group.name}
+            </h1>
             <p className="text-sm text-[var(--ink-secondary)]">
               {overview.memberCount} thành viên
               {isMember
@@ -381,7 +379,7 @@ export function GroupClient({
                 type="button"
                 disabled={busy === "join"}
                 onClick={handleJoinPublic}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
                 <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{busy === "join" ? "Đang tham gia..." : "Tham gia phòng"}</span>
@@ -457,18 +455,34 @@ export function GroupClient({
       {notice && (
         <div
           role="status"
-          className="rounded-xl border border-[var(--status-finalized)]/30 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm font-medium text-[var(--status-finalized)]"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-start justify-between gap-2.5 rounded-xl border border-[var(--status-finalized)]/35 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm font-medium text-[var(--status-finalized)] shadow-lg md:bottom-6"
         >
-          {notice}
+          <span className="break-words">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Đóng thông báo"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-start justify-between gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)] shadow-lg md:bottom-6"
         >
-          {error}
+          <span className="break-words">{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            aria-label="Đóng thông báo lỗi"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -511,13 +525,14 @@ export function GroupClient({
                     value={newRoomPassword}
                     onChange={(e) => setNewRoomPassword(e.target.value)}
                     placeholder={`Mật khẩu mới (${ROOM_PASSWORD_MIN_LENGTH}–${ROOM_PASSWORD_MAX_LENGTH} ký tự)`}
-                    className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-11 pl-3.5 text-base sm:text-sm"
+                    className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] pr-12 pl-3.5 text-base sm:text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewRoomPassword((prev) => !prev)}
                     aria-label={showNewRoomPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                    aria-pressed={showNewRoomPassword}
+                    className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
                   >
                     {showNewRoomPassword ? (
                       <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -575,7 +590,7 @@ export function GroupClient({
                       type="button"
                       disabled={busy === "delete_room"}
                       onClick={() => void handleDeleteRoom()}
-                      className="min-h-10 rounded-xl bg-[var(--status-danger)] px-4 text-xs font-semibold text-white disabled:opacity-60"
+                      className="min-h-10 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
                     >
                       {busy === "delete_room" ? "Đang xóa..." : "Xác nhận xóa vĩnh viễn"}
                     </button>
@@ -609,7 +624,7 @@ export function GroupClient({
               type="button"
               disabled={busy === "join"}
               onClick={handleJoinPublic}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-6 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-6 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               <UserPlus className="h-4 w-4" aria-hidden="true" />
               <span>{busy === "join" ? "Đang tham gia..." : "Tham gia phòng ngay"}</span>

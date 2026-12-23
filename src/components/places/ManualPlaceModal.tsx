@@ -79,9 +79,13 @@ export function ManualPlaceModal({
   }
 
   return (
-    <ModalFrame titleId="manual-place-title" onBackdropClick={onClose}>
-      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-3.5">
-        <div>
+    <ModalFrame
+      titleId="manual-place-title"
+      onClose={onClose}
+      disableDismiss={submitting}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-3.5">
+        <div className="min-w-0">
           <h2 id="manual-place-title" className="text-lg font-bold text-[var(--ink-primary)]">
             Đề xuất địa điểm
           </h2>
@@ -91,9 +95,10 @@ export function ManualPlaceModal({
         </div>
         <button
           type="button"
+          disabled={submitting}
           onClick={onClose}
           aria-label="Đóng"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -120,7 +125,7 @@ export function ManualPlaceModal({
                 if (error) setError(null);
               }}
               placeholder="Ví dụ: Bún bò Cô Ba, CGV Landmark, Hồ bơi..."
-              className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-base text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-brick)] focus:outline-none sm:text-sm"
+              className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
             />
           </div>
 
@@ -133,8 +138,9 @@ export function ManualPlaceModal({
                 <button
                   key={cat.id}
                   type="button"
+                  aria-pressed={category === cat.id}
                   onClick={() => setCategory(cat.id)}
-                  className={`min-h-9 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+                  className={`min-h-10 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
                     category === cat.id
                       ? "border-[var(--ink-primary)] bg-[var(--ink-primary)] text-[var(--bg-paper)]"
                       : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -168,15 +174,16 @@ export function ManualPlaceModal({
           <div className="grid grid-cols-2 gap-2.5 border-t border-[var(--border-paper)] pt-4 sm:flex sm:items-center sm:justify-end">
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
-              className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               <PlusCircle className="h-4 w-4" aria-hidden="true" />
               <span>{submitting ? "Đang lưu..." : submitLabel}</span>

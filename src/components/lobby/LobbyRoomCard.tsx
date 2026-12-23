@@ -158,7 +158,7 @@ export function LobbyRoomCard({
                   type="button"
                   disabled={joiningId === room.group.id}
                   onClick={() => onJoinClick(room)}
-                  className="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl bg-[var(--accent-brick)] px-3 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+                  className="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl bg-[var(--accent-brick-solid)] px-3 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
                 >
                   {joiningId === room.group.id ? "Đang vào..." : "Tham gia"}
                 </button>
@@ -173,7 +173,7 @@ export function LobbyRoomCard({
             <button
               type="button"
               onClick={() => onJoinClick(room)}
-              className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-3 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+              className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
             >
               <KeyRound className="h-4 w-4" aria-hidden="true" />
               <span>Nhập mật khẩu để vào</span>

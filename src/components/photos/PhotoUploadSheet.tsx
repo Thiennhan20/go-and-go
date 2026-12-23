@@ -227,26 +227,32 @@ export function PhotoUploadSheet({
   const remainingToUpload = items.filter((it) => it.status !== "done").length;
 
   return (
-    <ModalFrame titleId="photo-upload-title" size="lg">
-      <header className="modal-header">
-        <div>
+    <ModalFrame
+      titleId="photo-upload-title"
+      size="lg"
+      onClose={onClose}
+      disableDismiss={uploading}
+    >
+      <header className="modal-header items-center border-b border-[var(--border-paper)] pb-3">
+        <div className="min-w-0">
           <h2 id="photo-upload-title" className="text-lg font-bold text-[var(--ink-primary)]">
             Đăng ảnh vào phòng
           </h2>
-          <p className="mt-0.5 text-sm text-[var(--ink-secondary)]">
+          <p className="mt-0.5 truncate text-sm text-[var(--ink-secondary)]">
             Phòng: <span className="font-semibold text-[var(--ink-primary)]">{placeName}</span>
           </p>
         </div>
         <button
           type="button"
+          disabled={uploading}
           onClick={onClose}
           aria-label="Đóng hộp thoại"
-          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+          className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </header>
-      <div className="modal-content overflow-y-auto">
+      <div className="modal-content flex-1 overflow-y-auto pt-4">
         <input
           ref={cameraInputRef}
           type="file"
@@ -291,6 +297,15 @@ export function PhotoUploadSheet({
           </button>
         </div>
 
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
+          >
+            {errorMessage}
+          </div>
+        )}
+
         {items.length > 0 && (
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
@@ -302,7 +317,7 @@ export function PhotoUploadSheet({
                     for (const it of items) URL.revokeObjectURL(it.previewUrl);
                     setItems([]);
                   }}
-                  className="font-semibold text-[var(--ink-muted)] hover:text-[var(--status-danger)]"
+                  className="inline-flex min-h-9 items-center rounded-lg px-2 font-semibold text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)]"
                 >
                   Xóa tất cả
                 </button>
@@ -331,8 +346,11 @@ export function PhotoUploadSheet({
                     </div>
                   )}
                   {item.status === "error" && (
-                    <div className="absolute inset-x-0 bottom-0 bg-red-900/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      Lỗi tải lên
+                    <div
+                      title={item.error || "Lỗi tải lên"}
+                      className="absolute inset-x-0 bottom-0 bg-[#961c24]/95 px-1.5 py-1 text-[10px] font-semibold leading-tight text-white"
+                    >
+                      <span className="line-clamp-2">{item.error || "Lỗi tải lên"}</span>
                     </div>
                   )}
                   {!uploading && item.status !== "done" && (
@@ -340,7 +358,7 @@ export function PhotoUploadSheet({
                       type="button"
                       onClick={() => removeItem(item.id)}
                       aria-label="Bỏ ảnh này"
-                      className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white hover:bg-red-600"
+                      className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-black/75 text-white hover:bg-[#b92b32]"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -391,21 +409,19 @@ export function PhotoUploadSheet({
                   <span>Đang tối ưu &amp; tải ảnh lên...</span>
                   <span className="tabular-nums font-semibold">{progress}%</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  role="progressbar"
+                  aria-label="Tiến trình tải ảnh"
+                  aria-valuenow={progress}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+                >
                   <div
-                    className="h-full rounded-full bg-[var(--accent-brick)] transition-all duration-200"
+                    className="h-full rounded-full bg-[var(--accent-brick-solid)] transition-all duration-200"
                     style={{ width: `${progress}%` }}
                   />
                 </div>
-              </div>
-            )}
-
-            {errorMessage && (
-              <div
-                role="alert"
-                className="rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-3 py-2 text-xs text-[var(--status-danger)]"
-              >
-                {errorMessage}
               </div>
             )}
 
@@ -414,7 +430,7 @@ export function PhotoUploadSheet({
                 type="button"
                 disabled={uploading}
                 onClick={onClose}
-                className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
               >
                 Hủy
               </button>
@@ -422,7 +438,7 @@ export function PhotoUploadSheet({
                 type="button"
                 disabled={uploading || remainingToUpload === 0}
                 onClick={startUpload}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
                 {errorMessage && <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 <span>

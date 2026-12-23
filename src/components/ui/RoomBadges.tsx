@@ -24,18 +24,22 @@ export function RoomBadges({
 
   if (variant === "overlay") {
     return (
-      <div className={`flex flex-wrap items-center gap-2 text-xs font-semibold ${className}`}>
-        <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 backdrop-blur-xs">
+      <div className={`flex flex-wrap items-center gap-2 text-xs font-semibold text-white ${className}`}>
+        <span className="inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-white backdrop-blur-xs">
           {isPrivate ? (
-            <Lock className="h-3 w-3" aria-hidden="true" />
+            <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
           ) : (
-            <Globe className="h-3 w-3" aria-hidden="true" />
+            <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
           <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
         </span>
         {showRemaining && remaining && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 tabular-nums backdrop-blur-xs">
-            <Clock className="h-3 w-3" aria-hidden="true" />
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 tabular-nums backdrop-blur-xs ${
+              remaining.expired ? "bg-black/55 text-white/85" : "bg-black/65 text-white"
+            }`}
+          >
+            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{remaining.label}</span>
           </span>
         )}
@@ -53,9 +57,9 @@ export function RoomBadges({
         }`}
       >
         {isPrivate ? (
-          <Lock className="h-3 w-3" aria-hidden="true" />
+          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
         ) : (
-          <Globe className="h-3 w-3" aria-hidden="true" />
+          <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
         )}
         <span>{isPrivate ? "Riêng tư" : "Công khai"}</span>
       </span>
@@ -63,15 +67,14 @@ export function RoomBadges({
         <span
           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
             remaining.expired
-              ? "bg-[var(--bg-subtle)] text-[var(--ink-muted)]"
+              ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
               : "bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
           }`}
         >
-          <Clock className="h-3 w-3" aria-hidden="true" />
+          <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span>{remaining.label}</span>
         </span>
       )}
     </div>
   );
 }
-

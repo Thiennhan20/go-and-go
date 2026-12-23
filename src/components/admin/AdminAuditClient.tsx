@@ -1,7 +1,13 @@
 "use client";
 
-import { ClipboardList } from "lucide-react";
+import { ClipboardList, Download, Loader2, Search } from "lucide-react";
 import { useState } from "react";
+import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
+import {
+  ADMIN_ACTION_LABELS,
+  ADMIN_TARGET_TYPE_LABELS,
+  getAdminActionLabel,
+} from "@/lib/admin/action-labels";
 import type { AdminAuditLogItem } from "@/lib/data/admin";
 import type { PaginatedResult } from "@/lib/domain/types";
 
@@ -21,46 +27,66 @@ function formatVietnamDateTime(iso: string): string {
   }
 }
 
-const ACTION_FILTER_OPTIONS = [
+const ACTION_FILTER_OPTIONS: SelectMenuOption[] = [
   { value: "all", label: "Tất cả hành động" },
-  { value: "room.delete", label: "Xóa phòng (room.delete)" },
-  { value: "seasonal.event.generate", label: "Tạo hiệu ứng AI (seasonal.event.generate)" },
-  { value: "seasonal.chat.refine", label: "Chat sửa hiệu ứng (seasonal.chat.refine)" },
-  { value: "seasonal.banner.upload", label: "Tải ảnh banner (seasonal.banner.upload)" },
-  { value: "seasonal.settings.update", label: "Đổi cài đặt mùa lễ (seasonal.settings.update)" },
-  { value: "seasonal.event.create", label: "Thêm dịp lễ (seasonal.event.create)" },
-  { value: "seasonal.event.update", label: "Sửa dịp lễ (seasonal.event.update)" },
-  { value: "seasonal.event.delete", label: "Xóa dịp lễ (seasonal.event.delete)" },
-  { value: "seasonal.revision.activate", label: "Khôi phục phiên bản (seasonal.revision.activate)" },
-  { value: "seasonal.prepare.run", label: "Chạy lịch chuẩn bị (seasonal.prepare.run)" },
-] as const;
+  ...Object.entries(ADMIN_ACTION_LABELS).map(([value, label]) => ({ value, label })),
+];
+
+const TARGET_TYPE_OPTIONS: SelectMenuOption[] = [
+  { value: "all", label: "Mọi đối tượng" },
+  ...Object.entries(ADMIN_TARGET_TYPE_LABELS).map(([value, label]) => ({ value, label })),
+];
 
 export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
   const [items, setItems] = useState<AdminAuditLogItem[]>(initialPage.items);
   const [nextCursor, setNextCursor] = useState<string | null>(initialPage.nextCursor);
   const [hasMore, setHasMore] = useState<boolean>(initialPage.hasMore);
+
   const [actionFilter, setActionFilter] = useState<string>("all");
+  const [targetTypeFilter, setTargetTypeFilter] = useState<string>("all");
+  const [searchQ, setSearchQ] = useState<string>("");
+  const [fromDate, setFromDate] = useState<string>("");
+  const [toDate, setToDate] = useState<string>("");
+
   const [loadingFilter, setLoadingFilter] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function buildFilterParams(opts: {
+    action: string;
+    targetType: string;
+    q: string;
+    fromDate: string;
+    toDate: string;
+    cursor?: string | null;
+    format?: "csv" | "json";
+  }) {
+    const sp = new URLSearchParams();
+    if (!opts.format) sp.set("limit", "25");
+    if (opts.action && opts.action !== "all") sp.set("action", opts.action);
+    if (opts.targetType && opts.targetType !== "all") sp.set("targetType", opts.targetType);
+    if (opts.q.trim()) sp.set("q", opts.q.trim());
+    if (opts.fromDate) sp.set("fromDate", opts.fromDate);
+    if (opts.toDate) sp.set("toDate", opts.toDate);
+    if (opts.cursor) sp.set("cursor", opts.cursor);
+    if (opts.format) sp.set("format", opts.format);
+    return sp;
+  }
+
   async function fetchAuditLogs(opts: {
     action: string;
+    targetType: string;
+    q: string;
+    fromDate: string;
+    toDate: string;
     cursor?: string | null;
     append?: boolean;
   }) {
-    if (opts.append) {
-      setLoadingMore(true);
-    } else {
-      setLoadingFilter(true);
-    }
+    if (opts.append) setLoadingMore(true);
+    else setLoadingFilter(true);
     setError(null);
     try {
-      const sp = new URLSearchParams();
-      sp.set("limit", "25");
-      if (opts.action && opts.action !== "all") sp.set("action", opts.action);
-      if (opts.cursor) sp.set("cursor", opts.cursor);
-
+      const sp = buildFilterParams(opts);
       const res = await fetch(`/api/admin/audit?${sp.toString()}`, { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminAuditLogItem>
@@ -81,44 +107,156 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
     }
   }
 
-  function handleActionFilterChange(nextAction: string) {
-    setActionFilter(nextAction);
-    void fetchAuditLogs({ action: nextAction });
+  function handleExport(format: "csv" | "json") {
+    const sp = buildFilterParams({
+      action: actionFilter,
+      targetType: targetTypeFilter,
+      q: searchQ,
+      fromDate,
+      toDate,
+      format,
+    });
+    window.location.href = `/api/admin/audit?${sp.toString()}`;
   }
 
-  async function handleLoadMore() {
-    if (!hasMore || !nextCursor || loadingMore || loadingFilter) return;
-    await fetchAuditLogs({ action: actionFilter, cursor: nextCursor, append: true });
-  }
+  const currentFilters = {
+    action: actionFilter,
+    targetType: targetTypeFilter,
+    q: searchQ,
+    fromDate,
+    toDate,
+  };
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
-            <h1 className="text-xl font-bold tracking-[-0.02em]">Nhật ký quản trị</h1>
+      <div className="space-y-4 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
+              <h1 className="text-xl font-bold tracking-[-0.02em]">Nhật ký quản trị</h1>
+            </div>
+            <p className="text-xs text-[var(--ink-secondary)]">
+              Lọc theo hành động, đối tượng, email thực hiện, mã mục tiêu hoặc khoảng ngày.
+            </p>
           </div>
-          <p className="text-xs text-[var(--ink-secondary)]">
-            Ghi nhận tự động mọi thao tác quản trị (chỉ thêm mới, không chỉnh sửa từ phía ứng dụng).
-          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleExport("csv")}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Xuất CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExport("json")}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Xuất JSON</span>
+            </button>
+          </div>
         </div>
 
-        <label className="flex shrink-0 flex-col gap-1 text-xs font-semibold text-[var(--ink-secondary)]">
-          <span>Lọc hành động</span>
-          <select
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void fetchAuditLogs(currentFilters);
+          }}
+          className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_200px_170px_auto]"
+        >
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              placeholder="Email thực hiện hoặc target ID..."
+              className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] pl-9 pr-3 text-sm"
+            />
+          </div>
+          <SelectMenu
+            ariaLabel="Lọc hành động"
             value={actionFilter}
+            options={ACTION_FILTER_OPTIONS}
             disabled={loadingFilter}
-            onChange={(e) => handleActionFilterChange(e.target.value)}
-            className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-primary)]"
+            onChange={(nextAction) => {
+              setActionFilter(nextAction);
+              void fetchAuditLogs({ ...currentFilters, action: nextAction });
+            }}
+          />
+          <SelectMenu
+            ariaLabel="Lọc loại đối tượng"
+            value={targetTypeFilter}
+            options={TARGET_TYPE_OPTIONS}
+            disabled={loadingFilter}
+            onChange={(nextType) => {
+              setTargetTypeFilter(nextType);
+              void fetchAuditLogs({ ...currentFilters, targetType: nextType });
+            }}
+          />
+          <button
+            type="submit"
+            disabled={loadingFilter}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--ink-primary)] px-4 text-sm font-semibold text-[var(--bg-paper)]"
           >
-            {ACTION_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            {loadingFilter && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>Lọc</span>
+          </button>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <label className="inline-flex items-center gap-1.5">
+            <span className="text-[var(--ink-muted)]">Từ:</span>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="min-h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-paper)] px-2"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="text-[var(--ink-muted)]">Đến:</span>
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="min-h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-paper)] px-2"
+            />
+          </label>
+          {(actionFilter !== "all" ||
+            targetTypeFilter !== "all" ||
+            searchQ.trim() !== "" ||
+            fromDate ||
+            toDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setActionFilter("all");
+                setTargetTypeFilter("all");
+                setSearchQ("");
+                setFromDate("");
+                setToDate("");
+                void fetchAuditLogs({
+                  action: "all",
+                  targetType: "all",
+                  q: "",
+                  fromDate: "",
+                  toDate: "",
+                });
+              }}
+              className="min-h-9 rounded-lg border border-[var(--border-paper)] px-2.5 font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+            >
+              Xóa bộ lọc
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -131,27 +269,33 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
       )}
 
       {loadingFilter ? (
-        <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-          Đang lọc nhật ký…
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-sm text-[var(--ink-muted)]"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-brick)]" aria-hidden="true" />
+          <span>Đang lọc nhật ký…</span>
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-          Chưa có bản ghi nhật ký nào.
+          Không có bản ghi nhật ký nào khớp bộ lọc.
         </div>
       ) : (
         <ul className="space-y-2.5">
           {items.map((log) => (
             <li
               key={log.id}
-              className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4 space-y-2"
+              className="space-y-2 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <code className="rounded-lg bg-[var(--accent-brick-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-brick)]">
-                    {log.action}
-                  </code>
-                  <span className="text-xs font-semibold text-[var(--ink-secondary)]">
-                    {log.targetType}
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="rounded-lg bg-[var(--accent-brick-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-brick)]">
+                    {getAdminActionLabel(log.action)}
+                  </span>
+                  <span className="break-all text-xs text-[var(--ink-secondary)]">
+                    <code className="text-[11px] text-[var(--ink-muted)]">{log.action}</code>
+                    {" · "}
+                    <span className="font-semibold">{log.targetType}</span>
                     {log.targetId ? ` (${log.targetId})` : ""}
                   </span>
                 </div>
@@ -161,7 +305,7 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--ink-secondary)]">
-                <span>
+                <span className="break-all">
                   Thực hiện bởi:{" "}
                   <strong className="font-semibold text-[var(--ink-primary)]">
                     {log.actorEmail || log.actorUserId || "Hệ thống"}
@@ -171,9 +315,14 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
               </div>
 
               {Object.keys(log.metadata).length > 0 && (
-                <pre className="overflow-x-auto rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-2.5 text-[11px] text-[var(--ink-secondary)]">
-                  {JSON.stringify(log.metadata, null, 2)}
-                </pre>
+                <details className="group rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]">
+                  <summary className="flex min-h-9 cursor-pointer items-center px-3 text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
+                    Xem chi tiết kỹ thuật
+                  </summary>
+                  <pre className="max-h-48 overflow-auto border-t border-[var(--border-paper)] p-2.5 text-[11px] text-[var(--ink-secondary)]">
+                    {JSON.stringify(log.metadata, null, 2)}
+                  </pre>
+                </details>
               )}
             </li>
           ))}
@@ -185,7 +334,9 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
           <button
             type="button"
             disabled={loadingMore}
-            onClick={() => void handleLoadMore()}
+            onClick={() =>
+              void fetchAuditLogs({ ...currentFilters, cursor: nextCursor, append: true })
+            }
             className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 text-sm font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-60"
           >
             {loadingMore ? "Đang tải thêm…" : "Tải thêm nhật ký"}
@@ -195,4 +346,3 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
     </div>
   );
 }
-

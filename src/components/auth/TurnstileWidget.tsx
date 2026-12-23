@@ -245,8 +245,10 @@ export function TurnstileWidget({
     if (lastResetNonceRef.current === resetNonce) return;
     lastResetNonceRef.current = resetNonce;
     setIsInteractive(false);
+    setLoadFailed(false);
     onTokenChangeRef.current(null);
     onInteractiveChangeRef.current?.(false);
+    onLoadFailedChangeRef.current?.(false);
     if (widgetIdRef.current && window.turnstile) {
       try {
         window.turnstile.reset(widgetIdRef.current);
@@ -262,6 +264,7 @@ export function TurnstileWidget({
 
   return (
     <div
+      role="group"
       aria-labelledby={labelId}
       className={isVisible ? [className, "space-y-1.5"].filter(Boolean).join(" ") : undefined}
     >
@@ -270,13 +273,22 @@ export function TurnstileWidget({
       </span>
       <div
         ref={containerRef}
-        className="w-full overflow-hidden rounded-lg leading-none [&_iframe]:align-bottom"
+        className="w-full overflow-x-auto rounded-lg leading-none [&_iframe]:align-bottom"
       />
       {loadFailed && (
-        <p role="alert" className="text-xs leading-relaxed text-[var(--status-danger)]">
-          Không tải được hộp xác minh bảo mật (có thể do trình chặn quảng cáo hoặc mạng chậm). Hãy
-          thử tải lại trang hoặc tắt trình chặn quảng cáo cho trang web này.
-        </p>
+        <div role="alert" className="space-y-1.5 text-xs leading-relaxed text-[var(--status-danger)]">
+          <p>
+            Không tải được hộp xác minh bảo mật (có thể do trình chặn quảng cáo hoặc mạng chậm).
+            Hãy thử tải lại hoặc tắt trình chặn quảng cáo cho trang web này.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex min-h-9 items-center rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90"
+          >
+            Thử tải lại trang
+          </button>
+        </div>
       )}
     </div>
   );

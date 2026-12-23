@@ -32,6 +32,7 @@ interface LobbyClientProps {
   initialHasMore: boolean;
   serviceReady: boolean;
   initialSeasonal?: ActiveSeasonalPayload | null;
+  initialBannerDismissed?: boolean;
 }
 
 const DEFAULT_FILTER_SIG = JSON.stringify({
@@ -63,6 +64,7 @@ export function LobbyClient({
   initialHasMore,
   serviceReady,
   initialSeasonal,
+  initialBannerDismissed = false,
 }: LobbyClientProps) {
   const router = useRouter();
   const { profile, setProfile } = useMainProfile();
@@ -325,8 +327,6 @@ export function LobbyClient({
     <>
       <SeasonalHydrator initialSeasonal={initialSeasonal} />
       <div className="space-y-5">
-        <SeasonalBanner initialSeasonal={initialSeasonal} />
-
         {!serviceReady && (
           <div
             role="status"
@@ -350,14 +350,13 @@ export function LobbyClient({
                 Phòng chờ ăn uống &amp; vui chơi
               </h1>
               <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-                Xem tự do mọi phòng đang mở trong 24 giờ không cần đăng nhập. Muốn tham gia, tạo
-                phòng hoặc đăng ảnh check-in kèm định vị thì đăng nhập nhanh bằng Email hoặc Google.
+                Mở phòng hẹn 24h, bình chọn địa điểm và chia sẻ ảnh cùng bạn bè.
               </p>
             </div>
             <button
               type="button"
               onClick={handleCreateClick}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>Tạo phòng 24h</span>
@@ -373,6 +372,11 @@ export function LobbyClient({
             onShowExpiredChange={setShowExpired}
           />
         </section>
+
+        <SeasonalBanner
+          initialSeasonal={initialSeasonal}
+          initialDismissed={initialBannerDismissed}
+        />
 
         {errorMessage && (
           <div
@@ -395,7 +399,7 @@ export function LobbyClient({
             <button
               type="button"
               onClick={handleCreateClick}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>Tạo phòng ngay</span>

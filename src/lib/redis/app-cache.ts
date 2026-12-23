@@ -22,6 +22,16 @@ const PROFILE_CACHE_TTL_SECONDS = 300;
 const SEASONAL_ACTIVE_CACHE_KEY = "cache:seasonal:active:v1";
 const SEASONAL_ACTIVE_CACHE_TTL_SECONDS = 900;
 
+const APP_SETTINGS_CACHE_KEY = "cache:app:settings:v1";
+const APP_SETTINGS_CACHE_TTL_SECONDS = 60;
+
+const USER_BAN_CACHE_TTL_SECONDS = 300;
+
+export interface CachedUserBanState {
+  bannedUntil: string | null;
+  reason: string | null;
+}
+
 export interface CachedLobbyStats {
   memberCount: number;
   photoCount: number;
@@ -157,5 +167,47 @@ export async function setCachedActiveSeasonal(
 
 export async function invalidateActiveSeasonalCache(): Promise<void> {
   await redisDeleteKeys(SEASONAL_ACTIVE_CACHE_KEY);
+}
+
+export async function getCachedAppSettings<T>(): Promise<T | null> {
+  return redisGetJson<T>(APP_SETTINGS_CACHE_KEY);
+}
+
+export async function setCachedAppSettings<T>(settings: T): Promise<void> {
+  await redisSetJson(APP_SETTINGS_CACHE_KEY, settings, APP_SETTINGS_CACHE_TTL_SECONDS);
+}
+
+export async function invalidateAppSettingsCache(): Promise<void> {
+  await redisDeleteKeys(APP_SETTINGS_CACHE_KEY);
+}
+
+function buildUserBanCacheKey(userId: string): string {
+  return `cache:user:ban:v1:${userId}`;
+}
+
+export async function getCachedUserBanState(
+  userId: string,
+): Promise<CachedUserBanState | null> {
+  return redisGetJson<CachedUserBanState>(buildUserBanCacheKey(userId));
+}
+
+export async function setCachedUserBanState(
+  userId: string,
+  state: CachedUserBanState,
+): Promise<void> {
+  await redisSetJson(buildUserBanCacheKey(userId), state, USER_BAN_CACHE_TTL_SECONDS);
+}
+
+export async function invalidateUserBanCache(userId: string): Promise<void> {
+  await redisDeleteKeys(buildUserBanCacheKey(userId));
+}
+
+export async function invalidateAllAppCaches(): Promise<void> {
+  await Promise.all([
+    invalidateLobbyCache(),
+    invalidatePublicFeedCache(),
+    invalidateActiveSeasonalCache(),
+    invalidateAppSettingsCache(),
+  ]);
 }
 

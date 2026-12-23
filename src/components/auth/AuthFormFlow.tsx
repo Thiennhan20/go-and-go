@@ -77,33 +77,39 @@ export function AuthFormFlow({
     <>
       {(mode === "login" || mode === "register") && (
         <div
-          role="tablist"
+          role="group"
           aria-label="Chọn đăng nhập hoặc đăng ký"
           className="mt-4 grid grid-cols-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-1"
         >
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "login"}
+            aria-pressed={mode === "login"}
             onClick={() => switchTab("login")}
-            className={`${compact ? "min-h-9" : "min-h-10"} rounded-lg text-sm font-semibold transition-colors ${
+            className="min-h-10 rounded-lg text-sm font-semibold transition-colors"
+            style={
               mode === "login"
-                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-xs"
-                : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
+                ? {
+                    backgroundColor: "var(--bg-surface)",
+                    color: "var(--ink-primary)",
+                  }
+                : { color: "var(--ink-secondary)" }
+            }
           >
             Đăng nhập
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={mode === "register"}
+            aria-pressed={mode === "register"}
             onClick={() => switchTab("register")}
-            className={`${compact ? "min-h-9" : "min-h-10"} rounded-lg text-sm font-semibold transition-colors ${
+            className="min-h-10 rounded-lg text-sm font-semibold transition-colors"
+            style={
               mode === "register"
-                ? "bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-xs"
-                : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
+                ? {
+                    backgroundColor: "var(--bg-surface)",
+                    color: "var(--ink-primary)",
+                  }
+                : { color: "var(--ink-secondary)" }
+            }
           >
             Đăng ký
           </button>
@@ -128,7 +134,7 @@ export function AuthFormFlow({
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ten.ban@email.com"
+                placeholder="Nhập địa chỉ email"
                 className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-base text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] sm:text-sm"
               />
             </div>
@@ -142,7 +148,7 @@ export function AuthFormFlow({
               <button
                 type="button"
                 onClick={openForgot}
-                className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
+                className="rounded-md px-1 py-1 text-xs font-semibold text-[var(--accent-brick)] hover:underline"
               >
                 Quên mật khẩu?
               </button>
@@ -160,13 +166,14 @@ export function AuthFormFlow({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Nhập mật khẩu"
-                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-11 text-base text-[var(--ink-primary)] sm:text-sm"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-12 text-base text-[var(--ink-primary)] sm:text-sm"
               />
               <button
                 type="button"
                 aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                aria-pressed={showPassword}
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2 top-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -195,7 +202,7 @@ export function AuthFormFlow({
                     type="button"
                     disabled={resending}
                     onClick={() => void handleResendVerification()}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold underline disabled:opacity-60"
+                    className="inline-flex min-h-9 items-center gap-1.5 py-1 text-xs font-bold underline disabled:opacity-60"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${resending ? "animate-spin" : ""}`} />
                     <span>{resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}</span>
@@ -208,7 +215,7 @@ export function AuthFormFlow({
           <button
             type="submit"
             disabled={loading}
-            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
           >
             {loading ? "Đang đăng nhập..." : "Đăng nhập"}
           </button>
@@ -239,7 +246,7 @@ export function AuthFormFlow({
                 maxLength={50}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Ví dụ: Ngọc Linh"
+                placeholder="Nhập tên hiển thị của bạn"
                 className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
               />
             </div>
@@ -261,7 +268,7 @@ export function AuthFormFlow({
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ten.ban@email.com"
+                placeholder="Nhập địa chỉ email"
                 className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
               />
             </div>
@@ -281,20 +288,28 @@ export function AuthFormFlow({
                 type={showPassword ? "text" : "password"}
                 required
                 autoComplete="new-password"
+                aria-describedby={`${idPrefix}-reg-password-hint`}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Ít nhất 8 ký tự (gồm chữ và số)"
-                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-11 text-base text-[var(--ink-primary)] sm:text-sm"
+                placeholder="Nhập mật khẩu mới"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-12 text-base text-[var(--ink-primary)] sm:text-sm"
               />
               <button
                 type="button"
                 aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                aria-pressed={showPassword}
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2 top-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <p
+              id={`${idPrefix}-reg-password-hint`}
+              className="mt-1 text-xs text-[var(--ink-muted)]"
+            >
+              Ít nhất 8 ký tự, gồm cả chữ và số.
+            </p>
           </div>
 
           {error && (
@@ -311,7 +326,7 @@ export function AuthFormFlow({
             <button
               type="submit"
               disabled={loading}
-              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               {loading ? "Đang tạo tài khoản..." : "Đăng ký & gửi email kích hoạt"}
             </button>
@@ -371,7 +386,7 @@ export function AuthFormFlow({
               type="button"
               disabled={checkingSession}
               onClick={() => void checkSession(true)}
-              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               {checkingSession ? "Đang kiểm tra..." : "Tôi đã xác nhận email"}
             </button>
@@ -382,14 +397,14 @@ export function AuthFormFlow({
                   type="button"
                   disabled={resending}
                   onClick={() => void handleResendVerification()}
-                  className="text-xs font-semibold text-[var(--ink-secondary)] hover:underline disabled:opacity-60"
+                  className="inline-flex min-h-9 items-center py-1 text-xs font-semibold text-[var(--ink-secondary)] hover:underline disabled:opacity-60"
                 >
                   {resending ? "Đang gửi lại..." : "Gửi lại email kích hoạt"}
                 </button>
                 <button
                   type="button"
                   onClick={() => switchTab("login")}
-                  className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
+                  className="inline-flex min-h-9 items-center py-1 text-xs font-semibold text-[var(--accent-brick)] hover:underline"
                 >
                   Chuyển sang Đăng nhập
                 </button>
@@ -417,7 +432,7 @@ export function AuthFormFlow({
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ten.ban@email.com"
+                placeholder="Nhập địa chỉ email"
                 className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
               />
             </div>
@@ -447,7 +462,7 @@ export function AuthFormFlow({
               <button
                 type="submit"
                 disabled={loading}
-                className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+                className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
                 {loading ? "Đang gửi..." : "Gửi link đặt lại mật khẩu"}
               </button>
@@ -479,20 +494,28 @@ export function AuthFormFlow({
                 type={showPassword ? "text" : "password"}
                 required
                 autoComplete="new-password"
+                aria-describedby={`${idPrefix}-reset-password-hint`}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Ít nhất 8 ký tự (gồm chữ và số)"
-                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-11 text-base text-[var(--ink-primary)] sm:text-sm"
+                placeholder="Nhập mật khẩu mới"
+                className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-12 text-base text-[var(--ink-primary)] sm:text-sm"
               />
               <button
                 type="button"
                 aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                aria-pressed={showPassword}
                 onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2 top-1.5 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             </div>
+            <p
+              id={`${idPrefix}-reset-password-hint`}
+              className="mt-1 text-xs text-[var(--ink-muted)]"
+            >
+              Ít nhất 8 ký tự, gồm cả chữ và số.
+            </p>
           </div>
 
           <div>
@@ -529,7 +552,7 @@ export function AuthFormFlow({
           <button
             type="submit"
             disabled={loading}
-            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
           >
             {loading ? "Đang cập nhật..." : "Lưu mật khẩu mới"}
           </button>
@@ -554,7 +577,7 @@ export function AuthFormFlow({
                 maxLength={50}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Ví dụ: Ngọc Linh"
+                placeholder="Nhập tên hiển thị của bạn"
                 className="min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
               />
             </div>
@@ -572,7 +595,7 @@ export function AuthFormFlow({
           <button
             type="submit"
             disabled={loading}
-            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+            className="min-h-11 w-full rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
           >
             {loading ? "Đang lưu..." : "Hoàn tất"}
           </button>

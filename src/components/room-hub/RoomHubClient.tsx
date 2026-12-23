@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Lock, UserPlus } from "lucide-react";
+import { AlertCircle, Lock, UserPlus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -308,8 +308,9 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     });
     if (!res.ok) {
       const json = await res.json().catch(() => ({}));
-      setErrorMessage(json.error?.message || "Không thể xóa ảnh.");
-      return;
+      const msg = json.error?.message || "Không thể xóa ảnh.";
+      setErrorMessage(msg);
+      throw new Error(msg);
     }
     setData((prev) => ({
       ...prev,
@@ -501,7 +502,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         <div>
           <Link
             href="/"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
           >
             Quay về sảnh phòng chờ
           </Link>
@@ -517,10 +518,20 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-start justify-between gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)] shadow-lg md:bottom-6"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{errorMessage}</span>
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="break-words">{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            aria-label="Đóng thông báo lỗi"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -548,7 +559,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
               type="button"
               disabled={joining}
               onClick={handleJoinClick}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-6 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)] disabled:opacity-60"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-6 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
             >
               <UserPlus className="h-4 w-4" aria-hidden="true" />
               <span>{joining ? "Đang tham gia..." : "Tham gia phòng ngay"}</span>

@@ -52,20 +52,8 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
       setEditingName(false);
       setAvatarError(null);
       setNameError(null);
-      return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (editingName) {
-        e.preventDefault();
-        cancelEditName();
-        return;
-      }
-      handleClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, editingName, cancelEditName, handleClose]);
+  }, [open]);
 
   useEffect(() => {
     if (!editingName) {
@@ -186,9 +174,11 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
     <ModalFrame
       titleId="profile-modal-title"
       size="md"
+      onClose={editingName ? cancelEditName : handleClose}
       onBackdropClick={handleClose}
+      disableDismiss={busy || savingName}
     >
-      <header className="modal-header flex items-center justify-between border-b border-[var(--border-paper)]">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-paper)] px-5 py-3.5">
         <h2 id="profile-modal-title" className="text-base font-bold text-[var(--ink-primary)]">
           Hồ sơ cá nhân
         </h2>
@@ -203,7 +193,7 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
         </button>
       </header>
 
-      <div className="modal-content space-y-5 py-5">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
         <div className="flex flex-col items-center gap-4">
           <div className="relative inline-flex items-center justify-center rounded-full shadow-md">
             <UserAvatar
@@ -238,7 +228,9 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
             ref={inputRef}
             type="file"
             accept="image/*"
-            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
             onChange={(e) => handleFileChange(e.target.files?.[0])}
           />
 
@@ -295,7 +287,7 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
                 disabled={savingName}
                 onChange={(e) => setNameDraft(e.target.value)}
                 placeholder="Tên hiển thị của bạn"
-                className="min-h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-base text-[var(--ink-primary)] focus:border-[var(--accent-brick)] focus:outline-none sm:flex-1 sm:text-sm"
+                className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-base text-[var(--ink-primary)] sm:flex-1 sm:text-sm"
               />
               <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
                 <button
@@ -303,7 +295,7 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
                   disabled={savingName || !nameDraft.trim()}
                   aria-label="Lưu tên hiển thị"
                   title="Lưu tên"
-                  className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl bg-[var(--ink-primary)] px-3.5 text-xs font-semibold text-[var(--bg-paper)] hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl bg-[var(--ink-primary)] px-3.5 text-xs font-semibold text-[var(--bg-paper)] hover:opacity-90 disabled:opacity-50"
                 >
                   {savingName ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -318,7 +310,7 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
                   onClick={cancelEditName}
                   aria-label="Hủy sửa tên"
                   title="Hủy"
-                  className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl border border-[var(--border-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                  className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl border border-[var(--border-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Hủy</span>
@@ -326,8 +318,8 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
               </div>
             </form>
           ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <p className="truncate text-base font-bold text-[var(--ink-primary)]">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <p className="min-w-0 truncate text-base font-bold text-[var(--ink-primary)]">
                 {profile.displayName || "Chưa đặt tên"}
               </p>
               <button
@@ -335,12 +327,15 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
                 onClick={startEditName}
                 aria-label="Đổi tên hiển thị"
                 title="Đổi tên hiển thị"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
               >
-                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <Pencil className="h-4 w-4" aria-hidden="true" />
               </button>
               {nameSaved && (
-                <span className="text-xs font-semibold text-[var(--status-finalized)]">
+                <span
+                  role="status"
+                  className="shrink-0 text-xs font-semibold text-[var(--status-finalized)]"
+                >
                   Đã lưu tên
                 </span>
               )}

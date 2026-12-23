@@ -39,11 +39,15 @@ export function GoogleAuthButton({
   const [redirecting, setRedirecting] = useState(false);
   const [inAppBrowser, setInAppBrowser] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   useEffect(() => {
     if (typeof navigator !== "undefined" && IN_APP_UA_RE.test(navigator.userAgent || "")) {
       setInAppBrowser(true);
     }
+    const handlePageShow = () => setRedirecting(false);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
   }, []);
 
   function handleGoogleSignIn() {
@@ -77,8 +81,11 @@ export function GoogleAuthButton({
       copied = copyTextFallback(url);
     }
     if (copied) {
+      setCopyFailed(false);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2500);
+    } else {
+      setCopyFailed(true);
     }
   }
 
@@ -106,12 +113,12 @@ export function GoogleAuthButton({
           <button
             type="button"
             onClick={() => void handleCopyCurrentUrl()}
-            className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+            className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
           >
             {copiedUrl ? (
               <>
                 <Check className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />
-                <span>Đã sao chép link · Dán vào Safari / Chrome</span>
+                <span aria-live="polite">Đã sao chép link · Dán vào Safari / Chrome</span>
               </>
             ) : (
               <>
@@ -120,6 +127,11 @@ export function GoogleAuthButton({
               </>
             )}
           </button>
+          {copyFailed && (
+            <p role="alert" className="text-[11px] font-medium text-[var(--status-danger)]">
+              Trình duyệt này chặn sao chép tự động. Hãy bấm biểu tượng ⋯ góc trên để mở bằng Safari / Chrome.
+            </p>
+          )}
         </div>
       ) : (
         <button
@@ -149,10 +161,6 @@ export function GoogleAuthButton({
           <span>{redirecting ? "Đang chuyển đến Google..." : "Tiếp tục với Google"}</span>
         </button>
       )}
-
-      <p className="text-center text-[11px] leading-relaxed text-[var(--ink-muted)]">
-        Tài khoản Google tách riêng hoàn toàn với tài khoản Email (kể cả khi dùng chung địa chỉ Gmail).
-      </p>
     </div>
   );
 }
