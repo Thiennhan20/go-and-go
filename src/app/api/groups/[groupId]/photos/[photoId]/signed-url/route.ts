@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function GET(
   _req: Request,
@@ -9,9 +9,8 @@ export async function GET(
     const { groupId, photoId } = await context.params;
     const repo = getRepository();
     const signedUrl = await repo.refreshPhotoSignedUrl(groupId, photoId);
-    return NextResponse.json({ signedUrl });
+    return noStoreJson({ signedUrl });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

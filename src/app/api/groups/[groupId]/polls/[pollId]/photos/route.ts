@@ -1,11 +1,10 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
-import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
-import { getClientIp, parseOptionalFloat } from "@/lib/security/http";
+import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
+import { getClientIp, noStoreJson, parseOptionalFloat } from "@/lib/security/http";
 
 const commitDirectSchema = z.object({
   photoId: z.string().uuid(),
@@ -31,7 +30,7 @@ export async function POST(
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`photo:upload:${ip}:${groupId}`, 30, 5 * 60_000);
     if (!limit.allowed) {
-      return NextResponse.json(
+      return noStoreJson(
         {
           error: {
             code: "RATE_LIMITED",
@@ -49,7 +48,7 @@ export async function POST(
       const body = await req.json();
       const input = commitDirectSchema.parse(body);
       const photo = await repo.commitDirectLunchPhoto(groupId, pollId, input);
-      return NextResponse.json({ photo }, { status: 201 });
+      return noStoreJson({ photo }, { status: 201 });
     }
 
     const formData = await req.formData();
@@ -61,7 +60,7 @@ export async function POST(
     const locationLng = parseOptionalFloat(formData.get("locationLng"));
 
     if (!(file instanceof File)) {
-      return NextResponse.json(
+      return noStoreJson(
         { error: { code: "MISSING_FILE", message: "Vui lòng chọn một tệp ảnh." } },
         { status: 400 },
       );
@@ -86,10 +85,10 @@ export async function POST(
       locationLat,
       locationLng,
     });
-    return NextResponse.json({ photo }, { status: 201 });
+    return noStoreJson({ photo }, { status: 201 });
   } catch (err) {
     if (err instanceof ImageValidationError) {
-      return NextResponse.json(
+      return noStoreJson(
         { error: { code: "INVALID_IMAGE", message: err.message } },
         { status: 400 },
       );

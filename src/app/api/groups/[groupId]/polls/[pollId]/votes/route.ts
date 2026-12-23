@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
-import { getClientIp } from "@/lib/security/http";
+import { getClientIp, noStoreJson } from "@/lib/security/http";
 
 const voteSchema = z.object({
   nominationId: z.string().min(1),
@@ -18,7 +17,7 @@ export async function PUT(
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`poll:vote:${ip}:${groupId}`, 60, 60_000);
     if (!limit.allowed) {
-      return NextResponse.json(
+      return noStoreJson(
         {
           error: {
             code: "RATE_LIMITED",
@@ -33,9 +32,8 @@ export async function PUT(
     const { nominationId, selected } = voteSchema.parse(body);
     const repo = getRepository();
     const pollDetail = await repo.setVote(groupId, pollId, nominationId, selected);
-    return NextResponse.json({ pollDetail });
+    return noStoreJson({ pollDetail });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

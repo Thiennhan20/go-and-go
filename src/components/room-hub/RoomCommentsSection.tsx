@@ -41,7 +41,10 @@ export function RoomCommentsSection({
   const displayCount = totalCount ?? comments.length;
 
   return (
-    <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
+    <section
+      id="room-comments"
+      className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4"
+    >
       <div className="flex items-center gap-2">
         <MessageCircle className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
         <h2 className="text-lg font-bold text-[var(--ink-primary)]">

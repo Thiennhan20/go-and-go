@@ -173,7 +173,7 @@ export async function getAdminDashboardStats(
     newRooms7dRes,
     newPhotos24hRes,
     newPhotos7dRes,
-    photoSizesRes,
+    totalPhotoBytes,
     recentRoomsRes,
     recentUsersRes,
     adminRowsRes,
@@ -201,7 +201,21 @@ export async function getAdminDashboardStats(
     adminClient.from("groups").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
     adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
     adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
-    adminClient.from("lunch_photos").select("size_bytes").limit(2000),
+    (async (): Promise<number> => {
+      const rpcRes = await adminClient.rpc("rpc_admin_photo_storage_bytes");
+      if (!rpcRes.error && rpcRes.data !== null && rpcRes.data !== undefined) {
+        return Math.max(0, Number(rpcRes.data) || 0);
+      }
+      const fallbackRes = await adminClient
+        .from("lunch_photos")
+        .select("size_bytes")
+        .limit(2000);
+      let sum = 0;
+      for (const row of (fallbackRes.data ?? []) as Array<{ size_bytes?: number | null }>) {
+        sum += Number(row.size_bytes ?? 0);
+      }
+      return sum;
+    })(),
     adminClient
       .from("groups")
       .select("id, name, visibility, expires_at, created_at")
@@ -294,11 +308,6 @@ export async function getAdminDashboardStats(
     }>) {
       profileById.set(p.id, p);
     }
-  }
-
-  let totalPhotoBytes = 0;
-  for (const row of (photoSizesRes.data ?? []) as Array<{ size_bytes?: number | null }>) {
-    totalPhotoBytes += Number(row.size_bytes ?? 0);
   }
 
   const totalRooms = totalRoomsRes.count ?? 0;

@@ -5,7 +5,7 @@ import { hardenAuthCookieOptions, SUPABASE_AUTH_COOKIE_RE } from "@/lib/supabase
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-function buildReportOnlyCsp(): string {
+function buildContentSecurityPolicy(): string {
   const scriptSrc =
     process.env.NODE_ENV !== "production"
       ? "'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com"
@@ -15,7 +15,7 @@ function buildReportOnlyCsp(): string {
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://*.r2.cloudflarestorage.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org",
+    "img-src 'self' data: blob: https://*.r2.cloudflarestorage.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://lh3.googleusercontent.com",
     "font-src 'self' data:",
     "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.r2.cloudflarestorage.com https://us.i.posthog.com https://us-assets.i.posthog.com https://eu.i.posthog.com https://eu-assets.i.posthog.com https://challenges.cloudflare.com",
     "frame-src 'self' https://challenges.cloudflare.com",
@@ -36,7 +36,7 @@ function applySecurityHeaders(
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   response.headers.set("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()");
-  response.headers.set("Content-Security-Policy-Report-Only", buildReportOnlyCsp());
+  response.headers.set("Content-Security-Policy", buildContentSecurityPolicy());
 
   const forwardedProto = request.headers.get("x-forwarded-proto");
   if (request.nextUrl.protocol === "https:" || forwardedProto === "https") {
@@ -227,6 +227,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|robots.txt|auth/callback|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|robots.txt|sitemap.xml|auth/callback|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

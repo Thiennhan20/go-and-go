@@ -3,6 +3,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   ExternalLink,
   Heart,
   ImageOff,
@@ -41,6 +42,7 @@ export function PhotoLightbox({
   const [imgLoading, setImgLoading] = useState(true);
   const [imgFailed, setImgFailed] = useState(false);
   const [retryingImg, setRetryingImg] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -141,6 +143,36 @@ export function PhotoLightbox({
     }
   }
 
+  async function handleDownloadPhoto() {
+    if (!photo || downloading) return;
+    const url = imgSrc || photo.signedUrl;
+    if (!url) return;
+    setDownloading(true);
+    try {
+      const res = await fetch(url, { mode: "cors" });
+      if (!res.ok) throw new Error("Download failed");
+      const blob = await res.blob();
+      const ext =
+        blob.type === "image/webp"
+          ? "webp"
+          : blob.type === "image/png"
+            ? "png"
+            : "jpg";
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `di-dau-day-${photo.id.slice(0, 8)}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
     <div
       role="dialog"
@@ -175,6 +207,20 @@ export function PhotoLightbox({
               <span className="tabular-nums">{photo.likeCount}</span>
             </button>
           )}
+          <button
+            type="button"
+            disabled={downloading}
+            aria-label="Tải ảnh về"
+            onClick={() => void handleDownloadPhoto()}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-60"
+          >
+            {downloading ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">Tải ảnh</span>
+          </button>
           {photo.canDelete && (
             <button
               type="button"

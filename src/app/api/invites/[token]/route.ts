@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function GET(
   _req: Request,
@@ -9,7 +9,7 @@ export async function GET(
     const { token } = await context.params;
     const repo = getRepository();
     const preview = await repo.previewInvite(token);
-    return NextResponse.json(preview);
+    return noStoreJson(preview);
   } catch (err) {
     return handleApiError(err);
   }
@@ -23,9 +23,8 @@ export async function POST(
     const { token } = await context.params;
     const repo = getRepository();
     const result = await repo.joinGroupByInvite(token);
-    return NextResponse.json(result);
+    return noStoreJson(result);
   } catch (err) {
     return handleApiError(err);
   }
 }
-

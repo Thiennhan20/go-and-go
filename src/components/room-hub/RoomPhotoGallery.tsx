@@ -49,7 +49,10 @@ export function RoomPhotoGallery({
   const displayCount = totalCount ?? photos.length;
 
   return (
-    <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4">
+    <section
+      id="room-photos"
+      className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-[var(--ink-primary)]">

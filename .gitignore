@@ -24,6 +24,8 @@ build/
 .supabase/
 .wrangler/
 graphify-out/
+playwright-report/
+test-results/
 
 # Logs & OS files
 *.log

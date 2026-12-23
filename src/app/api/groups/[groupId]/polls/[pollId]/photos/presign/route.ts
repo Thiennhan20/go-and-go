@@ -1,10 +1,9 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
-import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
-import { getClientIp } from "@/lib/security/http";
+import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
+import { getClientIp, noStoreJson } from "@/lib/security/http";
 
 const presignSchema = z.object({
   sizeBytes: z.number().int().positive().max(5 * 1024 * 1024),
@@ -23,7 +22,7 @@ export async function POST(
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`photo:presign:${ip}:${groupId}`, 30, 5 * 60_000);
     if (!limit.allowed) {
-      return NextResponse.json(
+      return noStoreJson(
         {
           error: {
             code: "RATE_LIMITED",
@@ -38,9 +37,8 @@ export async function POST(
     const input = presignSchema.parse(body);
     const repo = getRepository();
     const ticket = await repo.createDirectPhotoUploadTicket(groupId, pollId, input);
-    return NextResponse.json(ticket);
+    return noStoreJson(ticket);
   } catch (err) {
     return handleApiError(err);
   }
 }
-

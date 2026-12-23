@@ -1,6 +1,7 @@
 "use client";
 
-import { Camera, Users } from "lucide-react";
+import { Camera, Check, Share2, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import type { TodayPollPayload } from "@/lib/domain/types";
 
@@ -12,6 +13,46 @@ interface RoomHeroCardProps {
 
 export function RoomHeroCard({ data, totalPhotoCount, onlineCount = 0 }: RoomHeroCardProps) {
   const displayPhotoCount = totalPhotoCount ?? data.totalPhotoCount ?? data.photos.length;
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canShareRoom = data.group.visibility === "public" || data.isMember;
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  async function handleQuickShare() {
+    if (typeof window === "undefined") return;
+    const shareUrl = `${window.location.origin}/groups/${data.group.id}/today`;
+    const shareText =
+      data.group.description || `Tham gia phòng "${data.group.name}" trên Đi Đâu Đây`;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: data.group.name,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 2200);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
 
   return (
     <section className="overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)]">
@@ -69,6 +110,26 @@ export function RoomHeroCard({ data, totalPhotoCount, onlineCount = 0 }: RoomHer
                 <Camera className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />
                 {displayPhotoCount} ảnh
               </span>
+            )}
+            {canShareRoom && (
+              <button
+                type="button"
+                onClick={() => void handleQuickShare()}
+                aria-label={copied ? "Đã sao chép liên kết phòng" : "Chia sẻ phòng"}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-paper)]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />
+                    <span>Đã sao chép</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
+                    <span>Chia sẻ</span>
+                  </>
+                )}
+              </button>
             )}
           </div>
         </div>

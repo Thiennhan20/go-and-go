@@ -3,23 +3,13 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  Camera,
-  Check,
   Clock,
-  Copy,
-  Crown,
   ExternalLink,
   ImageOff,
   KeyRound,
-  Link2,
   Loader2,
-  MessageSquare,
-  Plus,
-  RefreshCw,
   Save,
   Trash2,
-  UserMinus,
-  Users,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -28,28 +18,20 @@ import { useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { AdminRoomDetailDto } from "@/lib/data/admin";
-import type { PollStatus, RoomVisibility } from "@/lib/domain/types";
+import type { RoomVisibility } from "@/lib/domain/types";
+import { AdminRoomContentSection } from "./room-detail/AdminRoomContentSection";
+import {
+  AdminRoomMembersSection,
+  type PendingRoomConfirmAction,
+} from "./room-detail/AdminRoomMembersSection";
+import { AdminRoomPollSection } from "./room-detail/AdminRoomPollSection";
 
 const VISIBILITY_OPTIONS: SelectMenuOption[] = [
   { value: "public", label: "Công khai" },
   { value: "private", label: "Riêng tư" },
 ];
-
-const POLL_STATUS_LABELS: Record<PollStatus, string> = {
-  open: "Đang mở",
-  finalized: "Đã chốt",
-  expired: "Hết hạn",
-};
-
-type PendingConfirmAction = {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  run: () => Promise<void>;
-};
 
 function formatVnDateTime(iso: string): string {
   try {
@@ -80,8 +62,7 @@ export function AdminRoomDetailClient({
   const [meetingLabel, setMeetingLabel] = useState(initialDetail.room.meetingLabel ?? "");
   const [newPassword, setNewPassword] = useState("");
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
-  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<PendingRoomConfirmAction | null>(null);
 
   useBodyScrollLock(deleteModalOpen || Boolean(confirmAction));
 
@@ -219,8 +200,6 @@ export function AdminRoomDetailClient({
       setBusy(null);
     }
   }
-
-  const activeInvite = detail.invites.find((i) => i.isActive) ?? null;
 
   return (
     <div className="space-y-5">
@@ -540,336 +519,31 @@ export function AdminRoomDetailClient({
         </div>
       </div>
 
-      {/* Members & Invites */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <h2 className="flex items-center gap-2 text-base font-bold">
-            <Users className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-            <span>Thành viên ({detail.members.length})</span>
-          </h2>
-          <ul className="max-h-72 space-y-2 overflow-y-auto">
-            {detail.members.map((m) => (
-              <li
-                key={m.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <UserAvatar name={m.displayName} avatarUrl={m.avatarUrl} size="sm" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <Link
-                        href={`/admin/users?q=${encodeURIComponent(m.userId)}`}
-                        className="truncate text-sm font-semibold hover:text-[var(--accent-brick)] hover:underline"
-                      >
-                        {m.displayName}
-                      </Link>
-                      {m.role === "owner" && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--status-warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-warning)]">
-                          <Crown className="h-3 w-3" aria-hidden="true" />
-                          Chủ
-                        </span>
-                      )}
-                    </div>
-                    <p className="truncate text-xs text-[var(--ink-muted)]">{m.email}</p>
-                  </div>
-                </div>
-                {m.role !== "owner" && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() =>
-                        setConfirmAction({
-                          title: "Chuyển quyền chủ phòng?",
-                          description: `Quyền chủ phòng sẽ chuyển cho "${m.displayName}". Chủ phòng cũ sẽ trở thành thành viên thường.`,
-                          confirmLabel: "Chuyển chủ",
-                          run: () =>
-                            runAction(
-                              `owner-${m.userId}`,
-                              { action: "transfer_owner", userId: m.userId },
-                              `Đã chuyển chủ phòng cho ${m.displayName}.`,
-                            ),
-                        })
-                      }
-                      className="min-h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
-                    >
-                      Chuyển chủ
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      aria-label={`Đuổi ${m.displayName}`}
-                      onClick={() =>
-                        setConfirmAction({
-                          title: "Đuổi thành viên khỏi phòng?",
-                          description: `"${m.displayName}" sẽ bị gỡ khỏi phòng này ngay lập tức.`,
-                          confirmLabel: "Đuổi thành viên",
-                          run: () =>
-                            runAction(
-                              `kick-${m.userId}`,
-                              { action: "remove_member", userId: m.userId },
-                              `Đã đuổi ${m.displayName} khỏi phòng.`,
-                            ),
-                        })
-                      }
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[var(--status-danger-soft)] px-2.5 text-[11px] font-semibold text-[var(--status-danger)]"
-                    >
-                      <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Đuổi</span>
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
+      <AdminRoomMembersSection
+        detail={detail}
+        busy={busy}
+        formatVnDateTime={formatVnDateTime}
+        onConfirmAction={setConfirmAction}
+        onRunAction={runAction}
+      />
 
-        <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-base font-bold">
-              <Link2 className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-              <span>Link mời</span>
-            </h2>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() =>
-                  void runAction("new_inv", { action: "create_invite" }, "Đã tạo link mời mới.")
-                }
-                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[var(--ink-primary)] px-2.5 text-[11px] font-semibold text-[var(--bg-paper)]"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Tạo mới</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy !== null || !activeInvite}
-                onClick={() =>
-                  void runAction("rev_inv", { action: "revoke_invites" }, "Đã thu hồi mọi link mời.")
-                }
-                className="min-h-8 rounded-lg bg-[var(--status-danger-soft)] px-2.5 text-[11px] font-semibold text-[var(--status-danger)] disabled:opacity-50"
-              >
-                Thu hồi hết
-              </button>
-            </div>
-          </div>
-
-          {activeInvite ? (
-            <div className="space-y-2 rounded-xl border border-[var(--status-finalized)]/30 bg-[var(--status-finalized-soft)] p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="font-semibold text-[var(--status-finalized)]">Link đang hoạt động</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const url = `${window.location.origin}/invite/${activeInvite.token}`;
-                    void navigator.clipboard?.writeText(url);
-                    setCopiedInvite(true);
-                    setTimeout(() => setCopiedInvite(false), 2000);
-                  }}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[var(--status-finalized-solid)] px-2.5 font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)]"
-                >
-                  {copiedInvite ? (
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{copiedInvite ? "Đã chép" : "Sao chép"}</span>
-                </button>
-              </div>
-              <code className="block break-all text-[var(--ink-primary)]">
-                /invite/{activeInvite.token}
-              </code>
-              <p className="text-[var(--ink-secondary)]">
-                Hết hạn: {formatVnDateTime(activeInvite.expiresAt)}
-              </p>
-            </div>
-          ) : (
-            <p className="text-xs text-[var(--ink-muted)]">Hiện không có link mời nào đang mở.</p>
-          )}
-        </section>
-      </div>
-
-      {/* Poll & Nominations */}
       {detail.latestPoll && (
-        <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold">
-              Bình chọn hiện tại ({detail.latestPoll.pollDate}) ·{" "}
-              <span className="text-[var(--accent-brick)]">
-                {POLL_STATUS_LABELS[detail.latestPoll.status]}
-              </span>
-            </h2>
-            <div className="flex flex-wrap gap-1.5">
-              {(["open", "finalized", "expired"] as PollStatus[]).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  disabled={busy !== null || detail.latestPoll!.status === st}
-                  onClick={() =>
-                    void runAction(
-                      `poll-${st}`,
-                      { action: "update_poll_status", pollId: detail.latestPoll!.id, status: st },
-                      `Đã đổi trạng thái bình chọn sang "${POLL_STATUS_LABELS[st]}".`,
-                    )
-                  }
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-paper)] px-2.5 text-[11px] font-semibold disabled:opacity-45"
-                >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  <span>{st === "open" ? "Mở lại" : st === "finalized" ? "Chốt" : "Hết hạn"}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {detail.latestPoll.nominations.length === 0 ? (
-            <p className="text-xs text-[var(--ink-muted)]">Chưa có địa điểm đề xuất nào.</p>
-          ) : (
-            <ul className="space-y-2">
-              {detail.latestPoll.nominations.map((n) => (
-                <li
-                  key={n.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-sm"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold">{n.placeName}</p>
-                    <p className="text-xs text-[var(--ink-muted)]">
-                      {n.voteCount} phiếu · bởi {n.nominatedByName}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() =>
-                      setConfirmAction({
-                        title: "Xóa đề xuất địa điểm?",
-                        description: `Đề xuất "${n.placeName}" cùng toàn bộ ${n.voteCount} phiếu bình chọn sẽ bị xóa.`,
-                        confirmLabel: "Xóa đề xuất",
-                        run: () =>
-                          runAction(
-                            `nom-${n.id}`,
-                            { action: "delete_nomination", nominationId: n.id },
-                            `Đã xóa đề xuất "${n.placeName}".`,
-                          ),
-                      })
-                    }
-                    className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-[var(--status-danger-soft)] px-2.5 text-xs font-semibold text-[var(--status-danger)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Xóa</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <AdminRoomPollSection
+          latestPoll={detail.latestPoll}
+          busy={busy}
+          onConfirmAction={setConfirmAction}
+          onRunAction={runAction}
+        />
       )}
 
-      {/* Room Photos & Comments */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-base font-bold">
-              <Camera className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-              <span>Ảnh trong phòng ({detail.photos.length})</span>
-            </h2>
-            <Link
-              href={`/admin/moderation?tab=photos&groupId=${encodeURIComponent(detail.room.id)}`}
-              className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
-            >
-              Xem trong Kiểm duyệt →
-            </Link>
-          </div>
-          {detail.photos.length === 0 ? (
-            <p className="text-xs text-[var(--ink-muted)]">Chưa có ảnh nào.</p>
-          ) : (
-            <div className="grid max-h-80 grid-cols-2 gap-2.5 overflow-y-auto sm:grid-cols-3">
-              {detail.photos.map((p) => (
-                <div
-                  key={p.id}
-                  className="overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
-                >
-                  <img
-                    src={p.thumbnailUrl || p.signedUrl}
-                    alt={p.caption || "Ảnh trong phòng"}
-                    className="aspect-square w-full object-cover"
-                  />
-                  <div className="flex items-center justify-between gap-1 p-2">
-                    <span className="truncate text-[11px] font-medium">{p.uploadedByName}</span>
-                    <button
-                      type="button"
-                      disabled={busy === `photo-${p.id}`}
-                      aria-label="Xóa ảnh"
-                      onClick={() =>
-                        setConfirmAction({
-                          title: "Xóa ảnh này?",
-                          description: `Ảnh của "${p.uploadedByName}" sẽ bị xóa vĩnh viễn khỏi DB và Cloudflare R2.`,
-                          confirmLabel: "Xóa ảnh",
-                          run: () => handleDeletePhoto(p.id),
-                        })
-                      }
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-base font-bold">
-              <MessageSquare className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-              <span>Bình luận ({detail.comments.length})</span>
-            </h2>
-            <Link
-              href={`/admin/moderation?tab=comments&groupId=${encodeURIComponent(detail.room.id)}`}
-              className="text-xs font-semibold text-[var(--accent-brick)] hover:underline"
-            >
-              Xem trong Kiểm duyệt →
-            </Link>
-          </div>
-          {detail.comments.length === 0 ? (
-            <p className="text-xs text-[var(--ink-muted)]">Chưa có bình luận nào.</p>
-          ) : (
-            <ul className="max-h-80 space-y-2 overflow-y-auto">
-              {detail.comments.map((c) => (
-                <li
-                  key={c.id}
-                  className="flex items-start justify-between gap-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3 text-xs"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="font-semibold text-[var(--ink-primary)]">{c.authorName}</p>
-                    <p className="break-words text-[var(--ink-secondary)]">{c.content}</p>
-                    <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
-                      {formatVnDateTime(c.createdAt)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy === `comment-${c.id}`}
-                    aria-label="Xóa bình luận"
-                    onClick={() =>
-                      setConfirmAction({
-                        title: "Xóa bình luận này?",
-                        description: `Bình luận của "${c.authorName}" sẽ bị xóa vĩnh viễn.`,
-                        confirmLabel: "Xóa bình luận",
-                        run: () => handleDeleteComment(c.id),
-                      })
-                    }
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      <AdminRoomContentSection
+        detail={detail}
+        busy={busy}
+        formatVnDateTime={formatVnDateTime}
+        onConfirmAction={setConfirmAction}
+        onDeletePhoto={handleDeletePhoto}
+        onDeleteComment={handleDeleteComment}
+      />
 
       {confirmAction && (
         <ModalFrame
@@ -976,4 +650,3 @@ export function AdminRoomDetailClient({
     </div>
   );
 }
-

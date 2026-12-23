@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 export async function DELETE(
   _req: Request,
@@ -9,9 +9,8 @@ export async function DELETE(
     const { groupId, userId } = await context.params;
     const repo = getRepository();
     await repo.removeMember(groupId, userId);
-    return NextResponse.json({ ok: true });
+    return noStoreJson({ ok: true });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

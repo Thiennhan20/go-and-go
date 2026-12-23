@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
+import { noStoreJson } from "@/lib/security/http";
 
 const finalizeSchema = z.object({
   manualNominationId: z.string().min(1).nullable().optional(),
@@ -16,9 +16,8 @@ export async function POST(
     const { manualNominationId } = finalizeSchema.parse(body);
     const repo = getRepository();
     const pollDetail = await repo.finalizePoll(groupId, pollId, manualNominationId ?? null);
-    return NextResponse.json({ pollDetail });
+    return noStoreJson({ pollDetail });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

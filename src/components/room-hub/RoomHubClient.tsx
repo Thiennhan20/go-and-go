@@ -1,14 +1,28 @@
 "use client";
 
-import { AlertCircle, Lock, UserPlus, X } from "lucide-react";
+import { AlertCircle, Bell, Lock, UserPlus, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AuthModal } from "@/components/auth/AuthModal";
-import { PhotoLightbox } from "@/components/photos/PhotoLightbox";
-import { PhotoUploadSheet } from "@/components/photos/PhotoUploadSheet";
-import { ManualPlaceModal } from "@/components/places/ManualPlaceModal";
 import { useGroupRealtime } from "@/components/shell/useGroupRealtime";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
+const PhotoLightbox = dynamic(
+  () => import("@/components/photos/PhotoLightbox").then((m) => m.PhotoLightbox),
+  { ssr: false },
+);
+const PhotoUploadSheet = dynamic(
+  () => import("@/components/photos/PhotoUploadSheet").then((m) => m.PhotoUploadSheet),
+  { ssr: false },
+);
+const ManualPlaceModal = dynamic(
+  () => import("@/components/places/ManualPlaceModal").then((m) => m.ManualPlaceModal),
+  { ssr: false },
+);
 import { trackEvent } from "@/lib/analytics/client";
 import { mergeUniqueById, prependUniqueById } from "@/lib/client/pagination";
 import {
@@ -74,7 +88,45 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const [likingPhotoIds, setLikingPhotoIds] = useState<Record<string, boolean>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [roomDeleted, setRoomDeleted] = useState(false);
+  const [liveNotice, setLiveNotice] = useState<{
+    id: number;
+    text: string;
+    targetId: "room-poll" | "room-photos" | "room-comments";
+  } | null>(null);
   const resumedRef = useRef(false);
+  const viewerIdRef = useRef<string | null>(initialData.viewerId ?? null);
+  const busyPollActionRef = useRef<string | null>(null);
+  const photosHasMoreRef = useRef<boolean>(Boolean(initialData.photosHasMore));
+  const commentsHasMoreRef = useRef<boolean>(Boolean(initialData.commentsHasMore));
+
+  useEffect(() => {
+    viewerIdRef.current = data.viewerId ?? null;
+  }, [data.viewerId]);
+
+  useEffect(() => {
+    busyPollActionRef.current = busyPollAction;
+  }, [busyPollAction]);
+
+  useEffect(() => {
+    photosHasMoreRef.current = photosHasMore;
+  }, [photosHasMore]);
+
+  useEffect(() => {
+    commentsHasMoreRef.current = commentsHasMore;
+  }, [commentsHasMore]);
+
+  useEffect(() => {
+    if (!liveNotice) return;
+    const timer = setTimeout(() => setLiveNotice(null), 7_000);
+    return () => clearTimeout(timer);
+  }, [liveNotice]);
+
+  const showLiveNotice = useCallback(
+    (text: string, targetId: "room-poll" | "room-photos" | "room-comments") => {
+      setLiveNotice({ id: Date.now(), text, targetId });
+    },
+    [],
+  );
 
   const refreshRoom = useCallback(async () => {
     try {
@@ -85,7 +137,17 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       }
       if (res.ok) {
         const next = (await res.json()) as TodayPollPayload;
+        let finalizedByOwner = false;
         setData((prev) => {
+          if (
+            prev.pollDetail?.poll.status === "open" &&
+            next.pollDetail?.poll.status === "finalized" &&
+            !busyPollActionRef.current &&
+            !prev.isOwner
+          ) {
+            finalizedByOwner = true;
+          }
+
           const freshPhotoIds = new Set(next.photos.map((p) => p.id));
           const oldestFreshPhotoAt =
             next.photos.length > 0 ? next.photos[next.photos.length - 1].createdAt : null;
@@ -111,11 +173,115 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         });
         if (next.totalPhotoCount !== undefined) setTotalPhotoCount(next.totalPhotoCount);
         if (next.totalCommentCount !== undefined) setTotalCommentCount(next.totalCommentCount);
+        if (finalizedByOwner) {
+          showLiveNotice("Chủ phòng vừa chốt địa điểm!", "room-poll");
+        }
       }
     } catch {
       // Sẽ đồng bộ lại khi mạng ổn định
     }
-  }, [groupId]);
+  }, [groupId, showLiveNotice]);
+
+  const refreshPhotosOnly = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/groups/${groupId}/photos?mode=flat&limit=12`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { items?: LunchPhoto[]; hasMore?: boolean };
+      const incoming = json.items ?? [];
+      let hasNewFromOther = false;
+      let nextTotal: number | null = null;
+
+      setData((prev) => {
+        const prevIds = new Set(prev.photos.map((p) => p.id));
+        const freshIds = new Set(incoming.map((p) => p.id));
+        const oldestFreshPhotoAt =
+          incoming.length > 0 ? incoming[incoming.length - 1].createdAt : null;
+
+        hasNewFromOther = incoming.some(
+          (p) => !prevIds.has(p.id) && p.uploadedBy !== viewerIdRef.current,
+        );
+
+        const preservedOlder = oldestFreshPhotoAt
+          ? prev.photos.filter(
+              (p) => !freshIds.has(p.id) && p.createdAt <= oldestFreshPhotoAt,
+            )
+          : [];
+        const merged = [...incoming, ...preservedOlder];
+        const prevFreshWindowCount = oldestFreshPhotoAt
+          ? prev.photos.filter((p) => p.createdAt > oldestFreshPhotoAt || freshIds.has(p.id))
+              .length
+          : prev.photos.length;
+        const delta = incoming.length - prevFreshWindowCount;
+
+        setTotalPhotoCount((prevTotal) => {
+          const computed = !photosHasMoreRef.current
+            ? merged.length
+            : Math.max(merged.length, prevTotal + delta);
+          nextTotal = computed;
+          return computed;
+        });
+
+        return { ...prev, photos: merged };
+      });
+
+      if (hasNewFromOther && nextTotal !== 0) {
+        showLiveNotice("Có ảnh check-in mới ↓", "room-photos");
+      }
+    } catch {
+      // Sẽ đồng bộ lại khi mạng ổn định
+    }
+  }, [groupId, showLiveNotice]);
+
+  const refreshCommentsOnly = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/groups/${groupId}/comments?limit=20`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { items?: RoomComment[]; hasMore?: boolean };
+      const incoming = json.items ?? [];
+      let hasNewFromOther = false;
+
+      setData((prev) => {
+        const prevIds = new Set(prev.comments.map((c) => c.id));
+        const freshIds = new Set(incoming.map((c) => c.id));
+        const oldestFreshCommentAt = incoming[0]?.createdAt ?? null;
+
+        hasNewFromOther = incoming.some(
+          (c) => !prevIds.has(c.id) && c.userId !== viewerIdRef.current,
+        );
+
+        const preservedOlder = oldestFreshCommentAt
+          ? prev.comments.filter(
+              (c) => !freshIds.has(c.id) && c.createdAt <= oldestFreshCommentAt,
+            )
+          : [];
+        const merged = [...preservedOlder, ...incoming];
+        const prevFreshWindowCount = oldestFreshCommentAt
+          ? prev.comments.filter(
+              (c) => c.createdAt > oldestFreshCommentAt || freshIds.has(c.id),
+            ).length
+          : prev.comments.length;
+        const delta = incoming.length - prevFreshWindowCount;
+
+        setTotalCommentCount((prevTotal) =>
+          !commentsHasMoreRef.current
+            ? merged.length
+            : Math.max(merged.length, prevTotal + delta),
+        );
+
+        return { ...prev, comments: merged };
+      });
+
+      if (hasNewFromOther) {
+        showLiveNotice("Có bình luận mới ↓", "room-comments");
+      }
+    } catch {
+      // Sẽ đồng bộ lại khi mạng ổn định
+    }
+  }, [groupId, showLiveNotice]);
 
   useEffect(() => {
     setData(initialData);
@@ -193,7 +359,11 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
 
   const { onlineCount } = useGroupRealtime(
     groupId,
-    refreshRoom,
+    {
+      onPollOrMembersChange: refreshRoom,
+      onPhotosChange: refreshPhotosOnly,
+      onCommentsChange: refreshCommentsOnly,
+    },
     data.isMember && !roomDeleted,
     data.viewerId ?? null,
   );
@@ -535,6 +705,35 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </div>
       )}
 
+      {liveNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] py-1.5 pl-3.5 pr-1.5 text-xs font-semibold text-[var(--ink-primary)] shadow-lg md:bottom-6"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const target = document.getElementById(liveNotice.targetId);
+              target?.scrollIntoView({ behavior: "smooth", block: "start" });
+              setLiveNotice(null);
+            }}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap py-0.5 hover:text-[var(--accent-brick)]"
+          >
+            <Bell className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
+            <span>{liveNotice.text}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveNotice(null)}
+            aria-label="Đóng thông báo cập nhật"
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-paper)] hover:text-[var(--ink-primary)]"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Way B: Khóa địa điểm, ảnh chi tiết & bình luận nếu chưa tham gia */}
       {!data.isMember ? (
         <section className="rounded-2xl border border-[var(--accent-brick)]/30 bg-[var(--bg-surface)] p-6 text-center space-y-4">
@@ -615,47 +814,52 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </>
       )}
 
-      {activePollId && (
-        <>
-          <PhotoUploadSheet
-            open={uploadOpen}
-            groupId={groupId}
-            pollId={activePollId}
-            placeName={data.group.name}
-            defaultLocationLabel={data.group.meetingLabel}
-            defaultLat={data.group.meetingLat}
-            defaultLng={data.group.meetingLng}
-            onClose={() => setUploadOpen(false)}
-            onUploaded={handleUploadedPhoto}
-          />
-          <ManualPlaceModal
-            open={nominateOpen}
-            onClose={() => setNominateOpen(false)}
-            onSubmit={handleNominatePlace}
-          />
-        </>
+      {activePollId && uploadOpen && (
+        <PhotoUploadSheet
+          open={uploadOpen}
+          groupId={groupId}
+          pollId={activePollId}
+          placeName={data.group.name}
+          defaultLocationLabel={data.group.meetingLabel}
+          defaultLat={data.group.meetingLat}
+          defaultLng={data.group.meetingLng}
+          onClose={() => setUploadOpen(false)}
+          onUploaded={handleUploadedPhoto}
+        />
       )}
 
-      <PhotoLightbox
-        photos={data.photos}
-        activeIndex={lightboxIndex}
-        onClose={() => setLightboxIndex(null)}
-        onChangeIndex={setLightboxIndex}
-        onDelete={handleDeletePhoto}
-        onToggleLike={handleToggleLike}
-      />
+      {activePollId && nominateOpen && (
+        <ManualPlaceModal
+          open={nominateOpen}
+          onClose={() => setNominateOpen(false)}
+          onSubmit={handleNominatePlace}
+        />
+      )}
 
-      <AuthModal
-        open={authModalOpen}
-        title="Đăng nhập để tham gia phòng"
-        onClose={() => setAuthModalOpen(false)}
-        onBeforeOAuth={() => {
-          savePendingAuthAction({ type: "join_room", groupId, source: "room" });
-        }}
-        onSuccess={async () => {
-          await joinRoomDirectly();
-        }}
-      />
+      {lightboxIndex !== null && (
+        <PhotoLightbox
+          photos={data.photos}
+          activeIndex={lightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+          onChangeIndex={setLightboxIndex}
+          onDelete={handleDeletePhoto}
+          onToggleLike={handleToggleLike}
+        />
+      )}
+
+      {authModalOpen && (
+        <AuthModal
+          open={authModalOpen}
+          title="Đăng nhập để tham gia phòng"
+          onClose={() => setAuthModalOpen(false)}
+          onBeforeOAuth={() => {
+            savePendingAuthAction({ type: "join_room", groupId, source: "room" });
+          }}
+          onSuccess={async () => {
+            await joinRoomDirectly();
+          }}
+        />
+      )}
     </div>
   );
 }
