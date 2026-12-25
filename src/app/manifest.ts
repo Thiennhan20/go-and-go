@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
     short_name: "Đi Đâu Đây",
     description:
-      "Mở phòng hẹn 24 giờ, chốt địa điểm, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.",
+      "Mở phòng 24 giờ, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.",
     start_url: "/",
     display: "standalone",
     background_color: "#FAF6EE",

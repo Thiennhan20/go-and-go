@@ -20,12 +20,18 @@ const createGroupSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(1, "Vui lòng nhập tên phòng.")
-    .max(80, "Tên phòng tối đa 80 ký tự."),
+    .max(80, "Tên phòng tối đa 80 ký tự.")
+    .nullable()
+    .optional(),
   visibility: z.enum(["public", "private"]).default("public"),
-  description: z.string().trim().max(240).nullable().optional(),
-  meetingLat: z.number().min(-90).max(90).nullable().optional(),
-  meetingLng: z.number().min(-180).max(180).nullable().optional(),
+  meetingLat: z
+    .number({ message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng." })
+    .min(-90)
+    .max(90),
+  meetingLng: z
+    .number({ message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng." })
+    .min(-180)
+    .max(180),
   meetingLabel: z.string().trim().max(160).nullable().optional(),
   roomPassword: z
     .string()
@@ -106,15 +112,29 @@ export async function POST(req: Request) {
       );
     }
 
+    const meetingLat = parseOptionalFloat(formData.get("meetingLat"));
+    const meetingLng = parseOptionalFloat(formData.get("meetingLng"));
+    if (meetingLat == null || meetingLng == null) {
+      return noStoreJson(
+        {
+          error: {
+            code: "LOCATION_REQUIRED",
+            message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng.",
+          },
+        },
+        { status: 400 },
+      );
+    }
+
+    const rawName = parseOptionalString(formData.get("name"));
     const input = createGroupSchema.parse({
-      name: typeof formData.get("name") === "string" ? formData.get("name") : "",
+      name: rawName,
       visibility:
         typeof formData.get("visibility") === "string"
           ? formData.get("visibility")
           : "public",
-      description: parseOptionalString(formData.get("description")),
-      meetingLat: parseOptionalFloat(formData.get("meetingLat")),
-      meetingLng: parseOptionalFloat(formData.get("meetingLng")),
+      meetingLat,
+      meetingLng,
       meetingLabel: parseOptionalString(formData.get("meetingLabel")),
       roomPassword: parseOptionalString(formData.get("roomPassword")),
     });

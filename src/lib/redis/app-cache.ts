@@ -11,7 +11,7 @@ import {
   redisSetJson,
 } from "./client";
 
-const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v5:p1:lim8";
+const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v6:p1:lim8";
 const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";
@@ -30,6 +30,7 @@ const USER_BAN_CACHE_TTL_SECONDS = 300;
 export interface CachedUserBanState {
   bannedUntil: string | null;
   reason: string | null;
+  deletedAt?: string | null;
 }
 
 export interface CachedLobbyStats {
@@ -39,15 +40,9 @@ export interface CachedLobbyStats {
   commentCount: number;
 }
 
-export interface CachedLobbyPollSummary {
-  status: "open" | "finalized" | "expired" | "none";
-  expiresAt: string | null;
-}
-
 export interface CachedLobbyBasePayload {
   groups: Group[];
   creators: Array<[string, ProfileMeta]>;
-  latestPolls: Array<[string, CachedLobbyPollSummary]>;
   stats: Array<[string, CachedLobbyStats]>;
 }
 
@@ -99,7 +94,7 @@ function parseNamespaceVersion(raw: unknown): number {
 }
 
 function buildUserFeedPage1EnvelopeKey(userId: string): string {
-  return `cache:feed:p1:v3:lim12:user:${userId}`;
+  return `cache:feed:p1:v4:lim12:user:${userId}`;
 }
 
 export async function getCachedUserPhotoFeedPage1(

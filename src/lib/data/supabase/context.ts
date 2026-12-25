@@ -40,12 +40,6 @@ export type AuthenticatedRpcName =
   | "rpc_create_group"
   | "rpc_join_group_by_invite"
   | "rpc_join_public_group"
-  | "rpc_expire_stale_polls"
-  | "rpc_open_daily_poll"
-  | "rpc_nominate_place"
-  | "rpc_set_vote"
-  | "rpc_finalize_poll"
-  | "rpc_confirm_visit"
   | "rpc_set_group_password";
 
 const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -427,6 +421,13 @@ export class SupabaseRepoContext {
     const role = (membership?.role as GroupRole | undefined) ?? null;
 
     const isMember = role !== null;
+    if (!isMember && isRoomExpired(group.expiresAt)) {
+      throw new AppError(
+        "ROOM_CLOSED",
+        "Phòng này đã đóng trên sảnh công khai. Bạn cần link mời từ chủ phòng để tham gia.",
+        403,
+      );
+    }
     if (group.visibility === "private" && !isMember) {
       throw new AppError(
         "FORBIDDEN",
@@ -455,12 +456,28 @@ export class SupabaseRepoContext {
       const mapped = mapGroup(groupRow);
       const isMember = Boolean(membership?.role);
 
-      if (isMember || mapped.visibility === "public") {
+      if (isMember) {
         return {
           status: "accessible",
           groupId: mapped.id,
           name: mapped.name,
-          description: mapped.description,
+          isOwner: membership?.role === "owner",
+        };
+      }
+
+      if (isRoomExpired(mapped.expiresAt)) {
+        return {
+          status: "closed_expired",
+          groupId: mapped.id,
+        };
+      }
+
+      if (mapped.visibility === "public") {
+        return {
+          status: "accessible",
+          groupId: mapped.id,
+          name: mapped.name,
+          isOwner: false,
         };
       }
 
@@ -474,20 +491,14 @@ export class SupabaseRepoContext {
         status: "locked_private",
         groupId: signedGroup.id,
         name: signedGroup.name,
-        description: signedGroup.description,
         coverImageUrl: signedGroup.coverImageUrl,
         creatorName: creatorMeta?.name || "Thành viên",
         creatorAvatarUrl: creatorMeta?.avatarUrl ?? null,
         expiresAt: signedGroup.expiresAt,
-        isExpired: isRoomExpired(signedGroup.expiresAt),
         hasPassword: Boolean(signedGroup.hasPassword),
       };
     },
   );
-
-  readonly expireStalePolls = cache(async (groupId: string) => {
-    await this.callAuthenticatedRpc("rpc_expire_stale_polls", { p_group_id: groupId });
-  });
 
   async requireMemberRole(groupId: string): Promise<{
     supabase: SupabaseServerClient;

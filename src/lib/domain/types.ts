@@ -2,19 +2,6 @@ export type GroupRole = "owner" | "member";
 
 export type RoomVisibility = "public" | "private";
 
-export type PlaceSource = "google" | "manual";
-
-export type PlaceCategory =
-  | "restaurant"
-  | "cafe"
-  | "takeaway"
-  | "convenience"
-  | "other";
-
-export type PollStatus = "open" | "finalized" | "expired";
-
-export type FinalizedMode = "top_voted" | "manual_no_votes";
-
 export type AuthProvider = "email" | "google";
 
 export interface Profile {
@@ -34,7 +21,6 @@ export interface Group {
   name: string;
   createdBy: string;
   visibility: RoomVisibility;
-  description: string | null;
   coverImageUrl: string | null;
   hasPassword?: boolean;
   expiresAt: string;
@@ -73,70 +59,9 @@ export interface InvitePreview {
   expiresAt?: string;
 }
 
-export interface GroupPlace {
-  id: string;
-  groupId: string;
-  source: PlaceSource;
-  googlePlaceId: string | null;
-  manualName: string | null;
-  manualAddress: string | null;
-  category: PlaceCategory;
-  lat: number | null;
-  lng: number | null;
-  createdBy: string | null;
-  createdAt: string;
-}
-
-export interface HydratedPlace extends GroupPlace {
-  displayName: string;
-  displayAddress: string | null;
-  googleMapsUrl: string;
-}
-
-export interface DailyPoll {
-  id: string;
-  groupId: string;
-  pollDate: string;
-  status: PollStatus;
-  openedBy: string;
-  expiresAt: string;
-  winningNominationId: string | null;
-  winningPlaceId: string | null;
-  finalizedMode: FinalizedMode | null;
-  finalizedBy: string | null;
-  finalizedAt: string | null;
-  createdAt: string;
-}
-
-export interface NominationVoter {
-  userId: string;
-  name: string;
-  avatarUrl: string | null;
-}
-
-export interface RankedNomination {
-  id: string;
-  pollId: string;
-  groupId: string;
-  placeId: string;
-  nominatedBy: string;
-  nominatedByName: string;
-  nominationOrder: number;
-  createdAt: string;
-  place: HydratedPlace;
-  voteCount: number;
-  voterUserIds: string[];
-  voterNames: string[];
-  voters: NominationVoter[];
-  votedByMe: boolean;
-  lastVisitedDate: string | null;
-  tieBreakReason: string | null;
-}
-
 export interface LunchPhoto {
   id: string;
   groupId: string;
-  pollId: string;
   uploadedBy: string;
   uploadedByName: string;
   uploadedByAvatarUrl: string | null;
@@ -168,23 +93,13 @@ export interface RoomComment {
   canDelete: boolean;
 }
 
-export interface PollDetail {
-  poll: DailyPoll;
-  nominations: RankedNomination[];
-  uniqueVoterCount: number;
-  totalMemberCount: number;
-  photos: LunchPhoto[];
-  winningNomination: RankedNomination | null;
-  isReadOnly: boolean;
-}
-
 export interface PaginatedResult<T> {
   items: T[];
   nextCursor: string | null;
   hasMore: boolean;
 }
 
-export interface TodayPollPayload {
+export interface RoomHubPayload {
   vietnamDate: string;
   group: Group;
   myRole: GroupRole | null;
@@ -194,7 +109,7 @@ export interface TodayPollPayload {
   viewerId?: string | null;
   isExpired: boolean;
   memberCount: number;
-  pollDetail: PollDetail | null;
+  activeInviteToken: string | null;
   photos: LunchPhoto[];
   comments: RoomComment[];
   photosNextCursor?: string | null;
@@ -209,7 +124,6 @@ export interface GroupSummary {
   group: Group;
   role: GroupRole;
   memberCount: number;
-  todayStatus: PollStatus | "none";
 }
 
 export interface GroupSwitcherItem {
@@ -232,18 +146,20 @@ export type GroupAccessPreview =
       status: "accessible";
       groupId: string;
       name: string;
-      description: string | null;
+      isOwner: boolean;
+    }
+  | {
+      status: "closed_expired";
+      groupId: string;
     }
   | {
       status: "locked_private";
       groupId: string;
       name: string;
-      description: string | null;
       coverImageUrl: string | null;
       creatorName: string;
       creatorAvatarUrl: string | null;
       expiresAt: string;
-      isExpired: boolean;
       hasPassword: boolean;
     };
 
@@ -255,18 +171,14 @@ export interface LobbyRoomCard {
   isMember: boolean;
   myRole: GroupRole | null;
   isExpired: boolean;
-  activeStatus: PollStatus | "none";
-  nominationCount: number;
   photoCount: number;
   likeCount: number;
   commentCount: number;
-  coverPhoto: LunchPhoto | null;
-  winningPlaceName: string | null;
 }
 
 export interface PublicPhotoFeedItem {
   photo: LunchPhoto;
   groupId: string;
   groupName: string;
-  pollDate: string;
+  createdDate: string;
 }

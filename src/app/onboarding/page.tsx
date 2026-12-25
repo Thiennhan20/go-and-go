@@ -36,7 +36,6 @@ export default async function OnboardingPage({
         : "/login?next=/onboarding",
     );
   }
-  const groupsPage = await repo.listMyGroupsPage({ limit: 12 });
   return (
     <>
       {isAdminBypass && (
@@ -47,11 +46,7 @@ export default async function OnboardingPage({
           adminHref="/admin/system"
         />
       )}
-      <OnboardingClient
-        profile={profile}
-        existingGroups={groupsPage.items}
-        nextPath={nextPath}
-      />
+      <OnboardingClient profile={profile} nextPath={nextPath} />
     </>
   );
 }

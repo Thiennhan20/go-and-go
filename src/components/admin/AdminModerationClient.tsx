@@ -6,6 +6,7 @@ import {
   Heart,
   Loader2,
   MessageSquare,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -17,8 +18,10 @@ import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type {
   AdminModerationCommentItem,
   AdminModerationPhotoItem,
+  AdminModerationStatusFilter,
 } from "@/lib/data/admin";
 import type { PaginatedResult } from "@/lib/domain/types";
+import type { AdminRole } from "@/lib/security/admin-auth";
 
 function formatVnDateTime(iso: string): string {
   try {
@@ -35,17 +38,23 @@ function formatVnDateTime(iso: string): string {
 export function AdminModerationClient({
   initialPhotos,
   initialComments,
+  adminRole,
   initialTab = "photos",
+  initialStatus = "active",
   initialGroupId = "",
   initialUserId = "",
 }: {
   initialPhotos: PaginatedResult<AdminModerationPhotoItem>;
   initialComments: PaginatedResult<AdminModerationCommentItem>;
+  adminRole: AdminRole;
   initialTab?: "photos" | "comments";
+  initialStatus?: AdminModerationStatusFilter;
   initialGroupId?: string;
   initialUserId?: string;
 }) {
+  const isSuperAdmin = adminRole === "super_admin";
   const [tab, setTab] = useState<"photos" | "comments">(initialTab);
+  const [statusFilter, setStatusFilter] = useState<AdminModerationStatusFilter>(initialStatus);
   const [groupIdFilter, setGroupIdFilter] = useState(initialGroupId);
   const [userIdFilter, setUserIdFilter] = useState(initialUserId);
 
@@ -65,6 +74,7 @@ export function AdminModerationClient({
   const [confirmDelete, setConfirmDelete] = useState<{
     kind: "photos" | "comments";
     ids: string[];
+    permanent: boolean;
   } | null>(null);
 
   const [loading, setLoading] = useState(false);
@@ -78,7 +88,7 @@ export function AdminModerationClient({
     q: string,
     cursor?: string | null,
     append = false,
-    overrides?: { groupId?: string; userId?: string },
+    overrides?: { groupId?: string; userId?: string; status?: AdminModerationStatusFilter },
   ) {
     setLoading(true);
     setError(null);
@@ -87,6 +97,8 @@ export function AdminModerationClient({
       if (q.trim()) sp.set("q", q.trim());
       const gid = overrides?.groupId !== undefined ? overrides.groupId : groupIdFilter;
       const uid = overrides?.userId !== undefined ? overrides.userId : userIdFilter;
+      const st = overrides?.status !== undefined ? overrides.status : statusFilter;
+      sp.set("status", st);
       if (gid) sp.set("groupId", gid);
       if (uid) sp.set("userId", uid);
       if (cursor) sp.set("cursor", cursor);
@@ -116,7 +128,7 @@ export function AdminModerationClient({
     q: string,
     cursor?: string | null,
     append = false,
-    overrides?: { groupId?: string; userId?: string },
+    overrides?: { groupId?: string; userId?: string; status?: AdminModerationStatusFilter },
   ) {
     setLoading(true);
     setError(null);
@@ -125,6 +137,8 @@ export function AdminModerationClient({
       if (q.trim()) sp.set("q", q.trim());
       const gid = overrides?.groupId !== undefined ? overrides.groupId : groupIdFilter;
       const uid = overrides?.userId !== undefined ? overrides.userId : userIdFilter;
+      const st = overrides?.status !== undefined ? overrides.status : statusFilter;
+      sp.set("status", st);
       if (gid) sp.set("groupId", gid);
       if (uid) sp.set("userId", uid);
       if (cursor) sp.set("cursor", cursor);
@@ -150,6 +164,14 @@ export function AdminModerationClient({
     }
   }
 
+  async function handleStatusChange(nextStatus: AdminModerationStatusFilter) {
+    setStatusFilter(nextStatus);
+    await Promise.all([
+      fetchPhotos(photoQuery, null, false, { status: nextStatus }),
+      fetchComments(commentQuery, null, false, { status: nextStatus }),
+    ]);
+  }
+
   async function handleClearScopeFilters() {
     setGroupIdFilter("");
     setUserIdFilter("");
@@ -159,7 +181,7 @@ export function AdminModerationClient({
     ]);
   }
 
-  async function handleDeletePhotos(ids: string[]) {
+  async function handleDeletePhotos(ids: string[], permanent: boolean) {
     if (ids.length === 0) return;
     setDeleting(true);
     setError(null);
@@ -168,7 +190,7 @@ export function AdminModerationClient({
       const res = await fetch("/api/admin/moderation/photos", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: ids }),
+        body: JSON.stringify({ photoIds: ids, permanent }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         deletedCount?: number;
@@ -179,17 +201,65 @@ export function AdminModerationClient({
         return;
       }
       const removed = new Set(ids);
-      setPhotos((prev) => prev.filter((p) => !removed.has(p.id)));
+      if (permanent || statusFilter === "active") {
+        setPhotos((prev) => prev.filter((p) => !removed.has(p.id)));
+      } else {
+        const nowIso = new Date().toISOString();
+        setPhotos((prev) =>
+          prev.map((p) => (removed.has(p.id) ? { ...p, isDeleted: true, deletedAt: nowIso } : p)),
+        );
+      }
       setSelectedPhotoIds((prev) => prev.filter((id) => !removed.has(id)));
       if (previewPhoto && removed.has(previewPhoto.id)) setPreviewPhoto(null);
       setConfirmDelete(null);
-      setNotice(`Đã xóa ${data.deletedCount ?? ids.length} ảnh và dọn file R2.`);
+      setNotice(
+        permanent
+          ? `Đã xóa vĩnh viễn ${data.deletedCount ?? ids.length} ảnh và dọn file R2.`
+          : `Đã đưa ${data.deletedCount ?? ids.length} ảnh vào thùng rác.`,
+      );
     } finally {
       setDeleting(false);
     }
   }
 
-  async function handleDeleteComments(ids: string[]) {
+  async function handleRestorePhotos(ids: string[]) {
+    if (ids.length === 0) return;
+    setDeleting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/moderation/photos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", photoIds: ids }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        restoredCount?: number;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể khôi phục ảnh.");
+        return;
+      }
+      const restored = new Set(ids);
+      if (statusFilter === "deleted") {
+        setPhotos((prev) => prev.filter((p) => !restored.has(p.id)));
+      } else {
+        setPhotos((prev) =>
+          prev.map((p) =>
+            restored.has(p.id) ? { ...p, isDeleted: false, deletedAt: null, deletedBy: null } : p,
+          ),
+        );
+      }
+      setSelectedPhotoIds((prev) => prev.filter((id) => !restored.has(id)));
+      if (previewPhoto && restored.has(previewPhoto.id)) setPreviewPhoto(null);
+      setNotice(`Đã khôi phục ${data.restoredCount ?? ids.length} ảnh.`);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleDeleteComments(ids: string[], permanent: boolean) {
     if (ids.length === 0) return;
     setDeleting(true);
     setError(null);
@@ -198,7 +268,7 @@ export function AdminModerationClient({
       const res = await fetch("/api/admin/moderation/comments", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commentIds: ids }),
+        body: JSON.stringify({ commentIds: ids, permanent }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         deletedCount?: number;
@@ -209,10 +279,57 @@ export function AdminModerationClient({
         return;
       }
       const removed = new Set(ids);
-      setComments((prev) => prev.filter((c) => !removed.has(c.id)));
+      if (permanent || statusFilter === "active") {
+        setComments((prev) => prev.filter((c) => !removed.has(c.id)));
+      } else {
+        const nowIso = new Date().toISOString();
+        setComments((prev) =>
+          prev.map((c) => (removed.has(c.id) ? { ...c, isDeleted: true, deletedAt: nowIso } : c)),
+        );
+      }
       setSelectedCommentIds((prev) => prev.filter((id) => !removed.has(id)));
       setConfirmDelete(null);
-      setNotice(`Đã xóa ${data.deletedCount ?? ids.length} bình luận.`);
+      setNotice(
+        permanent
+          ? `Đã xóa vĩnh viễn ${data.deletedCount ?? ids.length} bình luận.`
+          : `Đã đưa ${data.deletedCount ?? ids.length} bình luận vào thùng rác.`,
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleRestoreComments(ids: string[]) {
+    if (ids.length === 0) return;
+    setDeleting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/moderation/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", commentIds: ids }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        restoredCount?: number;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể khôi phục bình luận.");
+        return;
+      }
+      const restored = new Set(ids);
+      if (statusFilter === "deleted") {
+        setComments((prev) => prev.filter((c) => !restored.has(c.id)));
+      } else {
+        setComments((prev) =>
+          prev.map((c) =>
+            restored.has(c.id) ? { ...c, isDeleted: false, deletedAt: null, deletedBy: null } : c,
+          ),
+        );
+      }
+      setSelectedCommentIds((prev) => prev.filter((id) => !restored.has(id)));
+      setNotice(`Đã khôi phục ${data.restoredCount ?? ids.length} bình luận.`);
     } finally {
       setDeleting(false);
     }
@@ -225,8 +342,8 @@ export function AdminModerationClient({
           <div>
             <h1 className="text-xl font-bold tracking-[-0.02em]">Kiểm duyệt nội dung</h1>
             <p className="text-xs text-[var(--ink-secondary)]">
-              Xóa lẻ hoặc hàng loạt ảnh &amp; bình luận vi phạm trên toàn hệ thống (không cần xóa cả
-              phòng).
+              Ảnh &amp; bình luận bị xóa sẽ vào Thùng rác (xóa mềm). Chỉ Super Admin mới xóa vĩnh
+              viễn và dọn R2.
             </p>
           </div>
           <div className="flex gap-1.5 rounded-xl bg-[var(--bg-paper)] p-1">
@@ -255,6 +372,32 @@ export function AdminModerationClient({
               <span>Bình luận ({comments.length})</span>
             </button>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+          {(
+            [
+              ["active", "Đang hiển thị"],
+              ["deleted", "Thùng rác (Đã xóa)"],
+              ["all", "Tất cả"],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              aria-pressed={statusFilter === val}
+              onClick={() => void handleStatusChange(val)}
+              className={`min-h-9 rounded-full px-3 transition-colors ${
+                statusFilter === val
+                  ? val === "deleted"
+                    ? "bg-[var(--status-danger-solid)] text-white"
+                    : "bg-[var(--accent-brick-solid)] text-white"
+                  : "border border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         <form
@@ -343,7 +486,7 @@ export function AdminModerationClient({
           {selectedPhotoIds.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent-brick)]/30 bg-[var(--accent-brick-soft)] px-4 py-3 text-sm">
               <span className="font-semibold">Đã chọn {selectedPhotoIds.length} ảnh</span>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setSelectedPhotoIds([])}
@@ -351,17 +494,52 @@ export function AdminModerationClient({
                 >
                   Bỏ chọn
                 </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() =>
-                    setConfirmDelete({ kind: "photos", ids: [...selectedPhotoIds] })
-                  }
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Xóa {selectedPhotoIds.length} ảnh</span>
-                </button>
+                {statusFilter === "deleted" ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => void handleRestorePhotos([...selectedPhotoIds])}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3.5 text-xs font-semibold text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Khôi phục {selectedPhotoIds.length}</span>
+                    </button>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() =>
+                          setConfirmDelete({
+                            kind: "photos",
+                            ids: [...selectedPhotoIds],
+                            permanent: true,
+                          })
+                        }
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Xóa vĩnh viễn {selectedPhotoIds.length}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() =>
+                      setConfirmDelete({
+                        kind: "photos",
+                        ids: [...selectedPhotoIds],
+                        permanent: false,
+                      })
+                    }
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Đưa {selectedPhotoIds.length} vào thùng rác</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -378,7 +556,11 @@ export function AdminModerationClient({
                   <div
                     key={p.id}
                     className={`overflow-hidden rounded-2xl border bg-[var(--bg-surface)] ${
-                      selected ? "border-[var(--accent-brick)]" : "border-[var(--border-paper)]"
+                      selected
+                        ? "border-[var(--accent-brick)]"
+                        : p.isDeleted
+                          ? "border-[var(--status-danger)]/35"
+                          : "border-[var(--border-paper)]"
                     }`}
                   >
                     <div className="relative">
@@ -390,7 +572,7 @@ export function AdminModerationClient({
                         <img
                           src={p.thumbnailUrl || p.signedUrl}
                           alt={p.caption || "Ảnh kiểm duyệt"}
-                          className="aspect-square w-full object-cover"
+                          className={`aspect-square w-full object-cover ${p.isDeleted ? "grayscale" : ""}`}
                         />
                       </button>
                       <input
@@ -404,6 +586,18 @@ export function AdminModerationClient({
                         }
                         className="absolute left-2.5 top-2.5 h-5 w-5 accent-[var(--accent-brick)]"
                       />
+                      <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
+                        {p.isDeleted && (
+                          <span className="rounded-full bg-[var(--status-danger-solid)] px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Đã xóa mềm
+                          </span>
+                        )}
+                        {p.isGroupDeleted && (
+                          <span className="rounded-full bg-[var(--ink-primary)]/85 px-2 py-0.5 text-[10px] font-semibold text-[var(--bg-paper)]">
+                            Phòng đã xóa
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="space-y-1.5 p-2.5 text-xs">
                       <div className="flex items-center justify-between gap-1">
@@ -428,15 +622,54 @@ export function AdminModerationClient({
                         <span className="text-[10px] tabular-nums text-[var(--ink-muted)]">
                           {formatVnDateTime(p.createdAt)}
                         </span>
-                        <button
-                          type="button"
-                          disabled={deleting}
-                          aria-label="Xóa ảnh"
-                          onClick={() => setConfirmDelete({ kind: "photos", ids: [p.id] })}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {p.isDeleted ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deleting}
+                                aria-label="Khôi phục ảnh"
+                                onClick={() => void handleRestorePhotos([p.id])}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  disabled={deleting}
+                                  aria-label="Xóa vĩnh viễn ảnh"
+                                  onClick={() =>
+                                    setConfirmDelete({
+                                      kind: "photos",
+                                      ids: [p.id],
+                                      permanent: true,
+                                    })
+                                  }
+                                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--status-danger-solid)] text-white"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={deleting}
+                              aria-label="Đưa ảnh vào thùng rác"
+                              onClick={() =>
+                                setConfirmDelete({
+                                  kind: "photos",
+                                  ids: [p.id],
+                                  permanent: false,
+                                })
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -465,7 +698,7 @@ export function AdminModerationClient({
               <span className="font-semibold">
                 Đã chọn {selectedCommentIds.length} bình luận
               </span>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => setSelectedCommentIds([])}
@@ -473,17 +706,52 @@ export function AdminModerationClient({
                 >
                   Bỏ chọn
                 </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() =>
-                    setConfirmDelete({ kind: "comments", ids: [...selectedCommentIds] })
-                  }
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Xóa {selectedCommentIds.length} bình luận</span>
-                </button>
+                {statusFilter === "deleted" ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => void handleRestoreComments([...selectedCommentIds])}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3.5 text-xs font-semibold text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Khôi phục {selectedCommentIds.length}</span>
+                    </button>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() =>
+                          setConfirmDelete({
+                            kind: "comments",
+                            ids: [...selectedCommentIds],
+                            permanent: true,
+                          })
+                        }
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Xóa vĩnh viễn {selectedCommentIds.length}</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() =>
+                      setConfirmDelete({
+                        kind: "comments",
+                        ids: [...selectedCommentIds],
+                        permanent: false,
+                      })
+                    }
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Đưa {selectedCommentIds.length} vào thùng rác</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -500,7 +768,11 @@ export function AdminModerationClient({
                   <li
                     key={c.id}
                     className={`flex items-start gap-3 rounded-2xl border bg-[var(--bg-surface)] p-4 ${
-                      selected ? "border-[var(--accent-brick)]" : "border-[var(--border-paper)]"
+                      selected
+                        ? "border-[var(--accent-brick)]"
+                        : c.isDeleted
+                          ? "border-[var(--status-danger)]/35"
+                          : "border-[var(--border-paper)]"
                     }`}
                   >
                     <input
@@ -527,21 +799,73 @@ export function AdminModerationClient({
                         >
                           {c.groupName}
                         </Link>
+                        {c.isDeleted && (
+                          <span className="rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
+                            Đã xóa mềm
+                          </span>
+                        )}
+                        {c.isGroupDeleted && (
+                          <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                            Phòng đã xóa
+                          </span>
+                        )}
                       </div>
                       <p className="break-words text-sm text-[var(--ink-primary)]">{c.content}</p>
                       <p className="text-[11px] tabular-nums text-[var(--ink-muted)]">
                         {formatVnDateTime(c.createdAt)}
+                        {c.isDeleted && c.deletedAt
+                          ? ` · Xóa lúc ${formatVnDateTime(c.deletedAt)}${c.deletedByName ? ` bởi ${c.deletedByName}` : ""}`
+                          : ""}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={deleting}
-                      aria-label="Xóa bình luận"
-                      onClick={() => setConfirmDelete({ kind: "comments", ids: [c.id] })}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {c.isDeleted ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={deleting}
+                            aria-label="Khôi phục bình luận"
+                            onClick={() => void handleRestoreComments([c.id])}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
+                          >
+                            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              disabled={deleting}
+                              aria-label="Xóa vĩnh viễn bình luận"
+                              onClick={() =>
+                                setConfirmDelete({
+                                  kind: "comments",
+                                  ids: [c.id],
+                                  permanent: true,
+                                })
+                              }
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--status-danger-solid)] text-white"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          aria-label="Đưa bình luận vào thùng rác"
+                          onClick={() =>
+                            setConfirmDelete({
+                              kind: "comments",
+                              ids: [c.id],
+                              permanent: false,
+                            })
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </li>
                 );
               })}
@@ -596,16 +920,53 @@ export function AdminModerationClient({
               <span>{(previewPhoto.sizeBytes / 1024).toFixed(0)} KB</span>
               <span>{formatVnDateTime(previewPhoto.createdAt)}</span>
             </div>
-            <div className="pt-2">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setConfirmDelete({ kind: "photos", ids: [previewPhoto.id] })}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Xóa vĩnh viễn ảnh này</span>
-              </button>
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              {previewPhoto.isDeleted ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleRestorePhotos([previewPhoto.id])}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-4 text-xs font-semibold text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Khôi phục ảnh</span>
+                  </button>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() =>
+                        setConfirmDelete({
+                          kind: "photos",
+                          ids: [previewPhoto.id],
+                          permanent: true,
+                        })
+                      }
+                      className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Xóa vĩnh viễn ảnh</span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() =>
+                    setConfirmDelete({
+                      kind: "photos",
+                      ids: [previewPhoto.id],
+                      permanent: false,
+                    })
+                  }
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Đưa ảnh vào thùng rác</span>
+                </button>
+              )}
             </div>
           </div>
         </ModalFrame>
@@ -620,9 +981,13 @@ export function AdminModerationClient({
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-mod-delete-title" className="text-base font-bold">
-              {confirmDelete.kind === "photos"
-                ? `Xóa ${confirmDelete.ids.length} ảnh?`
-                : `Xóa ${confirmDelete.ids.length} bình luận?`}
+              {confirmDelete.permanent
+                ? confirmDelete.kind === "photos"
+                  ? `Xóa vĩnh viễn ${confirmDelete.ids.length} ảnh?`
+                  : `Xóa vĩnh viễn ${confirmDelete.ids.length} bình luận?`
+                : confirmDelete.kind === "photos"
+                  ? `Đưa ${confirmDelete.ids.length} ảnh vào thùng rác?`
+                  : `Đưa ${confirmDelete.ids.length} bình luận vào thùng rác?`}
             </h2>
             <button
               type="button"
@@ -638,9 +1003,13 @@ export function AdminModerationClient({
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--status-danger)]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <p>
-                {confirmDelete.kind === "photos"
-                  ? `Xóa vĩnh viễn ${confirmDelete.ids.length} ảnh đã chọn cùng file gốc & thumbnail trên Cloudflare R2.`
-                  : `Xóa vĩnh viễn ${confirmDelete.ids.length} bình luận đã chọn khỏi hệ thống.`}
+                {confirmDelete.permanent
+                  ? confirmDelete.kind === "photos"
+                    ? `Xóa vĩnh viễn ${confirmDelete.ids.length} ảnh đã chọn cùng file gốc & thumbnail trên Cloudflare R2.`
+                    : `Xóa vĩnh viễn ${confirmDelete.ids.length} bình luận đã chọn khỏi hệ thống.`
+                  : confirmDelete.kind === "photos"
+                    ? `${confirmDelete.ids.length} ảnh sẽ ẩn khỏi toàn bộ người dùng và giữ nguyên trên R2 để có thể khôi phục.`
+                    : `${confirmDelete.ids.length} bình luận sẽ ẩn khỏi toàn bộ người dùng và có thể khôi phục sau.`}
               </p>
             </div>
             <div className="flex justify-end gap-2">
@@ -657,15 +1026,21 @@ export function AdminModerationClient({
                 disabled={deleting}
                 onClick={() => {
                   if (confirmDelete.kind === "photos") {
-                    void handleDeletePhotos(confirmDelete.ids);
+                    void handleDeletePhotos(confirmDelete.ids, confirmDelete.permanent);
                   } else {
-                    void handleDeleteComments(confirmDelete.ids);
+                    void handleDeleteComments(confirmDelete.ids, confirmDelete.permanent);
                   }
                 }}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
               >
                 {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                <span>{deleting ? "Đang xóa…" : "Xác nhận xóa"}</span>
+                <span>
+                  {deleting
+                    ? "Đang xử lý…"
+                    : confirmDelete.permanent
+                      ? "Xóa vĩnh viễn"
+                      : "Đưa vào thùng rác"}
+                </span>
               </button>
             </div>
           </div>
@@ -674,4 +1049,3 @@ export function AdminModerationClient({
     </div>
   );
 }
-

@@ -28,7 +28,7 @@ async function AdminRoomsContent({
   initialStatus,
 }: {
   admin: AdminSession;
-  initialStatus: "all" | "active" | "expired";
+  initialStatus: "all" | "active" | "expired" | "deleted";
 }) {
   const initialPage = await listAdminRooms(admin.adminClient, {
     limit: 20,
@@ -54,7 +54,9 @@ export default async function AdminRoomsPage({
   }
   const sp = await searchParams;
   const initialStatus =
-    sp.status === "active" || sp.status === "expired" ? sp.status : "all";
+    sp.status === "active" || sp.status === "expired" || sp.status === "deleted"
+      ? sp.status
+      : "all";
 
   return (
     <Suspense fallback={<AdminRoomsSkeleton />}>

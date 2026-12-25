@@ -7,8 +7,6 @@ import type {
 } from "./repository";
 import * as authOps from "./supabase/auth";
 import { SupabaseRepoContext } from "./supabase/context";
-import * as placeOps from "./supabase/places";
-import * as pollOps from "./supabase/polls";
 import * as roomOps from "./supabase/rooms";
 import * as socialOps from "./supabase/social-photos";
 
@@ -117,27 +115,7 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.removeMember(this.ctx, groupId, targetUserId);
   }
 
-  createOrGetPlace(groupId: string, input: Parameters<DataRepository["createOrGetPlace"]>[1]) {
-    return placeOps.createOrGetPlace(this.ctx, groupId, input);
-  }
-
-  readonly getTodayPoll = cache((groupId: string) => pollOps.getTodayPoll(this.ctx, groupId));
-
-  nominatePlace(
-    groupId: string,
-    pollId: string,
-    input: Parameters<DataRepository["nominatePlace"]>[2],
-  ) {
-    return pollOps.nominatePlace(this.ctx, groupId, pollId, input);
-  }
-
-  setVote(groupId: string, pollId: string, nominationId: string, selected: boolean) {
-    return pollOps.setVote(this.ctx, groupId, pollId, nominationId, selected);
-  }
-
-  finalizePoll(groupId: string, pollId: string, manualNominationId?: string | null) {
-    return pollOps.finalizePoll(this.ctx, groupId, pollId, manualNominationId);
-  }
+  readonly getRoomHub = cache((groupId: string) => roomOps.getRoomHub(this.ctx, groupId));
 
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions) {
     return socialOps.listRoomPhotosPage(this.ctx, groupId, options);
@@ -145,26 +123,23 @@ export class SupabaseRepository implements DataRepository {
 
   createDirectPhotoUploadTicket(
     groupId: string,
-    pollId: string,
-    input: Parameters<DataRepository["createDirectPhotoUploadTicket"]>[2],
+    input: Parameters<DataRepository["createDirectPhotoUploadTicket"]>[1],
   ) {
-    return socialOps.createDirectPhotoUploadTicket(this.ctx, groupId, pollId, input);
+    return socialOps.createDirectPhotoUploadTicket(this.ctx, groupId, input);
   }
 
   commitDirectLunchPhoto(
     groupId: string,
-    pollId: string,
-    input: Parameters<DataRepository["commitDirectLunchPhoto"]>[2],
+    input: Parameters<DataRepository["commitDirectLunchPhoto"]>[1],
   ) {
-    return socialOps.commitDirectLunchPhoto(this.ctx, groupId, pollId, input);
+    return socialOps.commitDirectLunchPhoto(this.ctx, groupId, input);
   }
 
   uploadLunchPhoto(
     groupId: string,
-    pollId: string,
-    input: Parameters<DataRepository["uploadLunchPhoto"]>[2],
+    input: Parameters<DataRepository["uploadLunchPhoto"]>[1],
   ) {
-    return socialOps.uploadLunchPhoto(this.ctx, groupId, pollId, input);
+    return socialOps.uploadLunchPhoto(this.ctx, groupId, input);
   }
 
   refreshPhotoSignedUrl(groupId: string, photoId: string) {

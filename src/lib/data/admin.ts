@@ -27,17 +27,19 @@ export {
   type AdminRoomDetailDto,
   type AdminRoomListItem,
   type AdminRoomsSort,
-  bulkDeleteAdminRooms,
+  bulkHardDeleteAdminRooms,
+  bulkRestoreAdminRooms,
+  bulkSoftDeleteAdminRooms,
   createAdminRoomInvite,
-  deleteAdminPollNomination,
-  deleteAdminRoom,
   getAdminRoomDetail,
+  hardDeleteAdminRoom,
   listAdminRooms,
-  purgeExpiredAdminRooms,
+  purgeTrashedAdminRooms,
   removeAdminRoomMember,
+  restoreAdminRoom,
   revokeAdminRoomInvites,
+  softDeleteAdminRoom,
   transferAdminRoomOwner,
-  updateAdminPollStatus,
   updateAdminRoom,
 } from "./admin-rooms";
 export {
@@ -45,20 +47,27 @@ export {
   type AdminUserListItem,
   type AdminUsersPageResult,
   banAdminUser,
-  deleteAdminUser,
   getAdminUserDetail,
+  hardDeleteAdminUser,
   listAdminUsers,
+  restoreAdminUser,
   runAdminUserAuthAction,
+  softDeleteAdminUser,
   unbanAdminUser,
   updateAdminUserProfile,
 } from "./admin-users";
 export {
   type AdminModerationCommentItem,
   type AdminModerationPhotoItem,
-  deleteAdminComments,
-  deleteAdminPhotos,
+  type AdminModerationStatusFilter,
+  hardDeleteAdminComments,
+  hardDeleteAdminPhotos,
   listAdminComments,
   listAdminPhotos,
+  restoreAdminComments,
+  restoreAdminPhotos,
+  softDeleteAdminComments,
+  softDeleteAdminPhotos,
 } from "./admin-moderation";
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
@@ -93,6 +102,13 @@ export interface AdminDashboardStats {
     newRooms7d: number;
     newPhotos24h: number;
     newPhotos7d: number;
+  };
+  trash: {
+    users: number;
+    rooms: number;
+    photos: number;
+    comments: number;
+    photoBytes: number;
   };
   health: {
     database: "ok" | "error";
@@ -174,6 +190,11 @@ export async function getAdminDashboardStats(
     newPhotos24hRes,
     newPhotos7dRes,
     totalPhotoBytes,
+    trashUsersRes,
+    trashRoomsRes,
+    trashPhotosRes,
+    trashCommentsRes,
+    trashPhotoBytes,
     recentRoomsRes,
     recentUsersRes,
     adminRowsRes,
@@ -182,25 +203,27 @@ export async function getAdminDashboardStats(
     seasonalStatus,
     appSettings,
   ] = await Promise.all([
-    adminClient.from("profiles").select("id", { count: "exact", head: true }),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).is("deleted_at", null),
     adminClient
       .from("profiles")
       .select("id", { count: "exact", head: true })
+      .is("deleted_at", null)
       .gt("banned_until", nowIso)
       .then((r) => r, () => ({ count: 0, error: null })),
-    adminClient.from("groups").select("id", { count: "exact", head: true }),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).is("deleted_at", null),
     adminClient
       .from("groups")
       .select("id", { count: "exact", head: true })
+      .is("deleted_at", null)
       .gt("expires_at", nowIso),
-    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }),
-    adminClient.from("room_comments").select("id", { count: "exact", head: true }),
-    adminClient.from("profiles").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
-    adminClient.from("profiles").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
-    adminClient.from("groups").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
-    adminClient.from("groups").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
-    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since24hIso),
-    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).gte("created_at", since7dIso),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).is("deleted_at", null),
+    adminClient.from("room_comments").select("id", { count: "exact", head: true }).is("deleted_at", null),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since24hIso),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since7dIso),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since24hIso),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since7dIso),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since24hIso),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).is("deleted_at", null).gte("created_at", since7dIso),
     (async (): Promise<number> => {
       const rpcRes = await adminClient.rpc("rpc_admin_photo_storage_bytes");
       if (!rpcRes.error && rpcRes.data !== null && rpcRes.data !== undefined) {
@@ -216,14 +239,27 @@ export async function getAdminDashboardStats(
       }
       return sum;
     })(),
+    adminClient.from("profiles").select("id", { count: "exact", head: true }).not("deleted_at", "is", null).then((r) => r, () => ({ count: 0, error: null })),
+    adminClient.from("groups").select("id", { count: "exact", head: true }).not("deleted_at", "is", null).then((r) => r, () => ({ count: 0, error: null })),
+    adminClient.from("lunch_photos").select("id", { count: "exact", head: true }).not("deleted_at", "is", null).then((r) => r, () => ({ count: 0, error: null })),
+    adminClient.from("room_comments").select("id", { count: "exact", head: true }).not("deleted_at", "is", null).then((r) => r, () => ({ count: 0, error: null })),
+    (async (): Promise<number> => {
+      const rpcRes = await adminClient.rpc("rpc_admin_trash_photo_storage_bytes");
+      if (!rpcRes.error && rpcRes.data !== null && rpcRes.data !== undefined) {
+        return Math.max(0, Number(rpcRes.data) || 0);
+      }
+      return 0;
+    })(),
     adminClient
       .from("groups")
       .select("id, name, visibility, expires_at, created_at")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(5),
     adminClient
       .from("profiles")
       .select("id, display_name, email, auth_provider, created_at")
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(5),
     adminClient
@@ -331,6 +367,13 @@ export async function getAdminDashboardStats(
       newRooms7d: newRooms7dRes.count ?? 0,
       newPhotos24h: newPhotos24hRes.count ?? 0,
       newPhotos7d: newPhotos7dRes.count ?? 0,
+    },
+    trash: {
+      users: trashUsersRes.error ? 0 : (trashUsersRes.count ?? 0),
+      rooms: trashRoomsRes.error ? 0 : (trashRoomsRes.count ?? 0),
+      photos: trashPhotosRes.error ? 0 : (trashPhotosRes.count ?? 0),
+      comments: trashCommentsRes.error ? 0 : (trashCommentsRes.count ?? 0),
+      photoBytes: trashPhotoBytes,
     },
     health: {
       database: usersCountRes.error || totalRoomsRes.error ? "error" : "ok",

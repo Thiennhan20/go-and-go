@@ -14,11 +14,12 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
-import type { AdminDashboardStats, AdminDirectoryEntry } from "@/lib/data/admin";
+import type { AdminDirectoryEntry } from "@/lib/data/admin";
 import type { AppSettingsDto, GlobalNoticeTone } from "@/lib/data/app-settings";
 import type { AdminRole } from "@/lib/security/admin-auth";
 
@@ -58,21 +59,18 @@ export function AdminSystemClient({
 
   const [settings, setSettings] = useState<AppSettingsDto>(initialSettings);
   const [team, setTeam] = useState<AdminDirectoryEntry[]>(initialTeam);
-  const [liveStorageStats, setLiveStorageStats] = useState(storageStats);
 
   const [newAdminId, setNewAdminId] = useState("");
   const [newAdminRole, setNewAdminRole] = useState<AdminRole>("admin");
   const [newAdminNote, setNewAdminNote] = useState("");
-  const [purgeDays, setPurgeDays] = useState(7);
 
   const [revokeTarget, setRevokeTarget] = useState<{ userId: string; name: string } | null>(null);
-  const [purgeConfirmOpen, setPurgeConfirmOpen] = useState(false);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useBodyScrollLock(Boolean(revokeTarget) || purgeConfirmOpen);
+  useBodyScrollLock(Boolean(revokeTarget));
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -223,53 +221,6 @@ export function AdminSystemClient({
       setRevokeTarget(null);
       setTeam((prev) => prev.filter((m) => m.userId !== userId));
       setNotice(`Đã thu hồi quyền quản trị của ${name}.`);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function refreshStorageStats() {
-    try {
-      const res = await fetch("/api/admin/overview", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json().catch(() => ({}))) as { stats?: AdminDashboardStats };
-      if (data.stats?.counts) {
-        setLiveStorageStats({
-          totalPhotos: data.stats.counts.totalPhotos,
-          totalPhotoBytes: data.stats.counts.totalPhotoBytes,
-          expiredRooms: data.stats.counts.expiredRooms,
-        });
-      }
-    } catch {
-      // Bỏ qua lỗi làm mới phụ
-    }
-  }
-
-  async function handlePurgeExpired() {
-    setBusy("purge");
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/admin/rooms/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "purge_expired", olderThanDays: purgeDays }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        deletedCount?: number;
-        error?: { message?: string };
-      };
-      if (!res.ok) {
-        setError(data.error?.message || "Không thể dọn phòng hết hạn.");
-        return;
-      }
-      setPurgeConfirmOpen(false);
-      setNotice(
-        data.deletedCount
-          ? `Đã dọn ${data.deletedCount} phòng hết hạn quá ${purgeDays} ngày.`
-          : `Không có phòng nào hết hạn quá ${purgeDays} ngày.`,
-      );
-      await refreshStorageStats();
     } finally {
       setBusy(null);
     }
@@ -541,45 +492,32 @@ export function AdminSystemClient({
             <div className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
               <dt className="text-[var(--ink-muted)]">Tổng ảnh</dt>
               <dd className="mt-0.5 text-base font-bold tabular-nums">
-                {liveStorageStats.totalPhotos}
+                {storageStats.totalPhotos}
               </dd>
             </div>
             <div className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
               <dt className="text-[var(--ink-muted)]">Dung lượng ước tính</dt>
               <dd className="mt-0.5 text-base font-bold tabular-nums">
-                {formatBytes(liveStorageStats.totalPhotoBytes)}
+                {formatBytes(storageStats.totalPhotoBytes)}
               </dd>
             </div>
             <div className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
-              <dt className="text-[var(--ink-muted)]">Phòng hết hạn</dt>
+              <dt className="text-[var(--ink-muted)]">Đã đóng sảnh</dt>
               <dd className="mt-0.5 text-base font-bold tabular-nums">
-                {liveStorageStats.expiredRooms}
+                {storageStats.expiredRooms}
               </dd>
             </div>
           </dl>
-          {isSuperAdmin && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span>Dọn phòng hết hạn quá</span>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={purgeDays}
-                onChange={(e) => setPurgeDays(Number(e.target.value) || 7)}
-                className="min-h-9 w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-paper)] px-2 tabular-nums"
-              />
-              <span>ngày</span>
-              <button
-                type="button"
-                disabled={busy === "purge"}
-                onClick={() => setPurgeConfirmOpen(true)}
-                className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-[var(--status-danger-solid)] px-3 font-semibold text-white disabled:opacity-60"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Dọn ngay</span>
-              </button>
-            </div>
-          )}
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Phòng đã đóng sảnh vẫn cho thành viên tương tác. Để dọn vĩnh viễn ảnh R2 của các phòng
+            đã xóa mềm, hãy vào{" "}
+            <Link
+              href="/admin/rooms?status=deleted"
+              className="font-semibold text-[var(--accent-brick)] hover:underline"
+            >
+              Thùng rác phòng →
+            </Link>
+          </p>
         </section>
       </div>
 
@@ -750,61 +688,6 @@ export function AdminSystemClient({
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 )}
                 <span>Thu hồi quyền</span>
-              </button>
-            </div>
-          </div>
-        </ModalFrame>
-      )}
-
-      {/* Purge Expired Confirm Modal */}
-      {purgeConfirmOpen && (
-        <ModalFrame
-          titleId="admin-system-purge-title"
-          size="md"
-          onClose={() => setPurgeConfirmOpen(false)}
-          disableDismiss={busy === "purge"}
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
-            <h2 id="admin-system-purge-title" className="text-base font-bold">
-              Dọn phòng đã hết hạn quá {purgeDays} ngày?
-            </h2>
-            <button
-              type="button"
-              disabled={busy === "purge"}
-              onClick={() => setPurgeConfirmOpen(false)}
-              aria-label="Đóng"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-            >
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="space-y-4 p-5 text-sm">
-            <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] p-3 text-xs text-[var(--status-danger)]">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p>
-                Tối đa 100 phòng hết hạn quá <strong>{purgeDays} ngày</strong> sẽ bị xóa vĩnh viễn
-                cùng ảnh bìa &amp; ảnh bài đăng trên Cloudflare R2.
-              </p>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy === "purge"}
-                onClick={() => setPurgeConfirmOpen(false)}
-                className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                disabled={busy === "purge"}
-                onClick={() => void handlePurgeExpired()}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white"
-              >
-                {busy === "purge" && (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                )}
-                <span>{busy === "purge" ? "Đang dọn…" : "Dọn ngay"}</span>
               </button>
             </div>
           </div>

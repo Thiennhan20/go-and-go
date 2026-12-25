@@ -1,4 +1,4 @@
-import { ArrowLeft, SearchX } from "lucide-react";
+import { ArrowLeft, Lock, LogIn, SearchX } from "lucide-react";
 import Link from "next/link";
 import { PrivateRoomGate } from "@/components/rooms/PrivateRoomPasswordModal";
 import { AppShell } from "@/components/shell/AppShell";
@@ -67,6 +67,44 @@ export default async function GroupLayout({
     );
   }
 
+  if (preview.status === "closed_expired") {
+    return (
+      <>
+        {maintenanceBanner}
+        <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-12 text-[var(--ink-primary)]">
+          <div className="mx-auto max-w-md rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-6 text-center space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--ink-primary)]">
+              <Lock className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h1 className="text-xl font-bold">Phòng đã đóng trên sảnh công khai</h1>
+            <p className="text-sm text-[var(--ink-secondary)]">
+              Chỉ thành viên đã tham gia hoặc người nhận được link mời từ chủ phòng mới có thể vào
+              phòng này.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              <Link
+                href="/"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold hover:bg-[var(--bg-subtle)]"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Về phòng chờ</span>
+              </Link>
+              {!profile && (
+                <Link
+                  href={`/login?next=${encodeURIComponent(`/groups/${groupId}/today`)}`}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)]"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  <span>Đăng nhập</span>
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   if (preview.status === "locked_private") {
     return (
       <>
@@ -79,7 +117,12 @@ export default async function GroupLayout({
   return (
     <>
       {maintenanceBanner}
-      <AppShell groupId={groupId} groupName={preview.name} profile={profile}>
+      <AppShell
+        groupId={groupId}
+        groupName={preview.name}
+        isOwner={preview.isOwner}
+        profile={profile}
+      >
         {children}
       </AppShell>
     </>

@@ -7,6 +7,7 @@ import type { RoomVisibility } from "@/lib/domain/types";
 interface RoomBadgesProps {
   visibility: RoomVisibility;
   expiresAt?: string;
+  expiredLabel?: string;
   variant?: "default" | "overlay";
   showRemaining?: boolean;
   className?: string;
@@ -15,12 +16,18 @@ interface RoomBadgesProps {
 export function RoomBadges({
   visibility,
   expiresAt,
+  expiredLabel,
   variant = "default",
   showRemaining = false,
   className = "",
 }: RoomBadgesProps) {
   const isPrivate = visibility === "private";
   const remaining = expiresAt ? formatRemaining24h(expiresAt) : null;
+  const remainingLabel = remaining
+    ? remaining.expired && expiredLabel
+      ? expiredLabel
+      : remaining.label
+    : null;
 
   if (variant === "overlay") {
     return (
@@ -40,7 +47,7 @@ export function RoomBadges({
             }`}
           >
             <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{remaining.label}</span>
+            <span>{remainingLabel}</span>
           </span>
         )}
       </div>
@@ -72,7 +79,7 @@ export function RoomBadges({
           }`}
         >
           <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-          <span>{remaining.label}</span>
+          <span>{remainingLabel}</span>
         </span>
       )}
     </div>

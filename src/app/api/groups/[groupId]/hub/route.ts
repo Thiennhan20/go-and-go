@@ -8,7 +8,7 @@ export async function GET(
   try {
     const { groupId } = await context.params;
     const repo = getRepository();
-    const payload = await repo.getTodayPoll(groupId);
+    const payload = await repo.getRoomHub(groupId);
     return noStoreJson(payload);
   } catch (err) {
     return handleApiError(err);

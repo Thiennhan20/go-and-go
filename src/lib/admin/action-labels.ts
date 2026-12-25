@@ -1,7 +1,14 @@
 export const ADMIN_ACTION_LABELS: Record<string, string> = {
-  "room.delete": "Xóa phòng",
-  "room.bulk_delete": "Xóa nhiều phòng",
-  "room.purge_expired": "Dọn phòng hết hạn",
+  "room.delete": "Xóa phòng (cũ)",
+  "room.soft_delete": "Đưa phòng vào thùng rác",
+  "room.restore": "Khôi phục phòng",
+  "room.hard_delete": "Xóa vĩnh viễn phòng",
+  "room.bulk_delete": "Xóa nhiều phòng (cũ)",
+  "room.bulk_soft_delete": "Đưa nhiều phòng vào thùng rác",
+  "room.bulk_restore": "Khôi phục nhiều phòng",
+  "room.bulk_hard_delete": "Xóa vĩnh viễn nhiều phòng",
+  "room.purge_expired": "Dọn phòng hết hạn vào thùng rác",
+  "room.purge_trash": "Dọn vĩnh viễn thùng rác phòng",
   "room.update": "Cập nhật phòng",
   "room.password.set": "Đặt lại mật khẩu phòng",
   "room.password.remove": "Gỡ mật khẩu phòng",
@@ -22,11 +29,26 @@ export const ADMIN_ACTION_LABELS: Record<string, string> = {
   "user.email.verify": "Xác minh email thủ công",
   "user.password.reset_link": "Tạo link đặt lại mật khẩu",
   "user.sessions.signout": "Ép đăng xuất thiết bị",
-  "user.delete": "Xóa tài khoản",
-  "photo.delete": "Xóa ảnh kiểm duyệt",
-  "photo.bulk_delete": "Xóa nhiều ảnh",
-  "comment.delete": "Xóa bình luận",
-  "comment.bulk_delete": "Xóa nhiều bình luận",
+  "user.delete": "Xóa tài khoản (cũ)",
+  "user.soft_delete": "Đưa tài khoản vào thùng rác",
+  "user.restore": "Khôi phục tài khoản",
+  "user.hard_delete": "Xóa vĩnh viễn tài khoản",
+  "photo.delete": "Xóa ảnh kiểm duyệt (cũ)",
+  "photo.soft_delete": "Đưa ảnh vào thùng rác",
+  "photo.restore": "Khôi phục ảnh",
+  "photo.hard_delete": "Xóa vĩnh viễn ảnh",
+  "photo.bulk_delete": "Xóa nhiều ảnh (cũ)",
+  "photo.bulk_soft_delete": "Đưa nhiều ảnh vào thùng rác",
+  "photo.bulk_restore": "Khôi phục nhiều ảnh",
+  "photo.bulk_hard_delete": "Xóa vĩnh viễn nhiều ảnh",
+  "comment.delete": "Xóa bình luận (cũ)",
+  "comment.soft_delete": "Đưa bình luận vào thùng rác",
+  "comment.restore": "Khôi phục bình luận",
+  "comment.hard_delete": "Xóa vĩnh viễn bình luận",
+  "comment.bulk_delete": "Xóa nhiều bình luận (cũ)",
+  "comment.bulk_soft_delete": "Đưa nhiều bình luận vào thùng rác",
+  "comment.bulk_restore": "Khôi phục nhiều bình luận",
+  "comment.bulk_hard_delete": "Xóa vĩnh viễn nhiều bình luận",
   "admin.grant": "Cấp quyền Admin",
   "admin.update_role": "Đổi vai trò Admin",
   "admin.revoke": "Thu hồi quyền Admin",
@@ -43,6 +65,23 @@ export const ADMIN_ACTION_LABELS: Record<string, string> = {
   "seasonal.revision.delete": "Xóa phiên bản hiệu ứng",
   "seasonal.prepare.run": "Chạy lịch chuẩn bị",
 };
+
+export const LEGACY_ADMIN_ACTIONS: ReadonlySet<string> = new Set([
+  "room.delete",
+  "room.bulk_delete",
+  "room.purge_expired",
+  "room.nomination.delete",
+  "room.poll.status",
+  "user.delete",
+  "photo.delete",
+  "photo.bulk_delete",
+  "comment.delete",
+  "comment.bulk_delete",
+]);
+
+export const ACTIVE_ADMIN_ACTION_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(ADMIN_ACTION_LABELS).filter(([key]) => !LEGACY_ADMIN_ACTIONS.has(key)),
+);
 
 export const ADMIN_TARGET_TYPE_LABELS: Record<string, string> = {
   group: "Phòng",
@@ -62,6 +101,10 @@ export function getAdminActionLabel(action: string): string {
 
 export function getAdminTargetTypeLabel(targetType: string): string {
   return ADMIN_TARGET_TYPE_LABELS[targetType] || targetType;
+}
+
+export function canHardDeleteAdminResource(role: "super_admin" | "admin"): boolean {
+  return role === "super_admin";
 }
 
 const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;

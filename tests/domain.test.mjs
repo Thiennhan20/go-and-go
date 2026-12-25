@@ -11,70 +11,23 @@ import {
   encodeTimeIdCursor,
   sanitizeSearchToken,
 } from "../src/lib/domain/pagination.ts";
-import { computeRankingLeader, rankNominations } from "../src/lib/domain/ranking.ts";
+import { buildDefaultRoomName } from "../src/lib/domain/room-defaults.ts";
 import { formatRemaining24h, isRoomExpired } from "../src/lib/domain/room-expiry.ts";
 import { hashRoomPassword, verifyRoomPassword } from "../src/lib/security/room-password.ts";
 
-function makeNomination(overrides = {}) {
-  return {
-    id: overrides.id ?? "nom-1",
-    pollId: "poll-1",
-    groupId: "group-1",
-    placeId: overrides.placeId ?? "place-1",
-    nominatedBy: "user-1",
-    nominatedByName: "Bảo",
-    nominationOrder: overrides.nominationOrder ?? 1,
-    createdAt: "2026-12-17T04:00:00.000Z",
-    place: {
-      id: overrides.placeId ?? "place-1",
-      groupId: "group-1",
-      source: "manual",
-      googlePlaceId: null,
-      manualName: "Quán A",
-      manualAddress: "123 Lê Lợi",
-      category: "restaurant",
-      lat: 10.77,
-      lng: 106.7,
-      createdBy: "user-1",
-      createdAt: "2026-12-17T04:00:00.000Z",
-      displayName: "Quán A",
-      displayAddress: "123 Lê Lợi",
-      googleMapsUrl: "https://maps.google.com/?q=Qu%C3%A1n+A",
-    },
-    voteCount: overrides.voteCount ?? 0,
-    voterUserIds: overrides.voterUserIds ?? [],
-    voterNames: overrides.voterNames ?? [],
-    voters: overrides.voters ?? [],
-    votedByMe: false,
-    lastVisitedDate: overrides.lastVisitedDate ?? null,
-    ...overrides,
-  };
-}
-
-describe("domain/ranking", () => {
-  it("ranks nominations by voteCount desc and breaks ties by lastVisitedDate then nominationOrder", () => {
-    const items = [
-      makeNomination({ id: "nom-b", voteCount: 2, nominationOrder: 2, lastVisitedDate: null }),
-      makeNomination({ id: "nom-a", voteCount: 2, nominationOrder: 1, lastVisitedDate: null }),
-      makeNomination({ id: "nom-c", voteCount: 2, nominationOrder: 0, lastVisitedDate: "2026-12-01" }),
-      makeNomination({ id: "nom-top", voteCount: 5, nominationOrder: 3 }),
-    ];
-
-    const ranked = rankNominations(items);
-    assert.deepEqual(
-      ranked.map((r) => r.id),
-      ["nom-top", "nom-a", "nom-b", "nom-c"],
-    );
-    assert.equal(ranked[0].tieBreakReason, null);
-    assert.equal(ranked[1].tieBreakReason, "Ưu tiên hòa phiếu: đề xuất sớm hơn");
-    assert.equal(ranked[2].tieBreakReason, "Ưu tiên hòa phiếu: đề xuất sớm hơn");
+describe("domain/room-defaults", () => {
+  it("builds default room name from display name and truncates safely to 80 chars", () => {
+    assert.equal(buildDefaultRoomName("Minh Anh"), "Phòng của Minh Anh");
+    assert.equal(buildDefaultRoomName("  Minh   Anh  "), "Phòng của Minh Anh");
+    const longName = "A".repeat(120);
+    assert.equal(buildDefaultRoomName(longName).length, 80);
   });
 
-  it("computeRankingLeader returns no leader when there are zero votes", () => {
-    const ranked = rankNominations([makeNomination({ id: "n1", voteCount: 0 })]);
-    const res = computeRankingLeader(ranked);
-    assert.equal(res.leader, null);
-    assert.equal(res.hasVotes, false);
+  it("falls back to Vietnam date label when display name is missing or blank", () => {
+    const now = new Date("2026-12-25T07:00:00.000Z");
+    assert.equal(buildDefaultRoomName("", now), "Phòng 25/12");
+    assert.equal(buildDefaultRoomName(null, now), "Phòng 25/12");
+    assert.equal(buildDefaultRoomName("   ", now), "Phòng 25/12");
   });
 });
 
@@ -168,4 +121,3 @@ describe("domain/address-format", () => {
     assert.equal(fallback, "Chợ Bến Thành, Phường Bến Thành, Quận 1, Thành phố Hồ Chí Minh");
   });
 });
-

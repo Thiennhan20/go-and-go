@@ -117,7 +117,7 @@ function LoginFormInner() {
                     "Nhập email đã đăng ký để nhận link đặt lại mật khẩu qua hộp thư."}
                   {mode === "reset" && "Nhập mật khẩu mới cho tài khoản của bạn."}
                   {mode === "name" &&
-                    "Tên này sẽ hiển thị khi bạn tạo phòng, bình chọn và đăng ảnh."}
+                    "Tên này sẽ hiển thị khi bạn tạo phòng, đăng ảnh và bình luận."}
                 </p>
               )}
 

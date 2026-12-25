@@ -15,14 +15,12 @@ export async function GET(req: Request) {
     const visibility = (VALID_VISIBILITIES.has(rawVisibility) ? rawVisibility : "all") as
       | RoomVisibility
       | "all";
-    const showExpiredRaw = searchParams.get("showExpired");
-    const showExpired = showExpiredRaw === "1" || showExpiredRaw === "true";
     const includeProfileRaw = searchParams.get("includeProfile");
     const includeProfile = !cursor && includeProfileRaw !== "0";
 
     const repo = getRepository();
     const [page, profile] = await Promise.all([
-      repo.listLobbyRoomsPage({ cursor, limit, q, visibility, showExpired }),
+      repo.listLobbyRoomsPage({ cursor, limit, q, visibility }),
       includeProfile ? repo.getCurrentProfile() : Promise.resolve(undefined),
     ]);
 
@@ -36,4 +34,3 @@ export async function GET(req: Request) {
     return handleApiError(err);
   }
 }
-

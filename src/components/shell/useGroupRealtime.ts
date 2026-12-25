@@ -7,7 +7,7 @@ const VISIBILITY_REFRESH_COOLDOWN_MS = 5_000;
 const TOKEN_SYNC_COOLDOWN_MS = 30_000;
 
 export interface GroupRealtimeHandlers {
-  onPollOrMembersChange: () => void;
+  onMembersChange: () => void;
   onPhotosChange?: () => void;
   onCommentsChange?: () => void;
 }
@@ -21,16 +21,16 @@ export function useGroupRealtime(
   const handlersRef = useRef<GroupRealtimeHandlers>(
     typeof refreshOrHandlers === "function"
       ? {
-          onPollOrMembersChange: refreshOrHandlers,
+          onMembersChange: refreshOrHandlers,
           onPhotosChange: refreshOrHandlers,
           onCommentsChange: refreshOrHandlers,
         }
       : {
-          onPollOrMembersChange: refreshOrHandlers.onPollOrMembersChange,
+          onMembersChange: refreshOrHandlers.onMembersChange,
           onPhotosChange:
-            refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onPollOrMembersChange,
+            refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onMembersChange,
           onCommentsChange:
-            refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onPollOrMembersChange,
+            refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onMembersChange,
         },
   );
   const anonKeyRef = useRef<string | null>(null);
@@ -40,16 +40,16 @@ export function useGroupRealtime(
     handlersRef.current =
       typeof refreshOrHandlers === "function"
         ? {
-            onPollOrMembersChange: refreshOrHandlers,
+            onMembersChange: refreshOrHandlers,
             onPhotosChange: refreshOrHandlers,
             onCommentsChange: refreshOrHandlers,
           }
         : {
-            onPollOrMembersChange: refreshOrHandlers.onPollOrMembersChange,
+            onMembersChange: refreshOrHandlers.onMembersChange,
             onPhotosChange:
-              refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onPollOrMembersChange,
+              refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onMembersChange,
             onCommentsChange:
-              refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onPollOrMembersChange,
+              refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onMembersChange,
           };
   }, [refreshOrHandlers]);
 
@@ -68,7 +68,7 @@ export function useGroupRealtime(
     const presenceKey = viewerId || anonKeyRef.current;
 
     let active = true;
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let membersTimer: ReturnType<typeof setTimeout> | null = null;
     let photosTimer: ReturnType<typeof setTimeout> | null = null;
     let commentsTimer: ReturnType<typeof setTimeout> | null = null;
     let lastRefreshAt = Date.now();
@@ -81,9 +81,9 @@ export function useGroupRealtime(
     > | null = null;
 
     const clearAllTimers = () => {
-      if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
+      if (membersTimer) {
+        clearTimeout(membersTimer);
+        membersTimer = null;
       }
       if (photosTimer) {
         clearTimeout(photosTimer);
@@ -99,17 +99,17 @@ export function useGroupRealtime(
       if (!active) return;
       clearAllTimers();
       lastRefreshAt = Date.now();
-      handlersRef.current.onPollOrMembersChange();
+      handlersRef.current.onMembersChange();
     };
 
-    const schedulePollRefresh = () => {
+    const scheduleMembersRefresh = () => {
       if (!active) return;
-      if (pollTimer) clearTimeout(pollTimer);
-      pollTimer = setTimeout(() => {
-        pollTimer = null;
+      if (membersTimer) clearTimeout(membersTimer);
+      membersTimer = setTimeout(() => {
+        membersTimer = null;
         if (!active) return;
         lastRefreshAt = Date.now();
-        handlersRef.current.onPollOrMembersChange();
+        handlersRef.current.onMembersChange();
       }, REALTIME_DEBOUNCE_MS);
     };
 
@@ -120,7 +120,7 @@ export function useGroupRealtime(
         photosTimer = null;
         if (!active) return;
         lastRefreshAt = Date.now();
-        (handlersRef.current.onPhotosChange ?? handlersRef.current.onPollOrMembersChange)();
+        (handlersRef.current.onPhotosChange ?? handlersRef.current.onMembersChange)();
       }, REALTIME_DEBOUNCE_MS);
     };
 
@@ -131,7 +131,7 @@ export function useGroupRealtime(
         commentsTimer = null;
         if (!active) return;
         lastRefreshAt = Date.now();
-        (handlersRef.current.onCommentsChange ?? handlersRef.current.onPollOrMembersChange)();
+        (handlersRef.current.onCommentsChange ?? handlersRef.current.onMembersChange)();
       }, REALTIME_DEBOUNCE_MS);
     };
 
@@ -198,40 +198,10 @@ export function useGroupRealtime(
           {
             event: "*",
             schema: "public",
-            table: "daily_polls",
-            filter: `group_id=eq.${groupId}`,
-          },
-          schedulePollRefresh,
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "poll_nominations",
-            filter: `group_id=eq.${groupId}`,
-          },
-          schedulePollRefresh,
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "poll_votes",
-            filter: `group_id=eq.${groupId}`,
-          },
-          schedulePollRefresh,
-        )
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
             table: "group_members",
             filter: `group_id=eq.${groupId}`,
           },
-          schedulePollRefresh,
+          scheduleMembersRefresh,
         )
         .on(
           "postgres_changes",

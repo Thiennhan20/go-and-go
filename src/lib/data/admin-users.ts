@@ -45,6 +45,9 @@ export interface AdminUserListItem {
   bannedUntil: string | null;
   banReason: string | null;
   isBanned: boolean;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  isDeleted: boolean;
   roomsCreatedCount: number;
   roomsJoinedCount: number;
   photoCount: number;
@@ -67,6 +70,8 @@ export interface AdminUserDetailDto {
     name: string;
     visibility: string;
     expiresAt: string;
+    deletedAt: string | null;
+    isDeleted: boolean;
     createdAt: string;
   }>;
   joinedRooms: Array<{
@@ -94,7 +99,7 @@ function isMissingBanColumnError(err: { code?: string; message?: string } | null
   if (!err) return false;
   return (
     err.code === "42703" ||
-    Boolean(err.message && /banned_until|ban_reason|banned_by/i.test(err.message))
+    Boolean(err.message && /banned_until|ban_reason|banned_by|deleted_at|deleted_by/i.test(err.message))
   );
 }
 
@@ -109,7 +114,7 @@ export async function listAdminUsers(
   options: {
     q?: string | null;
     provider?: "all" | "email" | "google";
-    status?: "all" | "active" | "banned" | "admin";
+    status?: "all" | "active" | "banned" | "admin" | "deleted";
     cursor?: string | null;
     limit?: number;
   } = {},
@@ -128,13 +133,19 @@ export async function listAdminUsers(
 
   const runQuery = async (withBanCols: boolean) => {
     const selectCols = withBanCols
-      ? "id, email, display_name, avatar_key, default_avatar_key, auth_provider, banned_until, ban_reason, created_at"
+      ? "id, email, display_name, avatar_key, default_avatar_key, auth_provider, banned_until, ban_reason, deleted_at, deleted_by, created_at"
       : "id, email, display_name, avatar_key, default_avatar_key, auth_provider, created_at";
 
     let query = adminClient.from("profiles").select(selectCols);
 
     if (options.provider === "email" || options.provider === "google") {
       query = query.eq("auth_provider", options.provider);
+    }
+
+    if (withBanCols && options.status === "deleted") {
+      query = query.not("deleted_at", "is", null);
+    } else if (withBanCols) {
+      query = query.is("deleted_at", null);
     }
 
     if (options.status === "admin") {
@@ -198,6 +209,8 @@ export async function listAdminUsers(
     auth_provider: string | null;
     banned_until?: string | null;
     ban_reason?: string | null;
+    deleted_at?: string | null;
+    deleted_by?: string | null;
     created_at: string;
   }>;
 
@@ -257,6 +270,9 @@ export async function listAdminUsers(
       bannedUntil,
       banReason: u.ban_reason ?? null,
       isBanned: isCurrentlyBanned(bannedUntil),
+      deletedAt: u.deleted_at ?? null,
+      deletedBy: u.deleted_by ?? null,
+      isDeleted: Boolean(u.deleted_at),
       roomsCreatedCount: createdMap.get(u.id) ?? 0,
       roomsJoinedCount: joinedMap.get(u.id) ?? 0,
       photoCount: photoMap.get(u.id) ?? 0,
@@ -280,7 +296,7 @@ export async function getAdminUserDetail(
   let profileRes = await adminClient
     .from("profiles")
     .select(
-      "id, email, display_name, avatar_key, default_avatar_key, auth_provider, banned_until, ban_reason, created_at",
+      "id, email, display_name, avatar_key, default_avatar_key, auth_provider, banned_until, ban_reason, deleted_at, deleted_by, created_at",
     )
     .eq("id", userId)
     .maybeSingle();
@@ -307,6 +323,8 @@ export async function getAdminUserDetail(
     auth_provider: string | null;
     banned_until?: string | null;
     ban_reason?: string | null;
+    deleted_at?: string | null;
+    deleted_by?: string | null;
     created_at: string;
   };
 
@@ -323,7 +341,7 @@ export async function getAdminUserDetail(
     adminClient.from("admin_users").select("role").eq("user_id", userId).maybeSingle(),
     adminClient
       .from("groups")
-      .select("id, name, visibility, expires_at, created_at")
+      .select("id, name, visibility, expires_at, deleted_at, created_at")
       .eq("created_by", userId)
       .order("created_at", { ascending: false })
       .limit(20),
@@ -390,6 +408,9 @@ export async function getAdminUserDetail(
       bannedUntil,
       banReason: p.ban_reason ?? null,
       isBanned: isCurrentlyBanned(bannedUntil),
+      deletedAt: p.deleted_at ?? null,
+      deletedBy: p.deleted_by ?? null,
+      isDeleted: Boolean(p.deleted_at),
       roomsCreatedCount: (ownedRoomsRes.data ?? []).length,
       roomsJoinedCount: joinedRows.length,
       photoCount: photoRows.length,
@@ -404,12 +425,15 @@ export async function getAdminUserDetail(
       name: string;
       visibility: string;
       expires_at: string;
+      deleted_at?: string | null;
       created_at: string;
     }>).map((r) => ({
       id: r.id,
       name: r.name,
       visibility: r.visibility,
       expiresAt: r.expires_at,
+      deletedAt: r.deleted_at ?? null,
+      isDeleted: Boolean(r.deleted_at),
       createdAt: r.created_at,
     })),
     joinedRooms: joinedRows
@@ -741,7 +765,188 @@ export async function runAdminUserAuthAction(
   };
 }
 
-export async function deleteAdminUser(
+export async function softDeleteAdminUser(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  targetUserId: string,
+  options: { deleteOwnedRooms?: boolean } = {},
+  req?: Request,
+): Promise<{ deletedUserId: string; deletedRoomsCount: number }> {
+  if (!UUID_RE.test(targetUserId)) {
+    throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
+  }
+  await assertNotSelfOrActiveAdmin(adminClient, actor, targetUserId, "xóa");
+
+  const [{ data: profileRow }, { data: ownedGroups }] = await Promise.all([
+    adminClient
+      .from("profiles")
+      .select("email, display_name, deleted_at")
+      .eq("id", targetUserId)
+      .maybeSingle(),
+    adminClient
+      .from("groups")
+      .select("id")
+      .eq("created_by", targetUserId)
+      .is("deleted_at", null),
+  ]);
+
+  if (!profileRow) {
+    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng cần xóa.", 404);
+  }
+
+  const ownedList = (ownedGroups ?? []) as Array<{ id: string }>;
+  if (ownedList.length > 0 && !options.deleteOwnedRooms) {
+    throw new AppError(
+      "USER_OWNS_ROOMS",
+      `Người dùng này đang làm chủ ${ownedList.length} phòng hoạt động. Hãy bật tùy chọn "Đưa kèm các phòng đang sở hữu vào thùng rác" để xác nhận.`,
+      409,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const permanentIso = new Date(Date.now() + PERMANENT_BAN_MS).toISOString();
+  const p = profileRow as { email?: string | null; display_name?: string | null };
+
+  if (ownedList.length > 0) {
+    const ownedIds = ownedList.map((g) => g.id);
+    const { error: delGroupsErr } = await adminClient
+      .from("groups")
+      .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
+      .in("id", ownedIds)
+      .is("deleted_at", null);
+    if (delGroupsErr) {
+      throw new AppError("USER_ROOMS_DELETE_FAILED", "Không thể đưa các phòng của người dùng vào thùng rác.", 500);
+    }
+  }
+
+  const { error: updateErr } = await adminClient
+    .from("profiles")
+    .update({
+      deleted_at: nowIso,
+      deleted_by: actor.userId,
+      banned_until: permanentIso,
+      ban_reason: "Tài khoản đã bị xóa",
+      banned_by: actor.userId,
+      updated_at: nowIso,
+    })
+    .eq("id", targetUserId);
+
+  if (updateErr) {
+    throw new AppError(
+      "USER_DELETE_FAILED",
+      "Không thể xóa mềm tài khoản. Hãy chắc chắn đã chạy migration 0019 trên Supabase.",
+      500,
+    );
+  }
+
+  await adminClient.auth.admin
+    .updateUserById(targetUserId, { ban_duration: "876000h" })
+    .catch(() => {});
+  await adminClient.auth.admin.signOut(targetUserId, "global").catch(() => {});
+
+  await Promise.all([
+    setCachedUserBanState(targetUserId, {
+      bannedUntil: permanentIso,
+      reason: "Tài khoản đã bị xóa",
+      deletedAt: nowIso,
+    }),
+    invalidateUserProfileCache(targetUserId),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: "user.soft_delete",
+      targetType: "user",
+      targetId: targetUserId,
+      metadata: {
+        email: p.email ?? null,
+        displayName: p.display_name ?? null,
+        deletedRoomsCount: ownedList.length,
+      },
+      req,
+    }),
+  ]);
+
+  return { deletedUserId: targetUserId, deletedRoomsCount: ownedList.length };
+}
+
+export async function restoreAdminUser(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  targetUserId: string,
+  options: { restoreOwnedRooms?: boolean } = {},
+  req?: Request,
+): Promise<AdminUserDetailDto> {
+  if (!UUID_RE.test(targetUserId)) {
+    throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
+  }
+
+  const { data: profileRow } = await adminClient
+    .from("profiles")
+    .select("email, display_name, deleted_at")
+    .eq("id", targetUserId)
+    .maybeSingle();
+
+  if (!profileRow) {
+    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng cần khôi phục.", 404);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await adminClient
+    .from("profiles")
+    .update({
+      deleted_at: null,
+      deleted_by: null,
+      banned_until: null,
+      ban_reason: null,
+      banned_by: null,
+      updated_at: nowIso,
+    })
+    .eq("id", targetUserId);
+
+  if (updateErr) {
+    throw new AppError("USER_RESTORE_FAILED", "Không thể khôi phục tài khoản.", 500);
+  }
+
+  await adminClient.auth.admin
+    .updateUserById(targetUserId, { ban_duration: "none" })
+    .catch(() => {});
+
+  let restoredRoomsCount = 0;
+  if (options.restoreOwnedRooms) {
+    const { data: restoredRooms } = await adminClient
+      .from("groups")
+      .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
+      .eq("created_by", targetUserId)
+      .not("deleted_at", "is", null)
+      .select("id");
+    restoredRoomsCount = (restoredRooms ?? []).length;
+  }
+
+  const p = profileRow as { email?: string | null; display_name?: string | null };
+  await Promise.all([
+    invalidateUserBanCache(targetUserId),
+    invalidateUserProfileCache(targetUserId),
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: "user.restore",
+      targetType: "user",
+      targetId: targetUserId,
+      metadata: {
+        email: p.email ?? null,
+        displayName: p.display_name ?? null,
+        restoredRoomsCount,
+      },
+      req,
+    }),
+  ]);
+
+  return getAdminUserDetail(adminClient, targetUserId);
+}
+
+export async function hardDeleteAdminUser(
   adminClient: AdminClient,
   actor: AdminSession,
   targetUserId: string,
@@ -834,7 +1039,7 @@ export async function deleteAdminUser(
   if (delAuthErr) {
     throw new AppError(
       "USER_DELETE_FAILED",
-      "Không thể xóa tài khoản. Nếu chưa chạy migration 0017, một số khóa ngoại cũ có thể đang chặn thao tác này.",
+      "Không thể xóa vĩnh viễn tài khoản. Nếu chưa chạy migration 0017, một số khóa ngoại cũ có thể đang chặn thao tác này.",
       500,
     );
   }
@@ -844,7 +1049,6 @@ export async function deleteAdminUser(
     runInBackground(() => deleteObjectsFromR2InBatches(keys, 10));
   }
 
-  // dọn thêm nếu avatar đơn còn sót
   if (p.avatar_key && r2Keys.size === 0) {
     runInBackground(() => deleteObjectFromR2(p.avatar_key!).catch(() => {}));
   }
@@ -856,7 +1060,7 @@ export async function deleteAdminUser(
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: "user.delete",
+      action: "user.hard_delete",
       targetType: "user",
       targetId: targetUserId,
       metadata: {

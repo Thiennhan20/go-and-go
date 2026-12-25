@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, KeyRound, Lock, Trash2, UserPlus, X } from "lucide-react";
+import { Eye, EyeOff, Globe, KeyRound, Lock, Trash2, UserPlus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -12,7 +12,7 @@ import {
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
 import { formatRemaining24h } from "@/lib/domain/room-expiry";
-import type { GroupOverviewPayload, Profile } from "@/lib/domain/types";
+import type { GroupOverviewPayload, Profile, RoomVisibility } from "@/lib/domain/types";
 import {
   ROOM_PASSWORD_MAX_LENGTH,
   ROOM_PASSWORD_MIN_LENGTH,
@@ -37,7 +37,11 @@ export function GroupClient({
   const [profile, setProfile] = useState<Profile | null>(initialProfile);
   const [overview, setOverview] = useState<GroupOverviewPayload>(initialOverview);
   const [groupName, setGroupName] = useState(initialOverview.group.name);
-  const [groupDescription, setGroupDescription] = useState(initialOverview.group.description ?? "");
+  const [groupVisibility, setGroupVisibility] = useState<RoomVisibility>(
+    initialOverview.group.visibility,
+  );
+  const [switchPassword, setSwitchPassword] = useState("");
+  const [showSwitchPassword, setShowSwitchPassword] = useState(false);
   const [meetingLocation, setMeetingLocation] = useState<{
     label: string;
     lat: number | null;
@@ -72,7 +76,7 @@ export function GroupClient({
       const json = (await res.json()) as GroupOverviewPayload;
       setOverview(json);
       setGroupName(json.group.name);
-      setGroupDescription(json.group.description ?? "");
+      setGroupVisibility(json.group.visibility);
       setMeetingLocation({
         label: json.group.meetingLabel ?? "",
         lat: json.group.meetingLat ?? null,
@@ -129,7 +133,7 @@ export function GroupClient({
 
   async function handleCopyInvite() {
     if (!inviteUrl) return;
-    const textToCopy = `Tham gia phòng "${overview.group.name}" trên Đi Đâu Đây để chọn chỗ và xem ảnh nhé:\n${inviteUrl}`;
+    const textToCopy = `Tham gia phòng "${overview.group.name}" trên Đi Đâu Đây để xem ảnh và trò chuyện nhé:\n${inviteUrl}`;
     let ok = false;
     try {
       if (navigator.clipboard?.writeText) {
@@ -225,26 +229,45 @@ export function GroupClient({
       setError("Vui lòng nhập tên phòng.");
       return;
     }
+    const needsNewPassword =
+      groupVisibility === "private" && !overview.group.hasPassword;
+    const trimmedSwitchPassword = switchPassword.trim();
+    if (
+      needsNewPassword &&
+      (trimmedSwitchPassword.length < ROOM_PASSWORD_MIN_LENGTH ||
+        trimmedSwitchPassword.length > ROOM_PASSWORD_MAX_LENGTH)
+    ) {
+      setError(
+        `Khi chuyển sang phòng riêng tư, vui lòng đặt mật khẩu từ ${ROOM_PASSWORD_MIN_LENGTH} đến ${ROOM_PASSWORD_MAX_LENGTH} ký tự.`,
+      );
+      return;
+    }
     setBusy("save_group");
     setError(null);
     setNotice(null);
     try {
+      const payload: Record<string, unknown> = {
+        name: groupName.trim(),
+        visibility: groupVisibility,
+        meetingLabel: meetingLocation.label.trim() || null,
+        meetingLat: meetingLocation.lat,
+        meetingLng: meetingLocation.lng,
+      };
+      if (needsNewPassword && trimmedSwitchPassword) {
+        payload.roomPassword = trimmedSwitchPassword;
+      }
       const res = await fetch(`/api/groups/${groupId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: groupName.trim(),
-          description: groupDescription.trim() || null,
-          meetingLabel: meetingLocation.label.trim() || null,
-          meetingLat: meetingLocation.lat,
-          meetingLng: meetingLocation.lng,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(json.error?.message || "Không thể cập nhật thông tin phòng.");
         return;
       }
+      setSwitchPassword("");
+      setShowSwitchPassword(false);
       await refreshOverview();
       router.refresh();
       setNotice("Đã lưu thông tin phòng.");
@@ -359,6 +382,7 @@ export function GroupClient({
             <RoomBadges
               visibility={overview.group.visibility}
               expiresAt={overview.group.expiresAt}
+              expiredLabel="Đã đóng sảnh"
               showRemaining
             />
 
@@ -412,28 +436,80 @@ export function GroupClient({
             </div>
 
             <div>
-              <label
-                htmlFor="edit-group-description"
-                className="block text-xs font-semibold text-[var(--ink-secondary)]"
-              >
-                Mô tả ngắn (không bắt buộc)
-              </label>
-              <textarea
-                id="edit-group-description"
-                rows={2}
-                maxLength={240}
-                value={groupDescription}
-                onChange={(e) => setGroupDescription(e.target.value)}
-                placeholder="Ví dụ: Ai rảnh ghé qua uống trà sữa nói chuyện cho vui..."
-                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 py-2.5 text-base sm:text-sm"
-              />
+              <span className="block text-xs font-semibold text-[var(--ink-secondary)]">
+                Chế độ hiển thị
+              </span>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={groupVisibility === "public"}
+                  onClick={() => setGroupVisibility("public")}
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    groupVisibility === "public"
+                      ? "border-[var(--status-finalized)] bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
+                      : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)]"
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Công khai</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={groupVisibility === "private"}
+                  onClick={() => setGroupVisibility("private")}
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    groupVisibility === "private"
+                      ? "border-[var(--accent-brick)] bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
+                      : "border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)]"
+                  }`}
+                >
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Riêng tư</span>
+                </button>
+              </div>
+              {groupVisibility === "private" && !overview.group.hasPassword && (
+                <div className="mt-2.5 space-y-1 rounded-xl border border-[var(--accent-brick)]/30 bg-[var(--accent-brick-soft)]/25 p-3">
+                  <label
+                    htmlFor="switch-room-password"
+                    className="block text-xs font-semibold text-[var(--ink-primary)]"
+                  >
+                    Đặt mật khẩu cho phòng riêng tư{" "}
+                    <span className="text-[var(--accent-brick)]">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="switch-room-password"
+                      type={showSwitchPassword ? "text" : "password"}
+                      minLength={ROOM_PASSWORD_MIN_LENGTH}
+                      maxLength={ROOM_PASSWORD_MAX_LENGTH}
+                      value={switchPassword}
+                      onChange={(e) => setSwitchPassword(e.target.value)}
+                      placeholder={`Từ ${ROOM_PASSWORD_MIN_LENGTH} đến ${ROOM_PASSWORD_MAX_LENGTH} ký tự`}
+                      className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pr-11 pl-3 text-base sm:text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSwitchPassword((prev) => !prev)}
+                      aria-label={showSwitchPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      aria-pressed={showSwitchPassword}
+                      className="absolute right-0.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]"
+                    >
+                      {showSwitchPassword ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <LocationPickerField
               title="Vị trí buổi hẹn"
               openSignal={true}
               autoLocateOnOpen={false}
-              allowClear
+              allowClear={false}
               disabled={busy === "save_group"}
               value={meetingLocation}
               onChange={setMeetingLocation}
@@ -488,18 +564,20 @@ export function GroupClient({
 
       {isMember ? (
         <>
-          <InviteLinkSection
-            inviteUrl={inviteUrl}
-            roomName={overview.group.name}
-            isOwner={isOwner}
-            copied={copied}
-            canNativeShare={canNativeShare}
-            busy={busy}
-            onCopyInvite={() => void handleCopyInvite()}
-            onNativeShare={() => void handleNativeShare()}
-            onRotateInvite={() => void handleRotateInvite()}
-            onRevokeInvite={() => void handleRevokeInvite()}
-          />
+          {isOwner && (
+            <InviteLinkSection
+              inviteUrl={inviteUrl}
+              roomName={overview.group.name}
+              isOwner={isOwner}
+              copied={copied}
+              canNativeShare={canNativeShare}
+              busy={busy}
+              onCopyInvite={() => void handleCopyInvite()}
+              onNativeShare={() => void handleNativeShare()}
+              onRotateInvite={() => void handleRotateInvite()}
+              onRevokeInvite={() => void handleRevokeInvite()}
+            />
+          )}
 
           {isOwner && overview.group.visibility === "private" && (
             <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5 space-y-3">
@@ -571,7 +649,7 @@ export function GroupClient({
                 <div className="space-y-1">
                   <h2 className="text-base font-bold text-[var(--status-danger)]">Xóa phòng</h2>
                   <p className="text-xs text-[var(--ink-secondary)]">
-                    Xóa vĩnh viễn phòng này cùng toàn bộ ảnh check-in, bình chọn và bình luận bên trong.
+                    Xóa phòng này khỏi toàn bộ thành viên và sảnh chờ. Bạn không thể tự khôi phục sau khi xóa.
                   </p>
                 </div>
 
@@ -592,7 +670,7 @@ export function GroupClient({
                       onClick={() => void handleDeleteRoom()}
                       className="min-h-10 rounded-xl bg-[var(--status-danger-solid)] px-4 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
                     >
-                      {busy === "delete_room" ? "Đang xóa..." : "Xác nhận xóa vĩnh viễn"}
+                      {busy === "delete_room" ? "Đang xóa..." : "Xác nhận xóa phòng"}
                     </button>
                     <button
                       type="button"
@@ -616,7 +694,7 @@ export function GroupClient({
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-lg font-bold">Tham gia phòng để xem danh sách thành viên</h2>
             <p className="text-sm text-[var(--ink-secondary)]">
-              Danh sách thành viên và link mời chỉ hiển thị sau khi bạn tham gia phòng.
+              Danh sách thành viên chỉ hiển thị sau khi bạn tham gia phòng.
             </p>
           </div>
           {!remaining.expired && overview.group.visibility === "public" && (

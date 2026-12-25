@@ -21,10 +21,14 @@ type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export type AdminModerationStatusFilter = "active" | "deleted" | "all";
+
 export interface AdminModerationPhotoItem {
   id: string;
   groupId: string;
   groupName: string;
+  groupDeletedAt: string | null;
+  isGroupDeleted: boolean;
   uploadedBy: string;
   uploadedByName: string;
   uploadedByEmail: string;
@@ -34,6 +38,10 @@ export interface AdminModerationPhotoItem {
   likeCount: number;
   signedUrl: string;
   thumbnailUrl: string;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  deletedByName: string | null;
+  isDeleted: boolean;
   createdAt: string;
 }
 
@@ -41,11 +49,27 @@ export interface AdminModerationCommentItem {
   id: string;
   groupId: string;
   groupName: string;
+  groupDeletedAt: string | null;
+  isGroupDeleted: boolean;
   userId: string;
   authorName: string;
   authorEmail: string;
   content: string;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  deletedByName: string | null;
+  isDeleted: boolean;
   createdAt: string;
+}
+
+function assertSuperAdminForHardDelete(actor: AdminSession) {
+  if (actor.role !== "super_admin") {
+    throw new AppError(
+      "FORBIDDEN_SUPER_ADMIN_ONLY",
+      "Chỉ Super Admin mới được phép xóa vĩnh viễn dữ liệu và dọn R2.",
+      403,
+    );
+  }
 }
 
 export async function listAdminPhotos(
@@ -54,16 +78,25 @@ export async function listAdminPhotos(
     q?: string | null;
     groupId?: string | null;
     userId?: string | null;
+    status?: AdminModerationStatusFilter;
     cursor?: string | null;
     limit?: number;
   } = {},
 ): Promise<PaginatedResult<AdminModerationPhotoItem>> {
   const limit = clampPageLimit(options.limit, 24, 48);
+  const status: AdminModerationStatusFilter = options.status ?? "active";
+
   let query = adminClient
     .from("lunch_photos")
     .select(
-      "id, group_id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, created_at, photo_likes(user_id)",
+      "id, group_id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(user_id)",
     );
+
+  if (status === "active") {
+    query = query.is("deleted_at", null);
+  } else if (status === "deleted") {
+    query = query.not("deleted_at", "is", null);
+  }
 
   if (options.groupId && UUID_RE.test(options.groupId)) {
     query = query.eq("group_id", options.groupId);
@@ -100,6 +133,8 @@ export async function listAdminPhotos(
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
     photo_likes?: Array<{ user_id: string }> | null;
   }>;
@@ -115,10 +150,17 @@ export async function listAdminPhotos(
   }
 
   const groupIds = Array.from(new Set(pageRows.map((p) => p.group_id)));
-  const userIds = Array.from(new Set(pageRows.map((p) => p.uploaded_by)));
+  const userIds = Array.from(
+    new Set(
+      [
+        ...pageRows.map((p) => p.uploaded_by),
+        ...pageRows.map((p) => p.deleted_by ?? ""),
+      ].filter(Boolean),
+    ),
+  );
 
   const [{ data: groupRows }, { data: profileRows }, urls] = await Promise.all([
-    adminClient.from("groups").select("id, name").in("id", groupIds),
+    adminClient.from("groups").select("id, name, deleted_at").in("id", groupIds),
     adminClient.from("profiles").select("id, display_name, email").in("id", userIds),
     Promise.all(
       pageRows.map(async (p) => {
@@ -134,7 +176,9 @@ export async function listAdminPhotos(
   ]);
 
   const groupMap = new Map(
-    ((groupRows ?? []) as Array<{ id: string; name: string }>).map((g) => [g.id, g.name]),
+    ((groupRows ?? []) as Array<{ id: string; name: string; deleted_at: string | null }>).map(
+      (g) => [g.id, g],
+    ),
   );
   const profileMap = new Map(
     (
@@ -144,10 +188,14 @@ export async function listAdminPhotos(
 
   const items: AdminModerationPhotoItem[] = pageRows.map((p, idx) => {
     const u = profileMap.get(p.uploaded_by);
+    const deleter = p.deleted_by ? profileMap.get(p.deleted_by) : null;
+    const grp = groupMap.get(p.group_id);
     return {
       id: p.id,
       groupId: p.group_id,
-      groupName: groupMap.get(p.group_id) || "Phòng đã xóa",
+      groupName: grp?.name || "Phòng đã xóa vĩnh viễn",
+      groupDeletedAt: grp?.deleted_at ?? null,
+      isGroupDeleted: Boolean(grp?.deleted_at),
       uploadedBy: p.uploaded_by,
       uploadedByName: u?.display_name?.trim() || "Thành viên",
       uploadedByEmail: u?.email?.trim() || "",
@@ -157,6 +205,10 @@ export async function listAdminPhotos(
       likeCount: Array.isArray(p.photo_likes) ? p.photo_likes.length : 0,
       signedUrl: urls[idx]?.signedUrl ?? "",
       thumbnailUrl: urls[idx]?.thumbnailUrl ?? "",
+      deletedAt: p.deleted_at ?? null,
+      deletedBy: p.deleted_by ?? null,
+      deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,
+      isDeleted: Boolean(p.deleted_at),
       createdAt: p.created_at,
     };
   });
@@ -164,12 +216,100 @@ export async function listAdminPhotos(
   return { items, nextCursor, hasMore };
 }
 
-export async function deleteAdminPhotos(
+export async function softDeleteAdminPhotos(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  photoIds: string[],
+  req?: Request,
+): Promise<{ deletedCount: number }> {
+  const uniqueIds = Array.from(new Set(photoIds.filter((id) => UUID_RE.test(id)))).slice(0, 60);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_PHOTO_IDS", "Vui lòng chọn ít nhất một ảnh hợp lệ.", 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error } = await adminClient
+    .from("lunch_photos")
+    .update({ deleted_at: nowIso, deleted_by: actor.userId })
+    .in("id", uniqueIds)
+    .is("deleted_at", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể đưa ảnh vào thùng rác.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (affectedIds.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: affectedIds.length === 1 ? "photo.soft_delete" : "photo.bulk_soft_delete",
+      targetType: "photo",
+      targetId: affectedIds.length === 1 ? affectedIds[0] : null,
+      metadata: { deletedCount: affectedIds.length, photoIds: affectedIds },
+      req,
+    }),
+  ]);
+
+  return { deletedCount: affectedIds.length };
+}
+
+export async function restoreAdminPhotos(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  photoIds: string[],
+  req?: Request,
+): Promise<{ restoredCount: number }> {
+  const uniqueIds = Array.from(new Set(photoIds.filter((id) => UUID_RE.test(id)))).slice(0, 60);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_PHOTO_IDS", "Vui lòng chọn ít nhất một ảnh hợp lệ.", 400);
+  }
+
+  const { data: updatedRows, error } = await adminClient
+    .from("lunch_photos")
+    .update({ deleted_at: null, deleted_by: null })
+    .in("id", uniqueIds)
+    .not("deleted_at", "is", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_PHOTO_RESTORE_FAILED", "Không thể khôi phục ảnh.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (affectedIds.length === 0) {
+    return { restoredCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: affectedIds.length === 1 ? "photo.restore" : "photo.bulk_restore",
+      targetType: "photo",
+      targetId: affectedIds.length === 1 ? affectedIds[0] : null,
+      metadata: { restoredCount: affectedIds.length, photoIds: affectedIds },
+      req,
+    }),
+  ]);
+
+  return { restoredCount: affectedIds.length };
+}
+
+export async function hardDeleteAdminPhotos(
   adminClient: AdminClient,
   actor: AdminSession,
   photoIds: string[],
   req?: Request,
 ): Promise<{ deletedCount: number; mediaCount: number }> {
+  assertSuperAdminForHardDelete(actor);
   const uniqueIds = Array.from(new Set(photoIds.filter((id) => UUID_RE.test(id)))).slice(0, 60);
   if (uniqueIds.length === 0) {
     throw new AppError("INVALID_PHOTO_IDS", "Vui lòng chọn ít nhất một ảnh hợp lệ.", 400);
@@ -196,7 +336,7 @@ export async function deleteAdminPhotos(
   const foundIds = found.map((r) => r.id);
   const { error: delErr } = await adminClient.from("lunch_photos").delete().in("id", foundIds);
   if (delErr) {
-    throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể xóa ảnh.", 500);
+    throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể xóa vĩnh viễn ảnh.", 500);
   }
 
   const keys: string[] = [];
@@ -213,7 +353,7 @@ export async function deleteAdminPhotos(
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: foundIds.length === 1 ? "photo.delete" : "photo.bulk_delete",
+      action: foundIds.length === 1 ? "photo.hard_delete" : "photo.bulk_hard_delete",
       targetType: "photo",
       targetId: foundIds.length === 1 ? foundIds[0] : null,
       metadata: { deletedCount: foundIds.length, photoIds: foundIds, r2KeysQueued: keys.length },
@@ -230,14 +370,23 @@ export async function listAdminComments(
     q?: string | null;
     groupId?: string | null;
     userId?: string | null;
+    status?: AdminModerationStatusFilter;
     cursor?: string | null;
     limit?: number;
   } = {},
 ): Promise<PaginatedResult<AdminModerationCommentItem>> {
   const limit = clampPageLimit(options.limit, 30, 60);
+  const status: AdminModerationStatusFilter = options.status ?? "active";
+
   let query = adminClient
     .from("room_comments")
-    .select("id, group_id, user_id, content, created_at");
+    .select("id, group_id, user_id, content, deleted_at, deleted_by, created_at");
+
+  if (status === "active") {
+    query = query.is("deleted_at", null);
+  } else if (status === "deleted") {
+    query = query.not("deleted_at", "is", null);
+  }
 
   if (options.groupId && UUID_RE.test(options.groupId)) {
     query = query.eq("group_id", options.groupId);
@@ -270,6 +419,8 @@ export async function listAdminComments(
     group_id: string;
     user_id: string;
     content: string;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
   }>;
 
@@ -284,15 +435,24 @@ export async function listAdminComments(
   }
 
   const groupIds = Array.from(new Set(pageRows.map((c) => c.group_id)));
-  const userIds = Array.from(new Set(pageRows.map((c) => c.user_id)));
+  const userIds = Array.from(
+    new Set(
+      [
+        ...pageRows.map((c) => c.user_id),
+        ...pageRows.map((c) => c.deleted_by ?? ""),
+      ].filter(Boolean),
+    ),
+  );
 
   const [{ data: groupRows }, { data: profileRows }] = await Promise.all([
-    adminClient.from("groups").select("id, name").in("id", groupIds),
+    adminClient.from("groups").select("id, name, deleted_at").in("id", groupIds),
     adminClient.from("profiles").select("id, display_name, email").in("id", userIds),
   ]);
 
   const groupMap = new Map(
-    ((groupRows ?? []) as Array<{ id: string; name: string }>).map((g) => [g.id, g.name]),
+    ((groupRows ?? []) as Array<{ id: string; name: string; deleted_at: string | null }>).map(
+      (g) => [g.id, g],
+    ),
   );
   const profileMap = new Map(
     (
@@ -302,14 +462,22 @@ export async function listAdminComments(
 
   const items: AdminModerationCommentItem[] = pageRows.map((c) => {
     const u = profileMap.get(c.user_id);
+    const deleter = c.deleted_by ? profileMap.get(c.deleted_by) : null;
+    const grp = groupMap.get(c.group_id);
     return {
       id: c.id,
       groupId: c.group_id,
-      groupName: groupMap.get(c.group_id) || "Phòng đã xóa",
+      groupName: grp?.name || "Phòng đã xóa vĩnh viễn",
+      groupDeletedAt: grp?.deleted_at ?? null,
+      isGroupDeleted: Boolean(grp?.deleted_at),
       userId: c.user_id,
       authorName: u?.display_name?.trim() || "Thành viên",
       authorEmail: u?.email?.trim() || "",
       content: c.content,
+      deletedAt: c.deleted_at ?? null,
+      deletedBy: c.deleted_by ?? null,
+      deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,
+      isDeleted: Boolean(c.deleted_at),
       createdAt: c.created_at,
     };
   });
@@ -317,12 +485,100 @@ export async function listAdminComments(
   return { items, nextCursor, hasMore };
 }
 
-export async function deleteAdminComments(
+export async function softDeleteAdminComments(
   adminClient: AdminClient,
   actor: AdminSession,
   commentIds: string[],
   req?: Request,
 ): Promise<{ deletedCount: number }> {
+  const uniqueIds = Array.from(new Set(commentIds.filter((id) => UUID_RE.test(id)))).slice(0, 80);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_COMMENT_IDS", "Vui lòng chọn ít nhất một bình luận hợp lệ.", 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error } = await adminClient
+    .from("room_comments")
+    .update({ deleted_at: nowIso, deleted_by: actor.userId })
+    .in("id", uniqueIds)
+    .is("deleted_at", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_COMMENT_DELETE_FAILED", "Không thể đưa bình luận vào thùng rác.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (affectedIds.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: affectedIds.length === 1 ? "comment.soft_delete" : "comment.bulk_soft_delete",
+      targetType: "comment",
+      targetId: affectedIds.length === 1 ? affectedIds[0] : null,
+      metadata: { deletedCount: affectedIds.length, commentIds: affectedIds },
+      req,
+    }),
+  ]);
+
+  return { deletedCount: affectedIds.length };
+}
+
+export async function restoreAdminComments(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  commentIds: string[],
+  req?: Request,
+): Promise<{ restoredCount: number }> {
+  const uniqueIds = Array.from(new Set(commentIds.filter((id) => UUID_RE.test(id)))).slice(0, 80);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_COMMENT_IDS", "Vui lòng chọn ít nhất một bình luận hợp lệ.", 400);
+  }
+
+  const { data: updatedRows, error } = await adminClient
+    .from("room_comments")
+    .update({ deleted_at: null, deleted_by: null })
+    .in("id", uniqueIds)
+    .not("deleted_at", "is", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_COMMENT_RESTORE_FAILED", "Không thể khôi phục bình luận.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (affectedIds.length === 0) {
+    return { restoredCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: affectedIds.length === 1 ? "comment.restore" : "comment.bulk_restore",
+      targetType: "comment",
+      targetId: affectedIds.length === 1 ? affectedIds[0] : null,
+      metadata: { restoredCount: affectedIds.length, commentIds: affectedIds },
+      req,
+    }),
+  ]);
+
+  return { restoredCount: affectedIds.length };
+}
+
+export async function hardDeleteAdminComments(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  commentIds: string[],
+  req?: Request,
+): Promise<{ deletedCount: number }> {
+  assertSuperAdminForHardDelete(actor);
   const uniqueIds = Array.from(new Set(commentIds.filter((id) => UUID_RE.test(id)))).slice(0, 80);
   if (uniqueIds.length === 0) {
     throw new AppError("INVALID_COMMENT_IDS", "Vui lòng chọn ít nhất một bình luận hợp lệ.", 400);
@@ -335,7 +591,7 @@ export async function deleteAdminComments(
     .select("id");
 
   if (error) {
-    throw new AppError("ADMIN_COMMENT_DELETE_FAILED", "Không thể xóa bình luận.", 500);
+    throw new AppError("ADMIN_COMMENT_DELETE_FAILED", "Không thể xóa vĩnh viễn bình luận.", 500);
   }
 
   const deletedIds = ((deletedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
@@ -348,7 +604,7 @@ export async function deleteAdminComments(
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: deletedIds.length === 1 ? "comment.delete" : "comment.bulk_delete",
+      action: deletedIds.length === 1 ? "comment.hard_delete" : "comment.bulk_hard_delete",
       targetType: "comment",
       targetId: deletedIds.length === 1 ? deletedIds[0] : null,
       metadata: { deletedCount: deletedIds.length, commentIds: deletedIds },
@@ -358,4 +614,3 @@ export async function deleteAdminComments(
 
   return { deletedCount: deletedIds.length };
 }
-

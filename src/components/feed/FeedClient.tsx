@@ -204,7 +204,7 @@ export function FeedClient({
                       </span>
                       <span className="shrink-0 tabular-nums">
                         {formatVietnamTime(item.photo.createdAt)} ·{" "}
-                        {formatVietnamDateLabel(item.pollDate)}
+                        {formatVietnamDateLabel(item.createdDate)}
                       </span>
                     </div>
 

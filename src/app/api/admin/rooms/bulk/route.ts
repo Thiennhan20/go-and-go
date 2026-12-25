@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { handleApiError } from "@/lib/data";
-import { bulkDeleteAdminRooms, purgeExpiredAdminRooms } from "@/lib/data/admin";
+import {
+  bulkHardDeleteAdminRooms,
+  bulkRestoreAdminRooms,
+  bulkSoftDeleteAdminRooms,
+  purgeTrashedAdminRooms,
+} from "@/lib/data/admin";
 import { requireAdminApi } from "@/lib/security/admin-auth";
 import { noStoreJson } from "@/lib/security/http";
 
@@ -10,22 +15,31 @@ const bulkSchema = z.discriminatedUnion("action", [
     groupIds: z.array(z.string().uuid()).min(1).max(50),
   }),
   z.object({
-    action: z.literal("purge_expired"),
-    olderThanDays: z.number().int().min(1).max(365),
+    action: z.literal("bulk_restore"),
+    groupIds: z.array(z.string().uuid()).min(1).max(50),
+  }),
+  z.object({
+    action: z.literal("bulk_hard_delete"),
+    groupIds: z.array(z.string().uuid()).min(1).max(50),
+  }),
+  z.object({
+    action: z.literal("purge_trash"),
+    olderThanDays: z.number().int().min(0).max(365),
   }),
 ]);
 
 export async function POST(req: Request) {
   try {
     const parsed = bulkSchema.parse(await req.json());
-    if (parsed.action === "purge_expired") {
+
+    if (parsed.action === "purge_trash") {
       const admin = await requireAdminApi(req, {
         requireSuperAdmin: true,
-        rateLimitBucket: "room-purge",
+        rateLimitBucket: "room-purge-trash",
         maxHits: 10,
         windowMs: 10 * 60_000,
       });
-      const result = await purgeExpiredAdminRooms(
+      const result = await purgeTrashedAdminRooms(
         admin.adminClient,
         admin,
         parsed.olderThanDays,
@@ -34,15 +48,45 @@ export async function POST(req: Request) {
       return noStoreJson({ ok: true, ...result });
     }
 
+    if (parsed.action === "bulk_hard_delete") {
+      const admin = await requireAdminApi(req, {
+        requireSuperAdmin: true,
+        rateLimitBucket: "room-bulk-hard-delete",
+        maxHits: 15,
+        windowMs: 10 * 60_000,
+      });
+      const result = await bulkHardDeleteAdminRooms(
+        admin.adminClient,
+        admin,
+        parsed.groupIds,
+        req,
+      );
+      return noStoreJson({ ok: true, ...result });
+    }
+
+    if (parsed.action === "bulk_restore") {
+      const admin = await requireAdminApi(req, {
+        rateLimitBucket: "room-bulk-restore",
+        maxHits: 30,
+        windowMs: 5 * 60_000,
+      });
+      const result = await bulkRestoreAdminRooms(
+        admin.adminClient,
+        admin,
+        parsed.groupIds,
+        req,
+      );
+      return noStoreJson({ ok: true, ...result });
+    }
+
     const admin = await requireAdminApi(req, {
       rateLimitBucket: "room-bulk-delete",
-      maxHits: 20,
+      maxHits: 30,
       windowMs: 5 * 60_000,
     });
-    const result = await bulkDeleteAdminRooms(admin.adminClient, admin, parsed.groupIds, req);
+    const result = await bulkSoftDeleteAdminRooms(admin.adminClient, admin, parsed.groupIds, req);
     return noStoreJson({ ok: true, ...result });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

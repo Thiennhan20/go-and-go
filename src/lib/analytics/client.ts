@@ -8,10 +8,6 @@ export type AnalyticsEventName =
   | "auth_password_reset_completed"
   | "room_created"
   | "room_joined"
-  | "poll_opened"
-  | "place_nominated"
-  | "vote_toggled"
-  | "poll_finalized"
   | "photo_uploaded"
   | "photo_liked"
   | "comment_posted";

@@ -15,7 +15,6 @@ let directR2UnavailableForSession = false;
 
 export interface UploadPreparedPhotoParams {
   groupId: string;
-  pollId: string;
   prepared: PreparedPhotoPair;
   caption?: string;
   locationLabel?: string;
@@ -56,7 +55,7 @@ function putFilePresigned(
 }
 
 function postMultipartFallback(params: UploadPreparedPhotoParams): Promise<LunchPhoto> {
-  const { groupId, pollId, prepared, caption, locationLabel, locationLat, locationLng, onProgress } =
+  const { groupId, prepared, caption, locationLabel, locationLat, locationLng, onProgress } =
     params;
 
   const formData = new FormData();
@@ -73,7 +72,7 @@ function postMultipartFallback(params: UploadPreparedPhotoParams): Promise<Lunch
 
   return new Promise<LunchPhoto>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/groups/${groupId}/polls/${pollId}/photos`);
+    xhr.open("POST", `/api/groups/${groupId}/photos`);
 
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && ev.total > 0 && onProgress) {
@@ -104,11 +103,11 @@ function postMultipartFallback(params: UploadPreparedPhotoParams): Promise<Lunch
 }
 
 async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<LunchPhoto> {
-  const { groupId, pollId, prepared, caption, locationLabel, locationLat, locationLng, onProgress } =
+  const { groupId, prepared, caption, locationLabel, locationLat, locationLng, onProgress } =
     params;
   const hasSeparateThumb = prepared.thumb.file !== prepared.full.file;
 
-  const presignRes = await fetch(`/api/groups/${groupId}/polls/${pollId}/photos/presign`, {
+  const presignRes = await fetch(`/api/groups/${groupId}/photos/presign`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -150,7 +149,7 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
       : Promise.resolve(),
   ]);
 
-  const commitRes = await fetch(`/api/groups/${groupId}/polls/${pollId}/photos`, {
+  const commitRes = await fetch(`/api/groups/${groupId}/photos`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -194,4 +193,3 @@ export async function uploadPreparedPhoto(
 
   return postMultipartFallback(params);
 }
-

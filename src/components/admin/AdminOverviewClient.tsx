@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
   Wrench,
 } from "lucide-react";
@@ -77,9 +78,9 @@ export function AdminOverviewClient({ initialStats }: { initialStats: AdminDashb
       href: "/admin/users",
     },
     {
-      label: "Phòng đang mở (24h)",
+      label: "Phòng đang mở sảnh",
       value: stats.counts.activeRooms,
-      sub: `${stats.counts.totalRooms} tổng · ${stats.counts.expiredRooms} hết hạn`,
+      sub: `${stats.counts.totalRooms} tổng · ${stats.counts.expiredRooms} đã đóng sảnh`,
       extra: `+${stats.growth.newRooms24h} phòng / 24h`,
       icon: Activity,
       tone: "text-[var(--status-finalized)]",
@@ -204,6 +205,50 @@ export function AdminOverviewClient({ initialStats }: { initialStats: AdminDashb
             </Link>
           );
         })}
+      </section>
+
+      <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Trash2 className="h-4 w-4 text-[var(--ink-secondary)]" aria-hidden="true" />
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">
+              Thùng rác (Dữ liệu xóa mềm)
+            </h2>
+          </div>
+          <span className="text-xs font-medium tabular-nums text-[var(--ink-muted)]">
+            Dung lượng ảnh R2 trong thùng rác: ~{formatBytes(stats.trash.photoBytes)}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <Link
+            href="/admin/rooms?status=deleted"
+            className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+          >
+            <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Phòng đã xóa</p>
+            <p className="mt-0.5 text-lg font-bold tabular-nums">{stats.trash.rooms}</p>
+          </Link>
+          <Link
+            href="/admin/moderation?tab=photos&status=deleted"
+            className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+          >
+            <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Ảnh đã xóa</p>
+            <p className="mt-0.5 text-lg font-bold tabular-nums">{stats.trash.photos}</p>
+          </Link>
+          <Link
+            href="/admin/moderation?tab=comments&status=deleted"
+            className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+          >
+            <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Bình luận đã xóa</p>
+            <p className="mt-0.5 text-lg font-bold tabular-nums">{stats.trash.comments}</p>
+          </Link>
+          <Link
+            href="/admin/users?status=deleted"
+            className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+          >
+            <p className="text-[11px] font-semibold text-[var(--ink-muted)]">Tài khoản đã xóa</p>
+            <p className="mt-0.5 text-lg font-bold tabular-nums">{stats.trash.users}</p>
+          </Link>
+        </div>
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">

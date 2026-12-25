@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronDown,
   Settings2,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,6 +19,7 @@ import { NavigationIcon } from "./NavigationIcon";
 interface AppShellProps {
   groupId: string;
   groupName: string;
+  isOwner?: boolean;
   myGroups?: GroupSwitcherItem[];
   profile: Profile | null;
   children: React.ReactNode;
@@ -26,6 +28,7 @@ interface AppShellProps {
 export function AppShell({
   groupId,
   groupName,
+  isOwner = false,
   myGroups: initialGroups,
   profile: initialProfile,
   children,
@@ -89,8 +92,8 @@ export function AppShell({
     },
     {
       href: `/groups/${groupId}/group`,
-      label: "Quản lý",
-      icon: Settings2,
+      label: isOwner ? "Quản lý" : "Thành viên",
+      icon: isOwner ? Settings2 : Users,
       active: pathname.includes(`/groups/${groupId}/group`),
     },
   ];

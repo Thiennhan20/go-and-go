@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     template: "%s | Đi Đâu Đây",
   },
   description:
-    "Xem phòng chờ công khai và riêng tư, tham gia bình chọn địa điểm, chốt kèo và chia sẻ ảnh kèm định vị trong 24 giờ.",
+    "Mở phòng 24 giờ, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://thiennhan.cv"),
   icons: {
     icon: [
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
     url: "/",
     title: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
     description:
-      "Mở phòng hẹn 24 giờ, tìm địa điểm, bình chọn kèo và chia sẻ ảnh kèm định vị cùng bạn bè.",
+      "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
     images: [
       {
         url: "/og/og-default.png",
@@ -57,7 +57,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
     description:
-      "Mở phòng hẹn 24 giờ, tìm địa điểm, bình chọn kèo và chia sẻ ảnh kèm định vị cùng bạn bè.",
+      "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
     images: ["/og/og-default.png"],
   },
 };

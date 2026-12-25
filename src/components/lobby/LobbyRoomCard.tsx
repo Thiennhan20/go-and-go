@@ -93,12 +93,6 @@ export function LobbyRoomCard({
             {room.group.name}
           </h2>
 
-          {room.group.description && (
-            <p className="line-clamp-2 text-sm text-[var(--ink-secondary)]">
-              {room.group.description}
-            </p>
-          )}
-
           <div className="space-y-1.5 text-xs text-[var(--ink-secondary)]">
             {room.isMember ? (
               <p className="flex items-start gap-1.5">
@@ -153,7 +147,7 @@ export function LobbyRoomCard({
                 <Eye className="h-4 w-4" aria-hidden="true" />
                 <span>{room.isMember ? "Vào phòng" : "Xem phòng"}</span>
               </Link>
-              {!room.isMember && !room.isExpired && (
+              {!room.isMember && (
                 <button
                   type="button"
                   disabled={joiningId === room.group.id}
@@ -164,11 +158,6 @@ export function LobbyRoomCard({
                 </button>
               )}
             </>
-          ) : room.isExpired ? (
-            <span className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-subtle)] px-3 text-xs font-semibold text-[var(--ink-muted)]">
-              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Phòng riêng tư · Đã hết hạn</span>
-            </span>
           ) : (
             <button
               type="button"

@@ -3,21 +3,17 @@ import type {
   GroupAccessPreview,
   GroupInvite,
   GroupOverviewPayload,
-  GroupPlace,
   GroupSummary,
   GroupSwitcherItem,
   InvitePreview,
   LobbyRoomCard,
   LunchPhoto,
   PaginatedResult,
-  PlaceCategory,
-  PlaceSource,
-  PollDetail,
   Profile,
   PublicPhotoFeedItem,
   RoomComment,
+  RoomHubPayload,
   RoomVisibility,
-  TodayPollPayload,
 } from "../domain/types";
 
 export class AppError extends Error {
@@ -56,11 +52,10 @@ export interface RealtimeTokenResult {
 }
 
 export interface CreateGroupInput {
-  name: string;
+  name?: string | null;
   visibility?: RoomVisibility;
-  description?: string | null;
-  meetingLat?: number | null;
-  meetingLng?: number | null;
+  meetingLat: number;
+  meetingLng: number;
   meetingLabel?: string | null;
   roomPassword?: string | null;
   coverBuffer: Buffer;
@@ -69,21 +64,10 @@ export interface CreateGroupInput {
 export interface UpdateGroupInput {
   name?: string;
   visibility?: RoomVisibility;
-  description?: string | null;
   meetingLat?: number | null;
   meetingLng?: number | null;
   meetingLabel?: string | null;
   roomPassword?: string | null;
-}
-
-export interface CreatePlaceInput {
-  source: PlaceSource;
-  googlePlaceId?: string | null;
-  manualName?: string | null;
-  manualAddress?: string | null;
-  category: PlaceCategory;
-  lat?: number | null;
-  lng?: number | null;
 }
 
 export interface UploadPhotoInput {
@@ -126,7 +110,6 @@ export interface ListLobbyRoomsOptions {
   limit?: number;
   q?: string | null;
   visibility?: RoomVisibility | "all";
-  showExpired?: boolean;
 }
 
 export interface CursorPageOptions {
@@ -169,36 +152,19 @@ export interface DataRepository {
   revokeActiveInvite(groupId: string): Promise<void>;
   removeMember(groupId: string, targetUserId: string): Promise<void>;
 
-  createOrGetPlace(groupId: string, input: CreatePlaceInput): Promise<GroupPlace>;
-
-  getTodayPoll(groupId: string): Promise<TodayPollPayload>;
-  nominatePlace(groupId: string, pollId: string, input: CreatePlaceInput): Promise<PollDetail>;
-  setVote(
-    groupId: string,
-    pollId: string,
-    nominationId: string,
-    selected: boolean,
-  ): Promise<PollDetail>;
-  finalizePoll(
-    groupId: string,
-    pollId: string,
-    manualNominationId?: string | null,
-  ): Promise<PollDetail>;
+  getRoomHub(groupId: string): Promise<RoomHubPayload>;
 
   listRoomPhotosPage(groupId: string, options?: CursorPageOptions): Promise<PaginatedResult<LunchPhoto>>;
   createDirectPhotoUploadTicket(
     groupId: string,
-    pollId: string,
     input: CreatePhotoUploadTicketInput,
   ): Promise<DirectPhotoUploadTicket>;
   commitDirectLunchPhoto(
     groupId: string,
-    pollId: string,
     input: CommitDirectPhotoInput,
   ): Promise<LunchPhoto>;
   uploadLunchPhoto(
     groupId: string,
-    pollId: string,
     input: UploadPhotoInput,
   ): Promise<LunchPhoto>;
   refreshPhotoSignedUrl(groupId: string, photoId: string): Promise<string>;

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ImagePlus,
   Loader2,
+  MapPin,
   RefreshCw,
   Trash2,
   X,
@@ -25,8 +26,7 @@ import type { LunchPhoto } from "@/lib/domain/types";
 interface PhotoUploadSheetProps {
   open: boolean;
   groupId: string;
-  pollId: string;
-  placeName: string;
+  roomName: string;
   defaultLocationLabel?: string | null;
   defaultLat?: number | null;
   defaultLng?: number | null;
@@ -49,8 +49,7 @@ const UPLOAD_CONCURRENCY = 2;
 export function PhotoUploadSheet({
   open,
   groupId,
-  pollId,
-  placeName,
+  roomName,
   defaultLocationLabel = null,
   defaultLat = null,
   defaultLng = null,
@@ -67,6 +66,7 @@ export function PhotoUploadSheet({
     lat: number | null;
     lng: number | null;
   }>({ lat: defaultLat, lng: defaultLng });
+  const [locationExpanded, setLocationExpanded] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -76,6 +76,7 @@ export function PhotoUploadSheet({
     if (open) {
       setLocationLabel(defaultLocationLabel || "");
       setLocationCoords({ lat: defaultLat, lng: defaultLng });
+      setLocationExpanded(false);
       setErrorMessage(null);
       setUploading(false);
       setProgress(0);
@@ -85,6 +86,7 @@ export function PhotoUploadSheet({
         return [];
       });
       setCaption("");
+      setLocationExpanded(false);
       setUploading(false);
       setProgress(0);
       setErrorMessage(null);
@@ -178,7 +180,6 @@ export function PhotoUploadSheet({
 
           const uploaded = await uploadPreparedPhoto({
             groupId,
-            pollId,
             prepared,
             caption: trimmedCaption || undefined,
             locationLabel: trimmedLocation || undefined,
@@ -239,7 +240,7 @@ export function PhotoUploadSheet({
             Đăng ảnh vào phòng
           </h2>
           <p className="mt-0.5 truncate text-sm text-[var(--ink-secondary)]">
-            Phòng: <span className="font-semibold text-[var(--ink-primary)]">{placeName}</span>
+            Phòng: <span className="font-semibold text-[var(--ink-primary)]">{roomName}</span>
           </p>
         </div>
         <button
@@ -386,22 +387,51 @@ export function PhotoUploadSheet({
               />
             </div>
 
-            <LocationPickerField
-              title="Gắn địa điểm chụp ảnh"
-              openSignal={open}
-              autoLocateOnOpen={!defaultLocationLabel && defaultLat == null}
-              allowClear
-              disabled={uploading}
-              value={{
-                label: locationLabel,
-                lat: locationCoords.lat,
-                lng: locationCoords.lng,
-              }}
-              onChange={(next) => {
-                setLocationLabel(next.label);
-                setLocationCoords({ lat: next.lat, lng: next.lng });
-              }}
-            />
+            <div className="space-y-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+                  <MapPin
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--accent-brick)]"
+                    aria-hidden="true"
+                  />
+                  <span className="shrink-0 font-semibold text-[var(--ink-primary)]">
+                    Địa điểm chụp:
+                  </span>
+                  <span className="truncate">
+                    {locationLabel.trim() ||
+                      (locationCoords.lat != null && locationCoords.lng != null
+                        ? `${locationCoords.lat.toFixed(4)}, ${locationCoords.lng.toFixed(4)}`
+                        : "Không gắn")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => setLocationExpanded((prev) => !prev)}
+                  className="inline-flex min-h-8 shrink-0 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                >
+                  {locationExpanded ? "Thu gọn" : "Đổi"}
+                </button>
+              </div>
+              {locationExpanded && (
+                <LocationPickerField
+                  title="Chọn địa điểm chụp ảnh"
+                  openSignal={locationExpanded}
+                  autoLocateOnOpen={!locationLabel.trim() && locationCoords.lat == null}
+                  allowClear
+                  disabled={uploading}
+                  value={{
+                    label: locationLabel,
+                    lat: locationCoords.lat,
+                    lng: locationCoords.lng,
+                  }}
+                  onChange={(next) => {
+                    setLocationLabel(next.label);
+                    setLocationCoords({ lat: next.lat, lng: next.lng });
+                  }}
+                />
+              )}
+            </div>
 
             {uploading && (
               <div className="space-y-1.5">

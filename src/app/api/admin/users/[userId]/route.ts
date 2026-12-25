@@ -2,9 +2,11 @@ import { z } from "zod";
 import { handleApiError } from "@/lib/data";
 import {
   banAdminUser,
-  deleteAdminUser,
   getAdminUserDetail,
+  hardDeleteAdminUser,
+  restoreAdminUser,
   runAdminUserAuthAction,
+  softDeleteAdminUser,
   unbanAdminUser,
   updateAdminUserProfile,
 } from "@/lib/data/admin";
@@ -27,6 +29,10 @@ const patchUserSchema = z.discriminatedUnion("action", [
     action: z.literal("unban"),
   }),
   z.object({
+    action: z.literal("restore"),
+    restoreOwnedRooms: z.boolean().optional(),
+  }),
+  z.object({
     action: z.literal("verify_email"),
   }),
   z.object({
@@ -39,6 +45,7 @@ const patchUserSchema = z.discriminatedUnion("action", [
 
 const deleteUserSchema = z.object({
   deleteOwnedRooms: z.boolean().optional(),
+  permanent: z.boolean().optional(),
 });
 
 export async function GET(
@@ -99,6 +106,17 @@ export async function PATCH(
       return noStoreJson({ detail });
     }
 
+    if (body.action === "restore") {
+      const detail = await restoreAdminUser(
+        admin.adminClient,
+        admin,
+        userId,
+        { restoreOwnedRooms: body.restoreOwnedRooms },
+        req,
+      );
+      return noStoreJson({ detail });
+    }
+
     const result = await runAdminUserAuthAction(
       admin.adminClient,
       admin,
@@ -118,24 +136,40 @@ export async function DELETE(
   context: { params: Promise<{ userId: string }> },
 ) {
   try {
-    const admin = await requireAdminApi(req, {
-      requireSuperAdmin: true,
-      rateLimitBucket: "user-delete",
-      maxHits: 15,
-      windowMs: 10 * 60_000,
-    });
     const { userId } = await context.params;
     const body = deleteUserSchema.parse(await req.json().catch(() => ({})));
-    const result = await deleteAdminUser(
+
+    if (body.permanent) {
+      const admin = await requireAdminApi(req, {
+        requireSuperAdmin: true,
+        rateLimitBucket: "user-hard-delete",
+        maxHits: 15,
+        windowMs: 10 * 60_000,
+      });
+      const result = await hardDeleteAdminUser(
+        admin.adminClient,
+        admin,
+        userId,
+        { deleteOwnedRooms: body.deleteOwnedRooms },
+        req,
+      );
+      return noStoreJson({ ok: true, permanent: true, ...result });
+    }
+
+    const admin = await requireAdminApi(req, {
+      rateLimitBucket: "user-delete",
+      maxHits: 20,
+      windowMs: 10 * 60_000,
+    });
+    const result = await softDeleteAdminUser(
       admin.adminClient,
       admin,
       userId,
       { deleteOwnedRooms: body.deleteOwnedRooms },
       req,
     );
-    return noStoreJson({ ok: true, ...result });
+    return noStoreJson({ ok: true, permanent: false, ...result });
   } catch (err) {
     return handleApiError(err);
   }
 }
-

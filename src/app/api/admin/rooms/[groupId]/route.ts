@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { handleApiError } from "@/lib/data";
-import { deleteAdminRoom, getAdminRoomDetail, updateAdminRoom } from "@/lib/data/admin";
+import {
+  getAdminRoomDetail,
+  hardDeleteAdminRoom,
+  softDeleteAdminRoom,
+  updateAdminRoom,
+} from "@/lib/data/admin";
 import { requireAdminApi } from "@/lib/security/admin-auth";
 import { noStoreJson } from "@/lib/security/http";
 import {
@@ -10,7 +15,6 @@ import {
 
 const patchRoomSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
-  description: z.string().trim().max(240).nullable().optional(),
   visibility: z.enum(["public", "private"]).optional(),
   meetingLabel: z.string().trim().max(160).nullable().optional(),
   meetingLat: z.number().min(-90).max(90).nullable().optional(),
@@ -27,6 +31,10 @@ const patchRoomSchema = z.object({
     .optional(),
   removePassword: z.boolean().optional(),
   removeCover: z.boolean().optional(),
+});
+
+const deleteRoomBodySchema = z.object({
+  permanent: z.boolean().optional(),
 });
 
 export async function GET(
@@ -67,14 +75,29 @@ export async function DELETE(
   context: { params: Promise<{ groupId: string }> },
 ) {
   try {
+    const { searchParams } = new URL(req.url);
+    const body = deleteRoomBodySchema.parse(await req.json().catch(() => ({})));
+    const permanent = searchParams.get("permanent") === "true" || body.permanent === true;
+    const { groupId } = await context.params;
+
+    if (permanent) {
+      const admin = await requireAdminApi(req, {
+        requireSuperAdmin: true,
+        rateLimitBucket: "room-hard-delete",
+        maxHits: 20,
+        windowMs: 10 * 60_000,
+      });
+      const result = await hardDeleteAdminRoom(admin.adminClient, admin, groupId, req);
+      return noStoreJson({ ok: true, permanent: true, ...result });
+    }
+
     const admin = await requireAdminApi(req, {
       rateLimitBucket: "room-delete",
       maxHits: 30,
       windowMs: 5 * 60_000,
     });
-    const { groupId } = await context.params;
-    const result = await deleteAdminRoom(admin.adminClient, admin, groupId, req);
-    return noStoreJson({ ok: true, ...result });
+    const result = await softDeleteAdminRoom(admin.adminClient, admin, groupId, req);
+    return noStoreJson({ ok: true, permanent: false, ...result });
   } catch (err) {
     return handleApiError(err);
   }

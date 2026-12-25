@@ -11,6 +11,7 @@ import {
   LogOut,
   MailCheck,
   MessageSquare,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -52,16 +53,20 @@ function formatVnDateTime(iso: string | null): string {
   }
 }
 
+type UserStatusFilter = "all" | "active" | "banned" | "admin" | "deleted";
+
 export function AdminUsersClient({
   initialPage,
   adminRole,
   currentAdminId,
   initialQuery = "",
+  initialStatus = "all",
 }: {
   initialPage: AdminUsersPageResult;
   adminRole: AdminRole;
   currentAdminId: string;
   initialQuery?: string;
+  initialStatus?: UserStatusFilter;
 }) {
   const [items, setItems] = useState<AdminUserListItem[]>(initialPage.items);
   const [nextCursor, setNextCursor] = useState<string | null>(initialPage.nextCursor);
@@ -70,7 +75,7 @@ export function AdminUsersClient({
 
   const [query, setQuery] = useState(initialQuery);
   const [provider, setProvider] = useState<"all" | "email" | "google">("all");
-  const [status, setStatus] = useState<"all" | "active" | "banned" | "admin">("all");
+  const [status, setStatus] = useState<UserStatusFilter>(initialStatus);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,8 +93,9 @@ export function AdminUsersClient({
   const [banHours, setBanHours] = useState<number>(24);
   const [banPermanent, setBanPermanent] = useState(false);
   const [banReason, setBanReason] = useState("");
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleteConfirmMode, setDeleteConfirmMode] = useState<"soft" | "hard" | null>(null);
   const [deleteOwnedRooms, setDeleteOwnedRooms] = useState(false);
+  const [restoreOwnedRooms, setRestoreOwnedRooms] = useState(false);
 
   const isSuperAdmin = adminRole === "super_admin";
   useBodyScrollLock(Boolean(selectedDetail) || loadingDetail);
@@ -97,7 +103,7 @@ export function AdminUsersClient({
   async function fetchUsers(params: {
     q: string;
     provider: "all" | "email" | "google";
-    status: "all" | "active" | "banned" | "admin";
+    status: UserStatusFilter;
     cursor?: string | null;
     append?: boolean;
   }) {
@@ -146,6 +152,8 @@ export function AdminUsersClient({
               isBanned: detail.user.isBanned,
               bannedUntil: detail.user.bannedUntil,
               banReason: detail.user.banReason,
+              isDeleted: detail.user.isDeleted,
+              deletedAt: detail.user.deletedAt,
             }
           : u,
       ),
@@ -158,8 +166,9 @@ export function AdminUsersClient({
     setModalMessage(null);
     setRecoveryLink(null);
     setCopiedLink(false);
-    setDeleteConfirm(false);
+    setDeleteConfirmMode(null);
     setDeleteOwnedRooms(false);
+    setRestoreOwnedRooms(false);
     setBanReason("");
     setBanPermanent(false);
     try {
@@ -217,7 +226,7 @@ export function AdminUsersClient({
     }
   }
 
-  async function handleDeleteUser() {
+  async function handleDeleteUser(permanent: boolean) {
     if (!selectedDetail) return;
     setModalBusy("delete_user");
     setModalError(null);
@@ -225,7 +234,7 @@ export function AdminUsersClient({
       const res = await fetch(`/api/admin/users/${encodeURIComponent(selectedDetail.user.id)}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deleteOwnedRooms }),
+        body: JSON.stringify({ deleteOwnedRooms, permanent }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: { message?: string };
@@ -237,9 +246,46 @@ export function AdminUsersClient({
       const removedName = selectedDetail.user.displayName;
       setItems((prev) => prev.filter((u) => u.id !== selectedDetail.user.id));
       setSelectedDetail(null);
-      setNotice(`Đã xóa vĩnh viễn tài khoản "${removedName}".`);
+      setNotice(
+        permanent
+          ? `Đã xóa vĩnh viễn tài khoản "${removedName}".`
+          : `Đã đưa tài khoản "${removedName}" vào thùng rác.`,
+      );
     } catch {
       setModalError("Mất kết nối khi xóa tài khoản.");
+    } finally {
+      setModalBusy(null);
+    }
+  }
+
+  async function handleRestoreUser() {
+    if (!selectedDetail) return;
+    setModalBusy("restore_user");
+    setModalError(null);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(selectedDetail.user.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", restoreOwnedRooms }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        detail?: AdminUserDetailDto;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setModalError(data.error?.message || "Không thể khôi phục tài khoản.");
+        return;
+      }
+      const restoredName = selectedDetail.user.displayName;
+      if (status === "deleted") {
+        setItems((prev) => prev.filter((u) => u.id !== selectedDetail.user.id));
+        setSelectedDetail(null);
+      } else if (data.detail) {
+        syncListItem(data.detail);
+      }
+      setNotice(`Đã khôi phục tài khoản "${restoredName}".`);
+    } catch {
+      setModalError("Mất kết nối khi khôi phục tài khoản.");
     } finally {
       setModalBusy(null);
     }
@@ -307,6 +353,7 @@ export function AdminUsersClient({
                 ["active", "Hoạt động"],
                 ["banned", "Đang khóa"],
                 ["admin", "Admin"],
+                ["deleted", "Đã xóa (Thùng rác)"],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -319,7 +366,9 @@ export function AdminUsersClient({
                 }}
                 className={`min-h-9 rounded-full px-3 ${
                   status === val
-                    ? "bg-[var(--accent-brick-solid)] text-white"
+                    ? val === "deleted"
+                      ? "bg-[var(--status-danger-solid)] text-white"
+                      : "bg-[var(--accent-brick-solid)] text-white"
                     : "border border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)]"
                 }`}
               >
@@ -412,12 +461,17 @@ export function AdminUsersClient({
                         {u.adminRole === "super_admin" ? "Super Admin" : "Admin"}
                       </span>
                     )}
-                    {u.isBanned && (
+                    {u.isDeleted ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        Đã xóa mềm
+                      </span>
+                    ) : u.isBanned ? (
                       <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--status-danger-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
                         <Ban className="h-3 w-3" aria-hidden="true" />
                         Đang khóa
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <p className="truncate text-xs text-[var(--ink-secondary)]">
                     {u.email || u.id}
@@ -790,67 +844,126 @@ export function AdminUsersClient({
               )}
             </section>
 
-            {/* Delete User (Super Admin Only) */}
-            {isSuperAdmin &&
-              selectedDetail.user.id !== currentAdminId &&
-              !selectedDetail.user.isAdmin && (
-                <section className="space-y-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-3.5">
+            {/* Soft Delete / Restore / Hard Delete */}
+            {selectedDetail.user.id !== currentAdminId && !selectedDetail.user.isAdmin && (
+              <section className="space-y-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] p-3.5">
+                {selectedDetail.user.isDeleted ? (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="text-[var(--status-danger)]">
+                      <p className="font-bold">Tài khoản đang nằm trong thùng rác (đã xóa mềm)</p>
+                      <p>
+                        Đã khóa đăng nhập và ẩn tên trên app
+                        {selectedDetail.user.deletedAt
+                          ? ` · Xóa lúc ${formatVnDateTime(selectedDetail.user.deletedAt)}`
+                          : ""}
+                        .
+                      </p>
+                    </div>
+                    {selectedDetail.ownedRooms.some((r) => r.isDeleted) && (
+                      <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--ink-primary)]">
+                        <input
+                          type="checkbox"
+                          checked={restoreOwnedRooms}
+                          onChange={(e) => setRestoreOwnedRooms(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--status-finalized-solid)]"
+                        />
+                        <span>Khôi phục kèm các phòng đã xóa mềm của người này</span>
+                      </label>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(modalBusy)}
+                        onClick={() => void handleRestoreUser()}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3.5 font-semibold text-white"
+                      >
+                        {modalBusy === "restore_user" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>Khôi phục tài khoản</span>
+                      </button>
+                      {isSuperAdmin && !deleteConfirmMode && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmMode("hard")}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-[var(--status-danger-solid)] px-3 font-semibold text-white"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Xóa vĩnh viễn</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs text-[var(--status-danger)]">
                       <p className="font-bold">Vùng nguy hiểm: Xóa tài khoản</p>
-                      <p>Xóa vĩnh viễn Auth, hồ sơ và ảnh trên Cloudflare R2.</p>
+                      <p>
+                        Đưa vào thùng rác (khóa đăng nhập, giữ dữ liệu để khôi phục). Super Admin có
+                        thể xóa vĩnh viễn.
+                      </p>
                     </div>
-                    {!deleteConfirm && (
+                    {!deleteConfirmMode && (
                       <button
                         type="button"
-                        onClick={() => setDeleteConfirm(true)}
+                        onClick={() => setDeleteConfirmMode("soft")}
                         className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-[var(--status-danger-solid)] px-3 text-xs font-semibold text-white"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Xóa tài khoản</span>
+                        <span>Đưa vào thùng rác</span>
                       </button>
                     )}
                   </div>
-                  {deleteConfirm && (
-                    <div className="space-y-2.5 border-t border-[var(--status-danger)]/20 pt-2.5 text-xs">
-                      {selectedDetail.ownedRooms.length > 0 && (
-                        <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--status-danger)]">
-                          <input
-                            type="checkbox"
-                            checked={deleteOwnedRooms}
-                            onChange={(e) => setDeleteOwnedRooms(e.target.checked)}
-                            className="h-4 w-4 accent-[var(--status-danger-solid)]"
-                          />
-                          <span>
-                            Xóa kèm {selectedDetail.ownedRooms.length} phòng do người này làm chủ
-                          </span>
-                        </label>
-                      )}
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={Boolean(modalBusy)}
-                          onClick={() => void handleDeleteUser()}
-                          className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 font-semibold text-white"
-                        >
-                          {modalBusy === "delete_user" && (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          )}
-                          <span>Xác nhận xóa vĩnh viễn</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(modalBusy)}
-                          onClick={() => setDeleteConfirm(false)}
-                          className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 font-semibold"
-                        >
-                          Hủy
-                        </button>
-                      </div>
+                )}
+
+                {deleteConfirmMode && (
+                  <div className="space-y-2.5 border-t border-[var(--status-danger)]/20 pt-2.5 text-xs">
+                    {selectedDetail.ownedRooms.length > 0 && (
+                      <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--status-danger)]">
+                        <input
+                          type="checkbox"
+                          checked={deleteOwnedRooms}
+                          onChange={(e) => setDeleteOwnedRooms(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--status-danger-solid)]"
+                        />
+                        <span>
+                          {deleteConfirmMode === "hard"
+                            ? `Xóa vĩnh viễn kèm ${selectedDetail.ownedRooms.length} phòng do người này làm chủ`
+                            : `Đưa kèm ${selectedDetail.ownedRooms.length} phòng do người này làm chủ vào thùng rác`}
+                        </span>
+                      </label>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(modalBusy)}
+                        onClick={() => void handleDeleteUser(deleteConfirmMode === "hard")}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 font-semibold text-white"
+                      >
+                        {modalBusy === "delete_user" && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        )}
+                        <span>
+                          {deleteConfirmMode === "hard"
+                            ? "Xác nhận xóa vĩnh viễn"
+                            : "Xác nhận đưa vào thùng rác"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(modalBusy)}
+                        onClick={() => setDeleteConfirmMode(null)}
+                        className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 font-semibold"
+                      >
+                        Hủy
+                      </button>
                     </div>
-                  )}
-                </section>
-              )}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         </ModalFrame>
       )}

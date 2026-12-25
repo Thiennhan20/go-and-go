@@ -189,6 +189,7 @@ export function MyRoomsClient({
                           <RoomBadges
                             visibility={item.group.visibility}
                             expiresAt={item.group.expiresAt}
+                            expiredLabel="Đã đóng sảnh"
                             showRemaining
                           />
 

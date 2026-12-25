@@ -32,7 +32,7 @@ async function AdminRoomDetailContent({
   if (!detail) {
     notFound();
   }
-  return <AdminRoomDetailClient initialDetail={detail} />;
+  return <AdminRoomDetailClient initialDetail={detail} adminRole={admin.role} />;
 }
 
 export default async function AdminRoomDetailPage({

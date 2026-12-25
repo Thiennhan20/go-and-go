@@ -7,6 +7,7 @@ import {
   encodeTimeIdCursor,
   sanitizeSearchToken,
 } from "../../domain/pagination";
+import { buildDefaultRoomName } from "../../domain/room-defaults";
 import { isRoomExpired } from "../../domain/room-expiry";
 import { getVietnamDateString } from "../../domain/timezone";
 import type {
@@ -21,11 +22,12 @@ import type {
   LobbyRoomCard,
   PaginatedResult,
   PublicPhotoFeedItem,
+  RoomComment,
+  RoomHubPayload,
 } from "../../domain/types";
 import { getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
 import {
   type CachedLobbyBasePayload,
-  type CachedLobbyPollSummary,
   type CachedLobbyStats,
   getCachedLobbyPage1,
   getCachedUserPhotoFeedPage1,
@@ -44,7 +46,6 @@ import { runInBackground } from "../../server/background";
 import {
   buildCoverObjectKey,
   deleteObjectFromR2,
-  deleteObjectsFromR2InBatches,
   uploadBufferToR2,
 } from "../../storage/r2";
 import {
@@ -56,8 +57,8 @@ import {
 } from "../repository";
 import { type SupabaseRepoContext } from "./context";
 import {
+  type DbCommentRow,
   type DbGroupRow,
-  type DbPollRow,
   mapGroup,
   mapRpcError,
   maskGroupLocationForNonMember,
@@ -68,6 +69,8 @@ import {
   extractEmbeddedPhotoLikes,
   signR2Photos,
 } from "./social-photos";
+
+const INVITE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 export async function previewInvite(
   ctx: SupabaseRepoContext,
@@ -143,7 +146,11 @@ export async function joinGroup(
   }
 
   if (isRoomExpired(typedGroup.expires_at)) {
-    throw new AppError("POLL_EXPIRED", "Phòng đã hết hạn 24 giờ nên chỉ được phép xem.", 409);
+    throw new AppError(
+      "ROOM_CLOSED",
+      "Phòng đã đóng trên sảnh công khai. Vui lòng dùng link mời từ chủ phòng.",
+      403,
+    );
   }
 
   if (!getSupabaseServiceRoleKey()) {
@@ -200,7 +207,7 @@ async function hydrateLobbyBaseFromGroups(
   rawRows: DbGroupRow[],
 ): Promise<CachedLobbyBasePayload> {
   if (rawRows.length === 0) {
-    return { groups: [], creators: [], latestPolls: [], stats: [] };
+    return { groups: [], creators: [], stats: [] };
   }
 
   const groupIds = rawRows.map((row) => row.id);
@@ -212,7 +219,6 @@ async function hydrateLobbyBaseFromGroups(
     ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
   ]);
 
-  const latestPolls: Array<[string, CachedLobbyPollSummary]> = [];
   const stats: Array<[string, CachedLobbyStats]> = [];
 
   if (!statsErr && Array.isArray(statsData)) {
@@ -222,8 +228,6 @@ async function hydrateLobbyBaseFromGroups(
       photo_count: number | string;
       like_count: number | string;
       comment_count: number | string;
-      latest_poll_status?: string | null;
-      latest_poll_expires_at?: string | null;
     }>) {
       stats.push([
         row.group_id,
@@ -234,22 +238,12 @@ async function hydrateLobbyBaseFromGroups(
           commentCount: Number(row.comment_count ?? 0),
         },
       ]);
-      if (row.latest_poll_status) {
-        latestPolls.push([
-          row.group_id,
-          {
-            status: row.latest_poll_status as CachedLobbyPollSummary["status"],
-            expiresAt: row.latest_poll_expires_at ?? null,
-          },
-        ]);
-      }
     }
   }
 
   return {
     groups,
     creators: Array.from(profileMap.entries()),
-    latestPolls,
     stats,
   };
 }
@@ -311,7 +305,6 @@ async function assembleLobbyCards(
   }
 
   const profileMap = new Map(base.creators);
-  const latestPollByGroup = new Map(base.latestPolls);
   const statsMap = new Map(base.stats);
 
   return base.groups.map((group) => {
@@ -337,34 +330,6 @@ async function assembleLobbyCards(
       safeGroup = maskGroupLocationForNonMember(group);
     }
 
-    if (group.visibility === "private" && !isMember) {
-      return {
-        group: safeGroup,
-        creatorName: creatorMeta?.name || "Thành viên",
-        creatorAvatarUrl: creatorMeta?.avatarUrl ?? null,
-        memberCount: stats?.memberCount ?? 1,
-        isMember: false,
-        myRole: null,
-        isExpired: expired,
-        activeStatus: expired ? "expired" : "none",
-        nominationCount: 0,
-        photoCount: stats?.photoCount ?? 0,
-        likeCount: stats?.likeCount ?? 0,
-        commentCount: stats?.commentCount ?? 0,
-        coverPhoto: null,
-        winningPlaceName: null,
-      };
-    }
-
-    const latestPoll = latestPollByGroup.get(group.id) ?? null;
-    const activeStatus = latestPoll
-      ? latestPoll.status === "open" &&
-        latestPoll.expiresAt &&
-        isRoomExpired(latestPoll.expiresAt)
-        ? "expired"
-        : latestPoll.status
-      : "none";
-
     return {
       group: safeGroup,
       creatorName: creatorMeta?.name || "Thành viên",
@@ -373,13 +338,9 @@ async function assembleLobbyCards(
       isMember,
       myRole,
       isExpired: expired,
-      activeStatus,
-      nominationCount: 0,
       photoCount: stats?.photoCount ?? 0,
       likeCount: stats?.likeCount ?? 0,
       commentCount: stats?.commentCount ?? 0,
-      coverPhoto: null,
-      winningPlaceName: null,
     };
   });
 }
@@ -387,7 +348,6 @@ async function assembleLobbyCards(
 async function fetchLobbyGroupRows(
   ctx: SupabaseRepoContext,
   params: {
-    showExpired: boolean;
     visibility: "all" | "public" | "private";
     q: string;
     cursor: { ts: string; id: string } | null;
@@ -397,7 +357,7 @@ async function fetchLobbyGroupRows(
   const { data, error } = await ctx.callViewerRpc(
     "rpc_list_lobby_groups",
     {
-      p_show_expired: params.showExpired,
+      p_show_expired: false,
       p_visibility: params.visibility !== "all" ? params.visibility : null,
       p_query: params.q || null,
       p_cursor_ts: params.cursor?.ts ?? null,
@@ -421,9 +381,7 @@ export async function listLobbyRoomsPage(
   const q = sanitizeSearchToken(options.q || "");
   const visibility: "all" | "public" | "private" =
     options.visibility && options.visibility !== "all" ? options.visibility : "all";
-  const showExpired = Boolean(options.showExpired);
-  const isDefaultPage1 =
-    !cursor && limit === 8 && !q && visibility === "all" && !showExpired;
+  const isDefaultPage1 = !cursor && limit === 8 && !q && visibility === "all";
 
   const [{ supabase, user }, cachedPage1] = await Promise.all([
     ctx.readAuthContext(),
@@ -431,9 +389,7 @@ export async function listLobbyRoomsPage(
   ]);
 
   if (cachedPage1) {
-    const activeGroups = !showExpired
-      ? cachedPage1.groups.filter((g) => !isRoomExpired(g.expiresAt))
-      : cachedPage1.groups;
+    const activeGroups = cachedPage1.groups.filter((g) => !isRoomExpired(g.expiresAt));
     const items = await assembleLobbyCards(supabase, user?.id ?? null, {
       ...cachedPage1,
       groups: activeGroups,
@@ -446,7 +402,6 @@ export async function listLobbyRoomsPage(
   }
 
   const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
-    showExpired,
     visibility,
     q,
     cursor,
@@ -455,7 +410,9 @@ export async function listLobbyRoomsPage(
 
   if (error) throw mapRpcError(error);
 
-  const allFetchedRows = groupsData ?? [];
+  const allFetchedRows = (groupsData ?? []).filter((row) =>
+    row.expires_at ? !isRoomExpired(row.expires_at) : true,
+  );
   const hasMore = allFetchedRows.length > limit;
   const pageRows = hasMore ? allFetchedRows.slice(0, limit) : allFetchedRows;
   const lastRow = pageRows[pageRows.length - 1];
@@ -482,7 +439,6 @@ export async function warmLobbyPage1CacheIfStale(ctx: SupabaseRepoContext): Prom
 
   const limit = 8;
   const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
-    showExpired: false,
     visibility: "all",
     q: "",
     cursor: null,
@@ -491,7 +447,9 @@ export async function warmLobbyPage1CacheIfStale(ctx: SupabaseRepoContext): Prom
 
   if (error) return;
 
-  const allFetchedRows = groupsData ?? [];
+  const allFetchedRows = (groupsData ?? []).filter((row) =>
+    row.expires_at ? !isRoomExpired(row.expires_at) : true,
+  );
   const hasMore = allFetchedRows.length > limit;
   const pageRows = hasMore ? allFetchedRows.slice(0, limit) : allFetchedRows;
   const lastRow = pageRows[pageRows.length - 1];
@@ -526,7 +484,7 @@ async function hydrateFeedItemsForRows(
       photo,
       groupId: grp.id,
       groupName: grp.name,
-      pollDate: getVietnamDateString(new Date(photo.createdAt)),
+      createdDate: getVietnamDateString(new Date(photo.createdAt)),
     };
   });
 }
@@ -537,9 +495,10 @@ async function fetchViewerJoinedPublicGroups(
 ): Promise<Array<{ id: string; name: string }>> {
   const { data: joinedData, error } = await supabase
     .from("group_members")
-    .select("group_id, groups!inner(id, name, visibility)")
+    .select("group_id, groups!inner(id, name, visibility, deleted_at)")
     .eq("user_id", userId)
-    .eq("groups.visibility", "public");
+    .eq("groups.visibility", "public")
+    .is("groups.deleted_at", null);
 
   if (error || !joinedData) return [];
 
@@ -592,6 +551,7 @@ export async function listPublicPhotoFeedPage(
   let query = supabase
     .from("lunch_photos")
     .select("*, photo_likes(user_id)")
+    .is("deleted_at", null)
     .in(
       "group_id",
       groups.map((g) => g.id),
@@ -633,8 +593,9 @@ export async function listMyGroupSwitcher(
 
   const { data: memberships, error } = await supabase
     .from("group_members")
-    .select("groups(id, name, member_totals:group_members(count))")
-    .eq("user_id", user.id);
+    .select("groups!inner(id, name, deleted_at, member_totals:group_members(count))")
+    .eq("user_id", user.id)
+    .is("groups.deleted_at", null);
 
   if (error) throw mapRpcError(error);
 
@@ -668,11 +629,10 @@ export async function listMyGroupsPage(
   let query = supabase
     .from("group_members")
     .select(
-      "id, joined_at, role, groups(*, member_totals:group_members(count), latest_poll:daily_polls(status, expires_at))",
+      "id, joined_at, role, groups!inner(*, member_totals:group_members(count))",
     )
     .eq("user_id", user.id)
-    .order("created_at", { referencedTable: "groups.latest_poll", ascending: false })
-    .limit(1, { referencedTable: "groups.latest_poll" });
+    .is("groups.deleted_at", null);
 
   if (cursor) {
     query = query.or(
@@ -689,7 +649,6 @@ export async function listMyGroupsPage(
 
   type RoomWithSummary = DbGroupRow & {
     member_totals: { count: number }[];
-    latest_poll: Pick<DbPollRow, "status" | "expires_at">[];
   };
   type MembershipPageRow = {
     id: string;
@@ -709,17 +668,10 @@ export async function listMyGroupsPage(
   for (const membership of pageRows) {
     const room = membership.groups as RoomWithSummary | null;
     if (!room) continue;
-    const latestPoll = room.latest_poll[0];
-    const expired =
-      latestPoll?.status === "open" &&
-      latestPoll.expires_at &&
-      isRoomExpired(latestPoll.expires_at);
     items.push({
-      // Thẻ Phòng của tôi không hiển thị ảnh bìa, nên bỏ qua ký Presigned URL R2 dư thừa
       group: mapGroup(room),
       role: membership.role as GroupRole,
       memberCount: room.member_totals[0]?.count ?? 1,
-      todayStatus: expired ? "expired" : latestPoll?.status ?? "none",
     });
   }
 
@@ -730,6 +682,19 @@ export async function createGroup(
   ctx: SupabaseRepoContext,
   input: CreateGroupInput,
 ): Promise<Group> {
+  if (
+    typeof input.meetingLat !== "number" ||
+    !Number.isFinite(input.meetingLat) ||
+    typeof input.meetingLng !== "number" ||
+    !Number.isFinite(input.meetingLng)
+  ) {
+    throw new AppError(
+      "LOCATION_REQUIRED",
+      "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng.",
+      400,
+    );
+  }
+
   const visibility = input.visibility === "private" ? "private" : "public";
   const trimmedPassword = (input.roomPassword ?? "").trim();
   let passwordHash: string | null = null;
@@ -748,22 +713,28 @@ export async function createGroup(
     passwordHash = await hashRoomPassword(trimmedPassword);
   }
 
-  const [, sanitized] = await Promise.all([
+  const [{ supabase, user }, sanitized] = await Promise.all([
     ctx.requireUser(),
     sanitizeAndCompressImage(input.coverBuffer),
   ]);
+
+  let resolvedName = (input.name ?? "").trim().slice(0, 80);
+  if (!resolvedName) {
+    const profile = await ctx.loadAndSyncProfileForUser(supabase, user).catch(() => null);
+    resolvedName = buildDefaultRoomName(profile?.displayName);
+  }
 
   const groupId = crypto.randomUUID();
   const coverKey = buildCoverObjectKey(groupId);
 
   const [rpcOutcome, uploadOutcome] = await Promise.allSettled([
     ctx.callAuthenticatedRpc("rpc_create_group", {
-      p_name: input.name,
-      p_meeting_lat: input.meetingLat ?? null,
-      p_meeting_lng: input.meetingLng ?? null,
-      p_meeting_label: input.meetingLabel ?? null,
+      p_name: resolvedName,
+      p_meeting_lat: input.meetingLat,
+      p_meeting_lng: input.meetingLng,
+      p_meeting_label: input.meetingLabel?.trim() || null,
       p_visibility: visibility,
-      p_description: input.description ?? null,
+      p_description: null,
       p_group_id: groupId,
       p_cover_storage_path: coverKey,
       p_password_hash: passwordHash,
@@ -796,12 +767,188 @@ export async function createGroup(
   return signGroupCover(mapGroup(createdRow), createdRow.cover_storage_path);
 }
 
+export async function getRoomHub(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+): Promise<RoomHubPayload> {
+  const { supabase, groupRow, group: rawGroup, userId, role, isMember } =
+    await ctx.getReadableGroupContext(groupId);
+  const today = getVietnamDateString();
+
+  if (!isMember) {
+    const [group, { data: statsData }] = await Promise.all([
+      signGroupCover(rawGroup, groupRow.cover_storage_path),
+      ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] }),
+    ]);
+
+    const memberCount =
+      Array.isArray(statsData) && statsData[0]
+        ? Number((statsData[0] as { member_count?: number | string }).member_count ?? 1)
+        : 1;
+
+    return {
+      vietnamDate: today,
+      group: maskGroupLocationForNonMember(group),
+      myRole: null,
+      isMember: false,
+      isOwner: false,
+      isAuthenticated: Boolean(userId),
+      viewerId: userId ?? null,
+      isExpired: isRoomExpired(group.expiresAt),
+      memberCount,
+      activeInviteToken: null,
+      photos: [],
+      comments: [],
+      photosNextCursor: null,
+      photosHasMore: false,
+      totalPhotoCount: 0,
+      commentsNextCursor: null,
+      commentsHasMore: false,
+      totalCommentCount: 0,
+    };
+  }
+
+  const PHOTO_PAGE_LIMIT = 12;
+  const COMMENT_PAGE_LIMIT = 20;
+  const isOwner = role === "owner";
+
+  const [
+    group,
+    { count: memberCount },
+    { data: photosData },
+    { count: totalPhotoCount },
+    { data: commentsData, error: commentsErr },
+    { count: totalCommentCount },
+    inviteRes,
+  ] = await Promise.all([
+    signGroupCover(rawGroup, groupRow.cover_storage_path),
+    supabase
+      .from("group_members")
+      .select("user_id", { count: "exact", head: true })
+      .eq("group_id", groupId),
+    supabase
+      .from("lunch_photos")
+      .select("*, photo_likes(user_id)")
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(PHOTO_PAGE_LIMIT + 1),
+    supabase
+      .from("lunch_photos")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId)
+      .is("deleted_at", null),
+    supabase
+      .from("room_comments")
+      .select("*")
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(COMMENT_PAGE_LIMIT + 1),
+    supabase
+      .from("room_comments")
+      .select("id", { count: "exact", head: true })
+      .eq("group_id", groupId)
+      .is("deleted_at", null),
+    isOwner
+      ? supabase
+          .from("group_invites")
+          .select("token")
+          .eq("group_id", groupId)
+          .is("revoked_at", null)
+          .gt("expires_at", new Date().toISOString())
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  const rawPhotoRows = (photosData ?? []) as DbPhotoWithLikesRow[];
+  const photosHasMore = rawPhotoRows.length > PHOTO_PAGE_LIMIT;
+  const photoRows = photosHasMore ? rawPhotoRows.slice(0, PHOTO_PAGE_LIMIT) : rawPhotoRows;
+  const lastPhotoRow = photoRows[photoRows.length - 1];
+  const photosNextCursor =
+    photosHasMore && lastPhotoRow
+      ? encodeTimeIdCursor(lastPhotoRow.created_at, lastPhotoRow.id)
+      : null;
+
+  const rawCommentDesc = !commentsErr && commentsData ? (commentsData as DbCommentRow[]) : [];
+  const commentsHasMore = rawCommentDesc.length > COMMENT_PAGE_LIMIT;
+  const commentRowsDesc = commentsHasMore
+    ? rawCommentDesc.slice(0, COMMENT_PAGE_LIMIT)
+    : rawCommentDesc;
+  const commentRows = [...commentRowsDesc].reverse();
+  const oldestCommentRow = commentRows[0];
+  const commentsNextCursor =
+    commentsHasMore && oldestCommentRow
+      ? encodeTimeIdCursor(oldestCommentRow.created_at, oldestCommentRow.id)
+      : null;
+
+  const allUserIds = [
+    ...photoRows.map((p) => p.uploaded_by),
+    ...commentRows.map((c) => c.user_id),
+  ];
+
+  const allProfiles = await ctx.fetchProfileMetaMap(allUserIds, userId);
+
+  const photos = await signR2Photos(
+    supabase,
+    photoRows,
+    allProfiles,
+    userId,
+    isOwner,
+    extractEmbeddedPhotoLikes(photoRows),
+  );
+
+  const comments: RoomComment[] = commentRows.map((c) => {
+    const meta = allProfiles.get(c.user_id);
+    return {
+      id: c.id,
+      groupId: c.group_id,
+      userId: c.user_id,
+      authorName: meta?.name || "Thành viên",
+      authorAvatarUrl: meta?.avatarUrl ?? null,
+      content: c.content,
+      createdAt: c.created_at,
+      canDelete: Boolean(userId && (isOwner || c.user_id === userId)),
+    };
+  });
+
+  const activeInviteToken = isOwner
+    ? ((inviteRes.data as { token?: string } | null)?.token ?? null)
+    : null;
+
+  return {
+    vietnamDate: today,
+    group,
+    myRole: role,
+    isMember: true,
+    isOwner,
+    isAuthenticated: Boolean(userId),
+    viewerId: userId ?? null,
+    isExpired: isRoomExpired(group.expiresAt),
+    memberCount: memberCount ?? 1,
+    activeInviteToken,
+    photos,
+    comments,
+    photosNextCursor,
+    photosHasMore,
+    totalPhotoCount: totalPhotoCount ?? photos.length,
+    commentsNextCursor,
+    commentsHasMore,
+    totalCommentCount: totalCommentCount ?? comments.length,
+  };
+}
+
 export async function getGroupOverview(
   ctx: SupabaseRepoContext,
   groupId: string,
 ): Promise<GroupOverviewPayload> {
   const { supabase, groupRow, group: rawGroup, userId, role, isMember } =
     await ctx.getReadableGroupContext(groupId);
+  const isOwner = role === "owner";
 
   const [group, { data: membersData }, { data: statsData }, { data: invitesData }] =
     await Promise.all([
@@ -812,7 +959,7 @@ export async function getGroupOverview(
       !isMember
         ? ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] })
         : Promise.resolve({ data: null }),
-      isMember
+      isOwner
         ? supabase
             .from("group_invites")
             .select("*")
@@ -845,7 +992,7 @@ export async function getGroupOverview(
     };
   });
 
-  const activeInv = invitesData?.[0];
+  const activeInv = isOwner ? invitesData?.[0] : undefined;
   const activeInvite: GroupInvite | null = activeInv
     ? {
         id: activeInv.id,
@@ -878,6 +1025,22 @@ export async function updateGroup(
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được cập nhật cài đặt phòng.", 403);
   }
 
+  const { data: currentRow, error: currentErr } = await supabase
+    .from("groups")
+    .select("visibility, has_password")
+    .eq("id", groupId)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (currentErr) throw mapRpcError(currentErr);
+  if (!currentRow) {
+    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
+  }
+
+  const currentVisibility = (currentRow.visibility ?? "public") as "public" | "private";
+  const currentHasPassword = Boolean(currentRow.has_password);
+  const nextVisibility = input.visibility ?? currentVisibility;
+
   let newPasswordHash: string | null = null;
   if (input.roomPassword !== undefined && input.roomPassword !== null) {
     const trimmed = input.roomPassword.trim();
@@ -891,26 +1054,38 @@ export async function updateGroup(
     newPasswordHash = await hashRoomPassword(trimmed);
   }
 
+  if (nextVisibility === "private" && !currentHasPassword && !newPasswordHash) {
+    throw new AppError(
+      "ROOM_PASSWORD_REQUIRED",
+      `Vui lòng đặt mật khẩu (${ROOM_PASSWORD_MIN_LENGTH}–${ROOM_PASSWORD_MAX_LENGTH} ký tự) khi chuyển sang phòng riêng tư.`,
+      400,
+    );
+  }
+
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (input.name !== undefined) patch.name = input.name.trim();
   if (input.visibility !== undefined) patch.visibility = input.visibility;
-  if (input.description !== undefined) patch.description = input.description?.trim() || null;
   if (input.meetingLat !== undefined) patch.meeting_lat = input.meetingLat;
   if (input.meetingLng !== undefined) patch.meeting_lng = input.meetingLng;
   if (input.meetingLabel !== undefined) patch.meeting_label = input.meetingLabel?.trim() || null;
 
-  if (newPasswordHash) {
+  if (nextVisibility === "public" && currentHasPassword) {
+    await ctx.getAdminClient().from("group_secrets").delete().eq("group_id", groupId);
+    patch.has_password = false;
+  } else if (newPasswordHash) {
     const { error: pwErr } = await ctx.callAuthenticatedRpc("rpc_set_group_password", {
       p_group_id: groupId,
       p_password_hash: newPasswordHash,
     });
     if (pwErr) throw mapRpcError(pwErr);
+    patch.has_password = true;
   }
 
   const { data, error } = await supabase
     .from("groups")
     .update(patch)
     .eq("id", groupId)
+    .is("deleted_at", null)
     .select("*")
     .single();
   if (error) throw mapRpcError(error);
@@ -939,7 +1114,7 @@ export async function createOrRotateInvite(
       group_id: groupId,
       token: crypto.randomBytes(16).toString("hex"),
       created_by: userId,
-      expires_at: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+      expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
     })
     .select("*")
     .single();
@@ -999,41 +1174,29 @@ export async function deleteGroup(
   ctx: SupabaseRepoContext,
   groupId: string,
 ): Promise<void> {
-  const { role } = await ctx.requireMemberRole(groupId);
+  const { userId, role } = await ctx.requireMemberRole(groupId);
   if (role !== "owner") {
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được xóa phòng.", 403);
   }
 
+  const nowIso = new Date().toISOString();
   const admin = ctx.getAdminClient();
-  const [{ data: groupRow }, { data: photoRows }] = await Promise.all([
-    admin.from("groups").select("cover_storage_path").eq("id", groupId).maybeSingle(),
-    admin
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .eq("group_id", groupId),
-  ]);
+  const { data: updated, error } = await admin
+    .from("groups")
+    .update({
+      deleted_at: nowIso,
+      deleted_by: userId,
+      updated_at: nowIso,
+    })
+    .eq("id", groupId)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
 
-  const { error } = await admin.from("groups").delete().eq("id", groupId);
   if (error) throw mapRpcError(error);
-
-  const keySet = new Set<string>();
-  const coverKey = (groupRow as { cover_storage_path?: string | null } | null)?.cover_storage_path;
-  if (coverKey) keySet.add(coverKey);
-  for (const row of (photoRows ?? []) as Array<{
-    storage_path?: string | null;
-    thumbnail_storage_path?: string | null;
-  }>) {
-    if (row.storage_path) keySet.add(row.storage_path);
-    if (row.thumbnail_storage_path) keySet.add(row.thumbnail_storage_path);
-  }
-
-  if (keySet.size > 0) {
-    const keys = Array.from(keySet);
-    runInBackground(async () => {
-      await deleteObjectsFromR2InBatches(keys, 10);
-    });
+  if (!updated) {
+    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
 
   await invalidatePublicCaches({ lobby: true, feed: true });
 }
-

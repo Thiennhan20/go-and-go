@@ -14,8 +14,8 @@ interface RoomPhotoGalleryProps {
   hasMore?: boolean;
   loadingMore?: boolean;
   loadMoreError?: string | null;
-  isExpired: boolean;
   canUpload: boolean;
+  canLike?: boolean;
   likingPhotoIds: Record<string, boolean>;
   onOpenUpload: () => void;
   onSelectPhotoIndex: (idx: number) => void;
@@ -30,8 +30,8 @@ export function RoomPhotoGallery({
   hasMore = false,
   loadingMore = false,
   loadMoreError,
-  isExpired,
   canUpload,
+  canLike = true,
   likingPhotoIds,
   onOpenUpload,
   onSelectPhotoIndex,
@@ -82,9 +82,7 @@ export function RoomPhotoGallery({
             Chưa có ảnh nào được đăng trong phòng
           </p>
           <p className="text-xs text-[var(--ink-secondary)]">
-            {isExpired
-              ? "Phòng đã hết hạn 24 giờ."
-              : "Hãy là người đầu tiên chụp hoặc chọn ảnh đăng lên cho mọi người cùng xem."}
+            Hãy là người đầu tiên chụp hoặc chọn ảnh đăng lên cho mọi người cùng xem.
           </p>
         </div>
       ) : (
@@ -140,7 +138,7 @@ export function RoomPhotoGallery({
 
                   <button
                     type="button"
-                    disabled={isExpired || likingPhotoIds[photo.id]}
+                    disabled={!canLike || likingPhotoIds[photo.id]}
                     onClick={() => onToggleLike(photo.id)}
                     aria-label={photo.likedByMe ? "Bỏ thả tim ảnh" : "Thả tim ảnh"}
                     aria-pressed={photo.likedByMe}

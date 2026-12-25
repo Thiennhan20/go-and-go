@@ -8,6 +8,7 @@ import {
   ImageOff,
   KeyRound,
   Loader2,
+  RotateCcw,
   Save,
   Trash2,
   X,
@@ -21,12 +22,12 @@ import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { AdminRoomDetailDto } from "@/lib/data/admin";
 import type { RoomVisibility } from "@/lib/domain/types";
+import type { AdminRole } from "@/lib/security/admin-auth";
 import { AdminRoomContentSection } from "./room-detail/AdminRoomContentSection";
 import {
   AdminRoomMembersSection,
   type PendingRoomConfirmAction,
 } from "./room-detail/AdminRoomMembersSection";
-import { AdminRoomPollSection } from "./room-detail/AdminRoomPollSection";
 
 const VISIBILITY_OPTIONS: SelectMenuOption[] = [
   { value: "public", label: "Công khai" },
@@ -47,9 +48,12 @@ function formatVnDateTime(iso: string): string {
 
 export function AdminRoomDetailClient({
   initialDetail,
+  adminRole,
 }: {
   initialDetail: AdminRoomDetailDto;
+  adminRole: AdminRole;
 }) {
+  const isSuperAdmin = adminRole === "super_admin";
   const router = useRouter();
   const [detail, setDetail] = useState<AdminRoomDetailDto>(initialDetail);
   const [busy, setBusy] = useState<string | null>(null);
@@ -57,19 +61,17 @@ export function AdminRoomDetailClient({
   const [notice, setNotice] = useState<string | null>(null);
 
   const [name, setName] = useState(initialDetail.room.name);
-  const [description, setDescription] = useState(initialDetail.room.description ?? "");
   const [visibility, setVisibility] = useState<RoomVisibility>(initialDetail.room.visibility);
   const [meetingLabel, setMeetingLabel] = useState(initialDetail.room.meetingLabel ?? "");
   const [newPassword, setNewPassword] = useState("");
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteModalMode, setDeleteModalMode] = useState<"soft" | "hard" | null>(null);
   const [confirmAction, setConfirmAction] = useState<PendingRoomConfirmAction | null>(null);
 
-  useBodyScrollLock(deleteModalOpen || Boolean(confirmAction));
+  useBodyScrollLock(Boolean(deleteModalMode) || Boolean(confirmAction));
 
   function syncForm(next: AdminRoomDetailDto) {
     setDetail(next);
     setName(next.room.name);
-    setDescription(next.room.description ?? "");
     setVisibility(next.room.visibility);
     setMeetingLabel(next.room.meetingLabel ?? "");
   }
@@ -134,68 +136,190 @@ export function AdminRoomDetailClient({
     }
   }
 
-  async function handleDeletePhoto(photoId: string) {
+  async function handleSoftDeletePhoto(photoId: string) {
     setBusy(`photo-${photoId}`);
     setError(null);
     try {
       const res = await fetch("/api/admin/moderation/photos", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ photoIds: [photoId] }),
+        body: JSON.stringify({ photoIds: [photoId], permanent: false }),
       });
       if (!res.ok) {
-        setError("Không thể xóa ảnh này.");
+        setError("Không thể đưa ảnh vào thùng rác.");
         return;
       }
+      const nowIso = new Date().toISOString();
       setDetail((prev) => ({
         ...prev,
-        photos: prev.photos.filter((p) => p.id !== photoId),
+        photos: prev.photos.map((p) =>
+          p.id === photoId ? { ...p, isDeleted: true, deletedAt: nowIso } : p,
+        ),
         stats: { ...prev.stats, photoCount: Math.max(0, prev.stats.photoCount - 1) },
       }));
-      setNotice("Đã xóa ảnh và dọn file R2.");
+      setNotice("Đã đưa ảnh vào thùng rác.");
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleDeleteComment(commentId: string) {
+  async function handleRestorePhoto(photoId: string) {
+    setBusy(`photo-${photoId}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/moderation/photos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", photoIds: [photoId] }),
+      });
+      if (!res.ok) {
+        setError("Không thể khôi phục ảnh này.");
+        return;
+      }
+      setDetail((prev) => ({
+        ...prev,
+        photos: prev.photos.map((p) =>
+          p.id === photoId ? { ...p, isDeleted: false, deletedAt: null, deletedBy: null } : p,
+        ),
+        stats: { ...prev.stats, photoCount: prev.stats.photoCount + 1 },
+      }));
+      setNotice("Đã khôi phục ảnh.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleHardDeletePhoto(photoId: string) {
+    setBusy(`photo-${photoId}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/moderation/photos", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoIds: [photoId], permanent: true }),
+      });
+      if (!res.ok) {
+        setError("Không thể xóa vĩnh viễn ảnh này.");
+        return;
+      }
+      setDetail((prev) => ({
+        ...prev,
+        photos: prev.photos.filter((p) => p.id !== photoId),
+      }));
+      setNotice("Đã xóa vĩnh viễn ảnh và dọn file R2.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSoftDeleteComment(commentId: string) {
     setBusy(`comment-${commentId}`);
     setError(null);
     try {
       const res = await fetch("/api/admin/moderation/comments", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ commentIds: [commentId] }),
+        body: JSON.stringify({ commentIds: [commentId], permanent: false }),
       });
       if (!res.ok) {
-        setError("Không thể xóa bình luận.");
+        setError("Không thể đưa bình luận vào thùng rác.");
         return;
       }
+      const nowIso = new Date().toISOString();
       setDetail((prev) => ({
         ...prev,
-        comments: prev.comments.filter((c) => c.id !== commentId),
+        comments: prev.comments.map((c) =>
+          c.id === commentId ? { ...c, isDeleted: true, deletedAt: nowIso } : c,
+        ),
         stats: { ...prev.stats, commentCount: Math.max(0, prev.stats.commentCount - 1) },
       }));
-      setNotice("Đã xóa bình luận.");
+      setNotice("Đã đưa bình luận vào thùng rác.");
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleDeleteRoom() {
+  async function handleRestoreComment(commentId: string) {
+    setBusy(`comment-${commentId}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/moderation/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore", commentIds: [commentId] }),
+      });
+      if (!res.ok) {
+        setError("Không thể khôi phục bình luận.");
+        return;
+      }
+      setDetail((prev) => ({
+        ...prev,
+        comments: prev.comments.map((c) =>
+          c.id === commentId ? { ...c, isDeleted: false, deletedAt: null, deletedBy: null } : c,
+        ),
+        stats: { ...prev.stats, commentCount: prev.stats.commentCount + 1 },
+      }));
+      setNotice("Đã khôi phục bình luận.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleHardDeleteComment(commentId: string) {
+    setBusy(`comment-${commentId}`);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/moderation/comments", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ commentIds: [commentId], permanent: true }),
+      });
+      if (!res.ok) {
+        setError("Không thể xóa vĩnh viễn bình luận.");
+        return;
+      }
+      setDetail((prev) => ({
+        ...prev,
+        comments: prev.comments.filter((c) => c.id !== commentId),
+      }));
+      setNotice("Đã xóa vĩnh viễn bình luận.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDeleteRoom(permanent: boolean) {
     setBusy("delete_room");
     setError(null);
     try {
-      const res = await fetch(`/api/admin/rooms/${encodeURIComponent(detail.room.id)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/admin/rooms/${encodeURIComponent(detail.room.id)}${permanent ? "?permanent=true" : ""}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ permanent }),
+        },
+      );
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
         setError(data.error?.message || "Không thể xóa phòng.");
         return;
       }
-      router.push("/admin/rooms");
-      router.refresh();
+      setDeleteModalMode(null);
+      if (permanent) {
+        router.push("/admin/rooms?status=deleted");
+        router.refresh();
+      } else {
+        setDetail((prev) => ({
+          ...prev,
+          room: {
+            ...prev.room,
+            isDeleted: true,
+            deletedAt: new Date().toISOString(),
+          },
+        }));
+        setNotice("Đã đưa phòng vào thùng rác.");
+      }
     } finally {
       setBusy(null);
     }
@@ -220,12 +344,18 @@ export function AdminRoomDetailClient({
             <RoomBadges visibility={detail.room.visibility} />
             <span
               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                detail.room.isExpired
-                  ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
-                  : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
+                detail.room.isDeleted
+                  ? "bg-[var(--status-danger-soft)] text-[var(--status-danger)]"
+                  : detail.room.isExpired
+                    ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
+                    : "bg-[var(--status-finalized-soft)] text-[var(--status-finalized)]"
               }`}
             >
-              {detail.room.isExpired ? "Đã hết hạn" : "Đang hoạt động"}
+              {detail.room.isDeleted
+                ? "Trong thùng rác"
+                : detail.room.isExpired
+                  ? "Đã hết hạn"
+                  : "Đang hoạt động"}
             </span>
           </div>
           <p className="text-xs tabular-nums text-[var(--ink-muted)]">
@@ -234,25 +364,66 @@ export function AdminRoomDetailClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={`/groups/${detail.room.id}/today`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
-          >
-            <span>Mở trên app</span>
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => setDeleteModalOpen(true)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Xóa phòng</span>
-          </button>
+          {!detail.room.isDeleted && (
+            <Link
+              href={`/groups/${detail.room.id}/today`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+            >
+              <span>Mở trên app</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          )}
+          {detail.room.isDeleted ? (
+            <>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() =>
+                  void runAction("restore_room", { action: "restore_room" }, "Đã khôi phục phòng.")
+                }
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)] disabled:opacity-60"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Khôi phục phòng</span>
+              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalMode("hard")}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Xóa vĩnh viễn</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setDeleteModalMode("soft")}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Đưa vào thùng rác</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {detail.room.isDeleted && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]">
+          <div className="space-y-0.5">
+            <p className="font-bold">Phòng này đang nằm trong thùng rác (đã xóa mềm)</p>
+            <p className="text-xs opacity-90">
+              Toàn bộ người dùng không nhìn thấy phòng này. Ảnh bìa và ảnh bài đăng vẫn được giữ nguyên trên R2
+              {detail.room.deletedAt ? ` · Xóa lúc ${formatVnDateTime(detail.room.deletedAt)}` : ""}
+              {detail.room.deletedByName ? ` bởi ${detail.room.deletedByName}` : ""}.
+            </p>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div
@@ -310,7 +481,6 @@ export function AdminRoomDetailClient({
                 "save_info",
                 {
                   name: name.trim(),
-                  description: description.trim() || null,
                   visibility,
                   meetingLabel: meetingLabel.trim() || null,
                 },
@@ -328,16 +498,6 @@ export function AdminRoomDetailClient({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="min-h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[var(--ink-secondary)]">Mô tả</span>
-              <textarea
-                rows={2}
-                maxLength={240}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 py-2"
               />
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -389,17 +549,17 @@ export function AdminRoomDetailClient({
           <section className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
             <h2 className="flex items-center gap-2 text-base font-bold">
               <Clock className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
-              <span>Vòng đời phòng</span>
+              <span>Hiển thị trên sảnh</span>
             </h2>
             <p className="text-xs tabular-nums text-[var(--ink-secondary)]">
-              Hết hạn hiện tại: <strong>{formatVnDateTime(detail.room.expiresAt)}</strong>
+              Đóng sảnh lúc: <strong>{formatVnDateTime(detail.room.expiresAt)}</strong>
             </p>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={() =>
-                  void patchRoom("extend", { extendHours: 24 }, "Đã gia hạn phòng thêm 24 giờ.")
+                  void patchRoom("extend", { extendHours: 24 }, "Đã gia hạn hiển thị trên sảnh thêm 24 giờ.")
                 }
                 className="min-h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 text-xs font-semibold hover:bg-[var(--bg-subtle)] disabled:opacity-50"
               >
@@ -409,28 +569,28 @@ export function AdminRoomDetailClient({
                 type="button"
                 disabled={busy !== null}
                 onClick={() =>
-                  void patchRoom("reopen", { reopenHours: 24 }, "Đã mở lại phòng 24 giờ.")
+                  void patchRoom("reopen", { reopenHours: 24 }, "Đã mở lại phòng lên sảnh công khai 24 giờ.")
                 }
                 className="min-h-9 rounded-xl bg-[var(--status-finalized-solid)] px-3 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)] disabled:opacity-50"
               >
-                Mở lại 24h
+                Mở lại lên sảnh 24h
               </button>
               <button
                 type="button"
                 disabled={busy !== null || detail.room.isExpired}
                 onClick={() =>
                   setConfirmAction({
-                    title: "Đóng phòng ngay lập tức?",
+                    title: "Đóng phòng khỏi sảnh công khai?",
                     description:
-                      "Phòng sẽ chuyển sang trạng thái hết hạn ngay. Thành viên chỉ còn xem được nội dung cũ.",
-                    confirmLabel: "Đóng ngay",
+                      "Phòng sẽ ẩn ngay khỏi sảnh công khai. Thành viên đã vào vẫn có thể đăng ảnh và bình luận bình thường.",
+                    confirmLabel: "Đóng khỏi sảnh",
                     run: () =>
-                      patchRoom("close", { closeNow: true }, "Đã đóng / cho phòng hết hạn ngay."),
+                      patchRoom("close", { closeNow: true }, "Đã đóng phòng khỏi sảnh công khai."),
                   })
                 }
                 className="min-h-9 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3 text-xs font-semibold text-[var(--status-danger)] disabled:opacity-50"
               >
-                Đóng ngay
+                Đóng khỏi sảnh ngay
               </button>
             </div>
           </section>
@@ -527,22 +687,18 @@ export function AdminRoomDetailClient({
         onRunAction={runAction}
       />
 
-      {detail.latestPoll && (
-        <AdminRoomPollSection
-          latestPoll={detail.latestPoll}
-          busy={busy}
-          onConfirmAction={setConfirmAction}
-          onRunAction={runAction}
-        />
-      )}
-
       <AdminRoomContentSection
         detail={detail}
         busy={busy}
+        isSuperAdmin={isSuperAdmin}
         formatVnDateTime={formatVnDateTime}
         onConfirmAction={setConfirmAction}
-        onDeletePhoto={handleDeletePhoto}
-        onDeleteComment={handleDeleteComment}
+        onSoftDeletePhoto={handleSoftDeletePhoto}
+        onRestorePhoto={handleRestorePhoto}
+        onHardDeletePhoto={handleHardDeletePhoto}
+        onSoftDeleteComment={handleSoftDeleteComment}
+        onRestoreComment={handleRestoreComment}
+        onHardDeleteComment={handleHardDeleteComment}
       />
 
       {confirmAction && (
@@ -597,21 +753,23 @@ export function AdminRoomDetailClient({
         </ModalFrame>
       )}
 
-      {deleteModalOpen && (
+      {deleteModalMode && (
         <ModalFrame
           titleId="admin-room-detail-del-title"
           size="md"
-          onClose={() => setDeleteModalOpen(false)}
+          onClose={() => setDeleteModalMode(null)}
           disableDismiss={busy === "delete_room"}
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-room-detail-del-title" className="text-lg font-bold">
-              Xóa vĩnh viễn phòng này?
+              {deleteModalMode === "hard"
+                ? "Xóa vĩnh viễn phòng này?"
+                : "Đưa phòng vào thùng rác?"}
             </h2>
             <button
               type="button"
               disabled={busy === "delete_room"}
-              onClick={() => setDeleteModalOpen(false)}
+              onClick={() => setDeleteModalMode(null)}
               aria-label="Đóng"
               className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
             >
@@ -619,15 +777,23 @@ export function AdminRoomDetailClient({
             </button>
           </div>
           <div className="space-y-4 p-5 text-sm">
-            <p className="text-[var(--ink-secondary)]">
-              Thao tác này sẽ xóa sạch DB, {detail.stats.photoCount} ảnh, {detail.stats.commentCount}{" "}
-              bình luận và ảnh bìa trên R2 của phòng <strong>&ldquo;{detail.room.name}&rdquo;</strong>.
-            </p>
+            {deleteModalMode === "hard" ? (
+              <p className="text-[var(--ink-secondary)]">
+                Thao tác này sẽ xóa sạch DB, {detail.stats.photoCount} ảnh,{" "}
+                {detail.stats.commentCount} bình luận và ảnh bìa trên R2 của phòng{" "}
+                <strong>&ldquo;{detail.room.name}&rdquo;</strong>. Không thể hoàn tác.
+              </p>
+            ) : (
+              <p className="text-[var(--ink-secondary)]">
+                Phòng <strong>&ldquo;{detail.room.name}&rdquo;</strong> sẽ ẩn khỏi toàn bộ người dùng.
+                Ảnh bìa, ảnh bài đăng và bình luận được giữ nguyên trạng để có thể khôi phục sau.
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 disabled={busy === "delete_room"}
-                onClick={() => setDeleteModalOpen(false)}
+                onClick={() => setDeleteModalMode(null)}
                 className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold"
               >
                 Hủy
@@ -635,13 +801,15 @@ export function AdminRoomDetailClient({
               <button
                 type="button"
                 disabled={busy === "delete_room"}
-                onClick={() => void handleDeleteRoom()}
+                onClick={() => void handleDeleteRoom(deleteModalMode === "hard")}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
               >
                 {busy === "delete_room" && (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 )}
-                <span>Xóa vĩnh viễn</span>
+                <span>
+                  {deleteModalMode === "hard" ? "Xóa vĩnh viễn" : "Đưa vào thùng rác"}
+                </span>
               </button>
             </div>
           </div>

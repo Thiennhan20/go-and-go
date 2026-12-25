@@ -12,7 +12,6 @@ interface RoomCommentsSectionProps {
   hasMoreOlder?: boolean;
   loadingOlder?: boolean;
   loadOlderError?: string | null;
-  isExpired: boolean;
   commentText: string;
   postingComment: boolean;
   deletingCommentId: string | null;
@@ -28,7 +27,6 @@ export function RoomCommentsSection({
   hasMoreOlder = false,
   loadingOlder = false,
   loadOlderError,
-  isExpired,
   commentText,
   postingComment,
   deletingCommentId,
@@ -145,39 +143,33 @@ export function RoomCommentsSection({
         </div>
       )}
 
-      {!isExpired ? (
-        <form onSubmit={onSubmitComment} className="flex items-center gap-2">
-          <label htmlFor="room-comment-input" className="sr-only">
-            Viết bình luận
-          </label>
-          <input
-            id="room-comment-input"
-            type="text"
-            maxLength={500}
-            value={commentText}
-            onChange={(e) => onCommentTextChange(e.target.value)}
-            placeholder="Viết bình luận hoặc nhắn cho cả nhóm..."
-            className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base sm:text-sm"
-          />
-          <button
-            type="submit"
-            disabled={postingComment || !commentText.trim()}
-            aria-label={postingComment ? "Đang gửi bình luận" : "Gửi bình luận"}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3.5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-50 sm:px-4"
-          >
-            {postingComment ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">{postingComment ? "Đang gửi..." : "Gửi"}</span>
-          </button>
-        </form>
-      ) : (
-        <p className="text-xs text-[var(--ink-muted)]">
-          Phòng đã hết hạn 24 giờ nên bình luận đang ở chế độ chỉ đọc.
-        </p>
-      )}
+      <form onSubmit={onSubmitComment} className="flex items-center gap-2">
+        <label htmlFor="room-comment-input" className="sr-only">
+          Viết bình luận
+        </label>
+        <input
+          id="room-comment-input"
+          type="text"
+          maxLength={500}
+          value={commentText}
+          onChange={(e) => onCommentTextChange(e.target.value)}
+          placeholder="Viết bình luận hoặc nhắn cho cả nhóm..."
+          className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base sm:text-sm"
+        />
+        <button
+          type="submit"
+          disabled={postingComment || !commentText.trim()}
+          aria-label={postingComment ? "Đang gửi bình luận" : "Gửi bình luận"}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-3.5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-50 sm:px-4"
+        >
+          {postingComment ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span className="hidden sm:inline">{postingComment ? "Đang gửi..." : "Gửi"}</span>
+        </button>
+      </form>
     </section>
   );
 }

@@ -4,7 +4,7 @@ import { ClipboardList, Download, Loader2, Search } from "lucide-react";
 import { useState } from "react";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
 import {
-  ADMIN_ACTION_LABELS,
+  ACTIVE_ADMIN_ACTION_LABELS,
   ADMIN_TARGET_TYPE_LABELS,
   getAdminActionLabel,
 } from "@/lib/admin/action-labels";
@@ -29,7 +29,7 @@ function formatVietnamDateTime(iso: string): string {
 
 const ACTION_FILTER_OPTIONS: SelectMenuOption[] = [
   { value: "all", label: "Tất cả hành động" },
-  ...Object.entries(ADMIN_ACTION_LABELS).map(([value, label]) => ({ value, label })),
+  ...Object.entries(ACTIVE_ADMIN_ACTION_LABELS).map(([value, label]) => ({ value, label })),
 ];
 
 const TARGET_TYPE_OPTIONS: SelectMenuOption[] = [

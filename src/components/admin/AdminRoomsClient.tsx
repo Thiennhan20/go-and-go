@@ -7,6 +7,7 @@ import {
   Heart,
   Loader2,
   MessageSquare,
+  RotateCcw,
   Search,
   Settings2,
   Trash2,
@@ -23,15 +24,17 @@ import type { AdminRoomListItem, AdminRoomsSort } from "@/lib/data/admin";
 import type { PaginatedResult } from "@/lib/domain/types";
 import type { AdminRole } from "@/lib/security/admin-auth";
 
+type RoomStatusFilter = "all" | "active" | "expired" | "deleted";
+
 interface AdminRoomsClientProps {
   initialPage: PaginatedResult<AdminRoomListItem>;
   adminRole: AdminRole;
-  initialStatus?: "all" | "active" | "expired";
+  initialStatus?: RoomStatusFilter;
 }
 
 const SORT_OPTIONS: SelectMenuOption[] = [
   { value: "newest", label: "Mới nhất" },
-  { value: "expiring_soon", label: "Sắp hết hạn" },
+  { value: "expiring_soon", label: "Sắp đóng sảnh" },
   { value: "members", label: "Đông thành viên" },
   { value: "photos", label: "Nhiều ảnh nhất" },
 ];
@@ -59,29 +62,34 @@ export function AdminRoomsClient({
 
   const [query, setQuery] = useState("");
   const [visibility, setVisibility] = useState<"all" | "public" | "private">("all");
-  const [status, setStatus] = useState<"all" | "active" | "expired">(initialStatus);
+  const [status, setStatus] = useState<RoomStatusFilter>(initialStatus);
   const [sort, setSort] = useState<AdminRoomsSort>("newest");
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [confirmTarget, setConfirmTarget] = useState<AdminRoomListItem | null>(null);
-  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
-  const [purgeOpen, setPurgeOpen] = useState(false);
-  const [purgeDays, setPurgeDays] = useState(7);
+  const [confirmTarget, setConfirmTarget] = useState<{
+    room: AdminRoomListItem;
+    permanent: boolean;
+  } | null>(null);
+  const [bulkConfirmMode, setBulkConfirmMode] = useState<"soft" | "hard" | null>(null);
+  const [purgeTrashOpen, setPurgeTrashOpen] = useState(false);
+  const [purgeDays, setPurgeDays] = useState(30);
   const [deleting, setDeleting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
   const isSuperAdmin = adminRole === "super_admin";
-  useBodyScrollLock(Boolean(confirmTarget) || bulkConfirmOpen || purgeOpen);
+  const inTrashView = status === "deleted";
+  useBodyScrollLock(Boolean(confirmTarget) || Boolean(bulkConfirmMode) || purgeTrashOpen);
 
   async function fetchRooms(params: {
     q: string;
     visibility: "all" | "public" | "private";
-    status: "all" | "active" | "expired";
+    status: RoomStatusFilter;
     sort: AdminRoomsSort;
     cursor?: string | null;
     append?: boolean;
@@ -130,26 +138,60 @@ export function AdminRoomsClient({
     else setSelectedIds(items.map((i) => i.id));
   }
 
+  async function handleRestoreRoom(room: AdminRoomListItem) {
+    setBusyId(room.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/rooms/${encodeURIComponent(room.id)}/actions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restore_room" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể khôi phục phòng.");
+        return;
+      }
+      setItems((prev) => prev.filter((i) => i.id !== room.id));
+      setSelectedIds((prev) => prev.filter((x) => x !== room.id));
+      setNotice(`Đã khôi phục phòng "${room.name}".`);
+    } catch {
+      setError("Mất kết nối khi khôi phục phòng.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!confirmTarget) return;
-    const target = confirmTarget;
+    const { room, permanent } = confirmTarget;
     setDeleting(true);
     setModalError(null);
     setNotice(null);
 
     try {
-      const res = await fetch(`/api/admin/rooms/${encodeURIComponent(target.id)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/admin/rooms/${encodeURIComponent(room.id)}${permanent ? "?permanent=true" : ""}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ permanent }),
+        },
+      );
       const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       if (!res.ok) {
         setModalError(data.error?.message || "Không thể xóa phòng này.");
         return;
       }
-      setItems((prev) => prev.filter((item) => item.id !== target.id));
-      setSelectedIds((prev) => prev.filter((x) => x !== target.id));
+      setItems((prev) => prev.filter((item) => item.id !== room.id));
+      setSelectedIds((prev) => prev.filter((x) => x !== room.id));
       setConfirmTarget(null);
-      setNotice(`Đã xóa phòng "${target.name}" và dọn ảnh R2.`);
+      setNotice(
+        permanent
+          ? `Đã xóa vĩnh viễn phòng "${room.name}" và dọn ảnh R2.`
+          : `Đã đưa phòng "${room.name}" vào thùng rác.`,
+      );
     } catch {
       setModalError("Mất kết nối khi xóa phòng.");
     } finally {
@@ -157,7 +199,37 @@ export function AdminRoomsClient({
     }
   }
 
-  async function handleBulkDelete() {
+  async function handleBulkRestore() {
+    if (selectedIds.length === 0) return;
+    setDeleting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/rooms/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "bulk_restore", groupIds: selectedIds }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        restoredCount?: number;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message || "Không thể khôi phục hàng loạt.");
+        return;
+      }
+      const restored = new Set(selectedIds);
+      setItems((prev) => prev.filter((item) => !restored.has(item.id)));
+      setSelectedIds([]);
+      setNotice(`Đã khôi phục ${data.restoredCount ?? restored.size} phòng.`);
+    } catch {
+      setError("Mất kết nối khi khôi phục hàng loạt.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function handleBulkDelete(permanent: boolean) {
     if (selectedIds.length === 0) return;
     setDeleting(true);
     setModalError(null);
@@ -166,7 +238,10 @@ export function AdminRoomsClient({
       const res = await fetch("/api/admin/rooms/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "bulk_delete", groupIds: selectedIds }),
+        body: JSON.stringify({
+          action: permanent ? "bulk_hard_delete" : "bulk_delete",
+          groupIds: selectedIds,
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         deletedCount?: number;
@@ -179,8 +254,12 @@ export function AdminRoomsClient({
       const removed = new Set(selectedIds);
       setItems((prev) => prev.filter((item) => !removed.has(item.id)));
       setSelectedIds([]);
-      setBulkConfirmOpen(false);
-      setNotice(`Đã xóa ${data.deletedCount ?? removed.size} phòng đã chọn.`);
+      setBulkConfirmMode(null);
+      setNotice(
+        permanent
+          ? `Đã xóa vĩnh viễn ${data.deletedCount ?? removed.size} phòng và dọn R2.`
+          : `Đã đưa ${data.deletedCount ?? removed.size} phòng vào thùng rác.`,
+      );
     } catch {
       setModalError("Mất kết nối khi xóa hàng loạt.");
     } finally {
@@ -188,7 +267,7 @@ export function AdminRoomsClient({
     }
   }
 
-  async function handlePurgeExpired() {
+  async function handlePurgeTrash() {
     setDeleting(true);
     setModalError(null);
     setNotice(null);
@@ -196,25 +275,25 @@ export function AdminRoomsClient({
       const res = await fetch("/api/admin/rooms/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "purge_expired", olderThanDays: purgeDays }),
+        body: JSON.stringify({ action: "purge_trash", olderThanDays: purgeDays }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         deletedCount?: number;
         error?: { message?: string };
       };
       if (!res.ok) {
-        setModalError(data.error?.message || "Không thể dọn phòng hết hạn.");
+        setModalError(data.error?.message || "Không thể dọn thùng rác.");
         return;
       }
-      setPurgeOpen(false);
+      setPurgeTrashOpen(false);
       setNotice(
         data.deletedCount
-          ? `Đã dọn ${data.deletedCount} phòng hết hạn quá ${purgeDays} ngày.`
-          : `Không có phòng nào hết hạn quá ${purgeDays} ngày.`,
+          ? `Đã xóa vĩnh viễn ${data.deletedCount} phòng trong thùng rác (cũ hơn ${purgeDays} ngày).`
+          : `Không có phòng nào trong thùng rác cũ hơn ${purgeDays} ngày.`,
       );
       await fetchRooms({ q: query, visibility, status, sort });
     } catch {
-      setModalError("Mất kết nối khi dọn phòng hết hạn.");
+      setModalError("Mất kết nối khi dọn thùng rác.");
     } finally {
       setDeleting(false);
     }
@@ -229,8 +308,8 @@ export function AdminRoomsClient({
           <div>
             <h1 className="text-xl font-bold tracking-[-0.02em]">Quản lý phòng</h1>
             <p className="text-xs text-[var(--ink-secondary)]">
-              Tìm theo tên, UUID, địa điểm hẹn hoặc chủ phòng. Bấm &ldquo;Quản trị&rdquo; để xem
-              xuyên phòng riêng tư và điều khiển toàn bộ cài đặt.
+              Phòng xóa bởi chủ phòng hoặc Admin sẽ vào Thùng rác (xóa mềm). Chỉ Super Admin mới
+              xóa vĩnh viễn và dọn R2.
             </p>
           </div>
           {isSuperAdmin && (
@@ -238,12 +317,13 @@ export function AdminRoomsClient({
               type="button"
               onClick={() => {
                 setModalError(null);
-                setPurgeOpen(true);
+                setPurgeDays(30);
+                setPurgeTrashOpen(true);
               }}
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-3.5 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Dọn phòng hết hạn</span>
+              <span>Dọn thùng rác vĩnh viễn</span>
             </button>
           )}
         </div>
@@ -315,9 +395,10 @@ export function AdminRoomsClient({
             <div role="group" aria-label="Lọc theo trạng thái" className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
               {(
                 [
-                  ["all", "Tất cả trạng thái"],
-                  ["active", "Đang mở 24h"],
-                  ["expired", "Đã hết hạn"],
+                  ["all", "Tất cả phòng"],
+                  ["active", "Đang mở sảnh"],
+                  ["expired", "Đã đóng sảnh"],
+                  ["deleted", "Đã xóa (Thùng rác)"],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -330,7 +411,9 @@ export function AdminRoomsClient({
                   }}
                   className={`min-h-9 rounded-full px-3 transition-colors ${
                     status === val
-                      ? "bg-[var(--accent-brick-solid)] text-white"
+                      ? val === "deleted"
+                        ? "bg-[var(--status-danger-solid)] text-white"
+                        : "bg-[var(--accent-brick-solid)] text-white"
                       : "border border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
                   }`}
                 >
@@ -388,7 +471,7 @@ export function AdminRoomsClient({
           <span className="font-semibold text-[var(--ink-primary)]">
             Đã chọn {selectedIds.length} phòng
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSelectedIds([])}
@@ -396,17 +479,44 @@ export function AdminRoomsClient({
             >
               Bỏ chọn
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setModalError(null);
-                setBulkConfirmOpen(true);
-              }}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Xóa {selectedIds.length} phòng</span>
-            </button>
+            {inTrashView ? (
+              <>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleBulkRestore()}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Khôi phục {selectedIds.length}</span>
+                </button>
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalError(null);
+                      setBulkConfirmMode("hard");
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Xóa vĩnh viễn {selectedIds.length}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setModalError(null);
+                  setBulkConfirmMode("soft");
+                }}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Đưa {selectedIds.length} vào thùng rác</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -439,7 +549,7 @@ export function AdminRoomsClient({
 
       {items.length === 0 ? (
         <div className="space-y-3 rounded-2xl border border-dashed border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-10 text-center text-sm text-[var(--ink-muted)]">
-          <p>Không có phòng nào khớp bộ lọc hiện tại.</p>
+          <p>{inTrashView ? "Thùng rác phòng đang trống." : "Không có phòng nào khớp bộ lọc hiện tại."}</p>
           {hasActiveFilters && (
             <button
               type="button"
@@ -464,7 +574,11 @@ export function AdminRoomsClient({
               <li
                 key={room.id}
                 className={`flex flex-col gap-3 rounded-2xl border bg-[var(--bg-surface)] p-4 sm:flex-row sm:items-center sm:justify-between ${
-                  selected ? "border-[var(--accent-brick)]" : "border-[var(--border-paper)]"
+                  selected
+                    ? "border-[var(--accent-brick)]"
+                    : room.isDeleted
+                      ? "border-[var(--status-danger)]/35"
+                      : "border-[var(--border-paper)]"
                 }`}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -480,22 +594,30 @@ export function AdminRoomsClient({
                     <img
                       src={room.coverImageUrl}
                       alt=""
-                      className="hidden h-16 w-20 shrink-0 rounded-xl border border-[var(--border-paper)] object-cover sm:block"
+                      className={`hidden h-16 w-20 shrink-0 rounded-xl border border-[var(--border-paper)] object-cover sm:block ${
+                        room.isDeleted ? "grayscale" : ""
+                      }`}
                     />
                   )}
 
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <RoomBadges visibility={room.visibility} />
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          room.isExpired
-                            ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
-                            : "bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
-                        }`}
-                      >
-                        {room.isExpired ? "Đã hết 24h" : "Đang mở"}
-                      </span>
+                      {room.isDeleted ? (
+                        <span className="rounded-full bg-[var(--status-danger-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-danger)]">
+                          Đã xóa mềm
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            room.isExpired
+                              ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
+                              : "bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]"
+                          }`}
+                        >
+                          {room.isExpired ? "Đã đóng sảnh" : "Đang mở sảnh"}
+                        </span>
+                      )}
                       <span className="text-xs tabular-nums text-[var(--ink-muted)]">
                         {formatVietnamDateTime(room.createdAt)}
                       </span>
@@ -533,6 +655,13 @@ export function AdminRoomsClient({
                         {room.commentCount}
                       </span>
                     </div>
+
+                    {room.isDeleted && (
+                      <p className="text-[11px] font-medium text-[var(--status-danger)]">
+                        Xóa lúc {room.deletedAt ? formatVietnamDateTime(room.deletedAt) : "—"}
+                        {room.deletedByName ? ` bởi ${room.deletedByName}` : ""}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -544,28 +673,57 @@ export function AdminRoomsClient({
                     <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Quản trị</span>
                   </Link>
-                  <Link
-                    href={`/groups/${room.id}/today`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Mở giao diện người dùng"
-                    aria-label={`Mở giao diện người dùng phòng ${room.name}`}
-                    className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                  <button
-                    type="button"
-                    aria-label={`Xóa phòng ${room.name}`}
-                    onClick={() => {
-                      setModalError(null);
-                      setConfirmTarget(room);
-                    }}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger)]/15"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Xóa</span>
-                  </button>
+                  {room.isDeleted ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyId === room.id}
+                        onClick={() => void handleRestoreRoom(room)}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-solid)] px-3 text-xs font-semibold text-white hover:bg-[var(--status-finalized-solid-hover)] disabled:opacity-60"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Khôi phục</span>
+                      </button>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalError(null);
+                            setConfirmTarget({ room, permanent: true });
+                          }}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-3 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Xóa hẳn</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Link
+                        href={`/groups/${room.id}/today`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Mở giao diện người dùng"
+                        aria-label={`Mở giao diện người dùng phòng ${room.name}`}
+                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                      <button
+                        type="button"
+                        aria-label={`Đưa phòng ${room.name} vào thùng rác`}
+                        onClick={() => {
+                          setModalError(null);
+                          setConfirmTarget({ room, permanent: false });
+                        }}
+                        className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger)]/15"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Xóa</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </li>
             );
@@ -605,7 +763,9 @@ export function AdminRoomsClient({
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-delete-room-title" className="text-lg font-bold">
-              Xác nhận xóa phòng
+              {confirmTarget.permanent
+                ? "Xóa vĩnh viễn phòng?"
+                : "Đưa phòng vào thùng rác?"}
             </h2>
             <button
               type="button"
@@ -621,8 +781,18 @@ export function AdminRoomsClient({
             <div className="flex items-start gap-3 rounded-xl border border-[var(--status-danger)]/25 bg-[var(--status-danger-soft)] p-3.5 text-sm text-[var(--status-danger)]">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
               <p className="break-words">
-                Xóa vĩnh viễn phòng <strong>&ldquo;{confirmTarget.name}&rdquo;</strong> cùng toàn
-                bộ bình chọn, {confirmTarget.photoCount} ảnh, bình luận và ảnh bìa trên R2.
+                {confirmTarget.permanent ? (
+                  <>
+                    Xóa vĩnh viễn phòng <strong>&ldquo;{confirmTarget.room.name}&rdquo;</strong>{" "}
+                    cùng toàn bộ {confirmTarget.room.photoCount} ảnh, bình luận và ảnh bìa trên R2.
+                    Không thể hoàn tác.
+                  </>
+                ) : (
+                  <>
+                    Phòng <strong>&ldquo;{confirmTarget.room.name}&rdquo;</strong> sẽ ẩn khỏi toàn
+                    bộ người dùng. Dữ liệu và ảnh R2 được giữ nguyên để Admin có thể khôi phục.
+                  </>
+                )}
               </p>
             </div>
             {modalError && (
@@ -646,7 +816,13 @@ export function AdminRoomsClient({
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
               >
                 {deleting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>{deleting ? "Đang xóa…" : "Xóa vĩnh viễn"}</span>
+                <span>
+                  {deleting
+                    ? "Đang xử lý…"
+                    : confirmTarget.permanent
+                      ? "Xóa vĩnh viễn"
+                      : "Đưa vào thùng rác"}
+                </span>
               </button>
             </div>
           </div>
@@ -654,21 +830,23 @@ export function AdminRoomsClient({
       )}
 
       {/* Bulk Delete Modal */}
-      {bulkConfirmOpen && (
+      {bulkConfirmMode && (
         <ModalFrame
           titleId="admin-bulk-delete-title"
           size="md"
-          onClose={() => setBulkConfirmOpen(false)}
+          onClose={() => setBulkConfirmMode(null)}
           disableDismiss={deleting}
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-bulk-delete-title" className="text-lg font-bold">
-              Xóa {selectedIds.length} phòng đã chọn
+              {bulkConfirmMode === "hard"
+                ? `Xóa vĩnh viễn ${selectedIds.length} phòng?`
+                : `Đưa ${selectedIds.length} phòng vào thùng rác?`}
             </h2>
             <button
               type="button"
               disabled={deleting}
-              onClick={() => setBulkConfirmOpen(false)}
+              onClick={() => setBulkConfirmMode(null)}
               aria-label="Đóng"
               className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
             >
@@ -677,7 +855,9 @@ export function AdminRoomsClient({
           </div>
           <div className="space-y-4 p-5">
             <p className="text-sm text-[var(--ink-secondary)]">
-              Toàn bộ dữ liệu DB và ảnh R2 của {selectedIds.length} phòng sẽ bị xóa vĩnh viễn.
+              {bulkConfirmMode === "hard"
+                ? `Toàn bộ dữ liệu DB và ảnh R2 của ${selectedIds.length} phòng sẽ bị xóa vĩnh viễn.`
+                : `${selectedIds.length} phòng đã chọn sẽ ẩn khỏi người dùng và có thể khôi phục trong Thùng rác.`}
             </p>
             {modalError && (
               <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
@@ -688,7 +868,7 @@ export function AdminRoomsClient({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setBulkConfirmOpen(false)}
+                onClick={() => setBulkConfirmMode(null)}
                 className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold"
               >
                 Hủy
@@ -696,33 +876,33 @@ export function AdminRoomsClient({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => void handleBulkDelete()}
+                onClick={() => void handleBulkDelete(bulkConfirmMode === "hard")}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
               >
                 {deleting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>{deleting ? "Đang xóa…" : "Xác nhận xóa"}</span>
+                <span>{deleting ? "Đang xử lý…" : "Xác nhận"}</span>
               </button>
             </div>
           </div>
         </ModalFrame>
       )}
 
-      {/* Purge Expired Modal */}
-      {purgeOpen && (
+      {/* Purge Trash Modal */}
+      {purgeTrashOpen && (
         <ModalFrame
           titleId="admin-purge-rooms-title"
           size="md"
-          onClose={() => setPurgeOpen(false)}
+          onClose={() => setPurgeTrashOpen(false)}
           disableDismiss={deleting}
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-paper)] px-5 py-4">
             <h2 id="admin-purge-rooms-title" className="text-lg font-bold">
-              Dọn phòng đã hết hạn
+              Dọn vĩnh viễn thùng rác
             </h2>
             <button
               type="button"
               disabled={deleting}
-              onClick={() => setPurgeOpen(false)}
+              onClick={() => setPurgeTrashOpen(false)}
               aria-label="Đóng"
               className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
             >
@@ -731,18 +911,21 @@ export function AdminRoomsClient({
           </div>
           <div className="space-y-4 p-5 text-sm">
             <label className="block space-y-1.5">
-              <span className="font-semibold">Xóa các phòng đã hết hạn quá (ngày):</span>
+              <span className="font-semibold">
+                Xóa vĩnh viễn phòng đã nằm trong thùng rác quá (ngày):
+              </span>
               <input
                 type="number"
-                min={1}
+                min={0}
                 max={365}
                 value={purgeDays}
-                onChange={(e) => setPurgeDays(Number(e.target.value) || 7)}
+                onChange={(e) => setPurgeDays(Math.max(0, Number(e.target.value) || 0))}
                 className="min-h-11 w-32 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3 tabular-nums"
               />
             </label>
             <p className="text-xs text-[var(--ink-secondary)]">
-              Chỉ xóa tối đa 100 phòng mỗi lượt (kèm ảnh bìa &amp; ảnh bài đăng trên Cloudflare R2).
+              Chỉ Super Admin thực hiện. Xóa tối đa 100 phòng mỗi lượt kèm ảnh bìa &amp; ảnh bài
+              đăng trên Cloudflare R2.
             </p>
             {modalError && (
               <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
@@ -753,7 +936,7 @@ export function AdminRoomsClient({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setPurgeOpen(false)}
+                onClick={() => setPurgeTrashOpen(false)}
                 className="min-h-11 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-sm font-semibold"
               >
                 Hủy
@@ -761,7 +944,7 @@ export function AdminRoomsClient({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => void handlePurgeExpired()}
+                onClick={() => void handlePurgeTrash()}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[var(--status-danger-solid)] px-4 text-sm font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
               >
                 {deleting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

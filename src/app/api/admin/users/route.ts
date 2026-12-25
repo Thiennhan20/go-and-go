@@ -15,7 +15,10 @@ export async function GET(req: Request) {
 
     const statusParam = searchParams.get("status");
     const status =
-      statusParam === "active" || statusParam === "banned" || statusParam === "admin"
+      statusParam === "active" ||
+      statusParam === "banned" ||
+      statusParam === "admin" ||
+      statusParam === "deleted"
         ? statusParam
         : "all";
 
@@ -32,4 +35,3 @@ export async function GET(req: Request) {
     return handleApiError(err);
   }
 }
-

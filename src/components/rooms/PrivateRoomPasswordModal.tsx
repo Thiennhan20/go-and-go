@@ -253,11 +253,6 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
           <div className="space-y-4 p-5">
             <div className="space-y-1.5">
               <h1 className="break-words text-xl font-bold text-[var(--ink-primary)]">{preview.name}</h1>
-              {preview.description && (
-                <p className="break-words text-sm text-[var(--ink-secondary)]">
-                  {preview.description}
-                </p>
-              )}
               <div className="flex min-w-0 items-center gap-2 pt-1 text-xs text-[var(--ink-muted)]">
                 <UserAvatar
                   name={preview.creatorName}
@@ -268,11 +263,7 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
               </div>
             </div>
 
-            {preview.isExpired ? (
-              <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-3 text-center text-sm font-semibold text-[var(--ink-muted)]">
-                Phòng này đã hết hạn 24 giờ nên không thể tham gia thêm.
-              </div>
-            ) : !profile ? (
+            {!profile ? (
               <div className="space-y-3 border-t border-[var(--border-paper)] pt-4">
                 <p className="text-xs text-[var(--ink-secondary)]">
                   Đăng nhập nhanh trước khi nhập mật khẩu để vào phòng riêng tư này.

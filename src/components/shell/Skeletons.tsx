@@ -50,7 +50,7 @@ export function LobbyPageFallback() {
               Phòng chờ ăn uống &amp; vui chơi
             </h1>
             <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-              Mở phòng hẹn 24h, bình chọn địa điểm và chia sẻ ảnh cùng bạn bè.
+              Mở phòng hẹn 24h, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.
             </p>
           </div>
           <span className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white">
@@ -66,7 +66,7 @@ export function LobbyPageFallback() {
                 className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[var(--ink-muted)]"
                 aria-hidden="true"
               />
-              <span className="truncate">Tìm phòng theo tên, khu vực, món ăn hoặc hoạt động...</span>
+              <span className="truncate">Tìm phòng theo tên...</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex min-h-10 items-center rounded-xl border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-3 text-xs font-semibold text-[var(--bg-paper)]">
@@ -79,13 +79,6 @@ export function LobbyPageFallback() {
                 Riêng tư
               </span>
             </div>
-          </div>
-
-          <div className="flex items-center sm:justify-end">
-            <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
-              <span className="h-4 w-4 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]" />
-              <span>Hiện cả phòng đã hết 24h</span>
-            </span>
           </div>
         </div>
       </section>

@@ -14,13 +14,11 @@ export async function generateMetadata({
   const { groupId } = await params;
   try {
     const preview = await getPageRepository().getGroupAccessPreview(groupId);
-    if (!preview) {
+    if (!preview || preview.status === "closed_expired") {
       throw new Error("NOT_FOUND");
     }
     const roomName = preview.name;
-    const description =
-      preview.description ||
-      `Tham gia phòng ${roomName} trên Đi Đâu Đây để xem địa điểm, album ảnh và trò chuyện cùng mọi người.`;
+    const description = `Tham gia phòng ${roomName} trên Đi Đâu Đây để xem địa điểm, album ảnh và trò chuyện cùng mọi người.`;
     return {
       title: roomName,
       description,
@@ -39,25 +37,25 @@ export async function generateMetadata({
   } catch {
     return {
       title: "Phòng hẹn 24h",
-      description: "Phòng hẹn 24 giờ trên Đi Đâu Đây.",
+      description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
       openGraph: {
         title: "Phòng hẹn 24h | Đi Đâu Đây",
-        description: "Phòng hẹn 24 giờ trên Đi Đâu Đây.",
+        description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
         images: [{ url: "/og/og-default.png", width: 1200, height: 630, alt: "Đi Đâu Đây" }],
       },
       twitter: {
         card: "summary_large_image",
         title: "Phòng hẹn 24h | Đi Đâu Đây",
-        description: "Phòng hẹn 24 giờ trên Đi Đâu Đây.",
+        description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
         images: ["/og/og-default.png"],
       },
     };
   }
 }
 
-async function TodayDataLoader({ groupId }: { groupId: string }) {
-  const todayData = await getPageRepository().getTodayPoll(groupId);
-  return <RoomHubClient groupId={groupId} initialData={todayData} />;
+async function RoomHubDataLoader({ groupId }: { groupId: string }) {
+  const roomData = await getPageRepository().getRoomHub(groupId);
+  return <RoomHubClient groupId={groupId} initialData={roomData} />;
 }
 
 export default async function GroupTodayPage({
@@ -69,7 +67,7 @@ export default async function GroupTodayPage({
 
   return (
     <Suspense fallback={<RoomHubSkeleton />}>
-      <TodayDataLoader groupId={groupId} />
+      <RoomHubDataLoader groupId={groupId} />
     </Suspense>
   );
 }

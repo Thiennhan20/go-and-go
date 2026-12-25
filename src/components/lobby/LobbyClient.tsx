@@ -38,14 +38,12 @@ interface LobbyClientProps {
 const DEFAULT_FILTER_SIG = JSON.stringify({
   q: "",
   visibility: "all",
-  showExpired: false,
 });
 
 function buildLobbyUrl(params: {
   cursor?: string | null;
   q: string;
   visibility: RoomVisibility | "all";
-  showExpired: boolean;
   includeProfile?: boolean;
 }): string {
   const sp = new URLSearchParams();
@@ -54,7 +52,6 @@ function buildLobbyUrl(params: {
   if (params.cursor) sp.set("cursor", params.cursor);
   if (params.q) sp.set("q", params.q);
   if (params.visibility !== "all") sp.set("visibility", params.visibility);
-  if (params.showExpired) sp.set("showExpired", "1");
   return `/api/rooms?${sp.toString()}`;
 }
 
@@ -76,7 +73,6 @@ export function LobbyClient({
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState<RoomVisibility | "all">("all");
-  const [showExpired, setShowExpired] = useState(false);
 
   const [loadingFilters, setLoadingFilters] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -112,7 +108,6 @@ export function LobbyClient({
   const filterSig = JSON.stringify({
     q: debouncedQuery.trim(),
     visibility: visibilityFilter,
-    showExpired,
   });
 
   const fetchFilteredFirstPage = useCallback(
@@ -128,7 +123,6 @@ export function LobbyClient({
           buildLobbyUrl({
             q: debouncedQuery.trim(),
             visibility: visibilityFilter,
-            showExpired,
             includeProfile: opts.includeProfile,
           }),
           { cache: "no-store", signal: controller.signal },
@@ -151,7 +145,7 @@ export function LobbyClient({
         }
       }
     },
-    [debouncedQuery, visibilityFilter, showExpired],
+    [debouncedQuery, visibilityFilter],
   );
 
   useEffect(() => {
@@ -184,7 +178,6 @@ export function LobbyClient({
           cursor: cursorSnapshot,
           q: debouncedQuery.trim(),
           visibility: visibilityFilter,
-          showExpired,
           includeProfile: false,
         }),
         { cache: "no-store" },
@@ -216,7 +209,6 @@ export function LobbyClient({
     filterSig,
     debouncedQuery,
     visibilityFilter,
-    showExpired,
   ]);
 
   const sentinelRef = useInfiniteScroll({
@@ -350,7 +342,7 @@ export function LobbyClient({
                 Phòng chờ ăn uống &amp; vui chơi
               </h1>
               <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-                Mở phòng hẹn 24h, bình chọn địa điểm và chia sẻ ảnh cùng bạn bè.
+                Mở phòng 24h, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
               </p>
             </div>
             <button
@@ -366,10 +358,8 @@ export function LobbyClient({
           <LobbyFilters
             query={query}
             visibilityFilter={visibilityFilter}
-            showExpired={showExpired}
             onQueryChange={setQuery}
             onVisibilityFilterChange={setVisibilityFilter}
-            onShowExpiredChange={setShowExpired}
           />
         </section>
 

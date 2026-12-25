@@ -12,13 +12,13 @@ const presignSchema = z.object({
 
 export async function POST(
   req: Request,
-  context: { params: Promise<{ groupId: string; pollId: string }> },
+  context: { params: Promise<{ groupId: string }> },
 ) {
   try {
     const adminSession = await getVerifiedAdminSession();
     await assertPhotoUploadsAllowed(Boolean(adminSession));
 
-    const { groupId, pollId } = await context.params;
+    const { groupId } = await context.params;
     const ip = getClientIp(req);
     const limit = await checkSlidingRateLimit(`photo:presign:${ip}:${groupId}`, 30, 5 * 60_000);
     if (!limit.allowed) {
@@ -36,9 +36,10 @@ export async function POST(
     const body = await req.json();
     const input = presignSchema.parse(body);
     const repo = getRepository();
-    const ticket = await repo.createDirectPhotoUploadTicket(groupId, pollId, input);
+    const ticket = await repo.createDirectPhotoUploadTicket(groupId, input);
     return noStoreJson(ticket);
   } catch (err) {
     return handleApiError(err);
   }
 }
+

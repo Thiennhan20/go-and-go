@@ -23,12 +23,15 @@ function AdminUsersSkeleton() {
 async function AdminUsersContent({
   admin,
   initialQuery,
+  initialStatus,
 }: {
   admin: AdminSession;
   initialQuery: string;
+  initialStatus: "all" | "active" | "banned" | "admin" | "deleted";
 }) {
   const initialPage = await listAdminUsers(admin.adminClient, {
     q: initialQuery || null,
+    status: initialStatus,
     limit: 24,
   });
   return (
@@ -37,6 +40,7 @@ async function AdminUsersContent({
       adminRole={admin.role}
       currentAdminId={admin.userId}
       initialQuery={initialQuery}
+      initialStatus={initialStatus}
     />
   );
 }
@@ -44,7 +48,7 @@ async function AdminUsersContent({
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; status?: string }>;
 }) {
   const admin = await getVerifiedAdminSession();
   if (!admin) {
@@ -52,10 +56,21 @@ export default async function AdminUsersPage({
   }
   const sp = await searchParams;
   const initialQuery = typeof sp.q === "string" ? sp.q.trim() : "";
+  const initialStatus =
+    sp.status === "active" ||
+    sp.status === "banned" ||
+    sp.status === "admin" ||
+    sp.status === "deleted"
+      ? sp.status
+      : "all";
 
   return (
     <Suspense fallback={<AdminUsersSkeleton />}>
-      <AdminUsersContent admin={admin} initialQuery={initialQuery} />
+      <AdminUsersContent
+        admin={admin}
+        initialQuery={initialQuery}
+        initialStatus={initialStatus}
+      />
     </Suspense>
   );
 }

@@ -59,26 +59,24 @@ export function buildDefaultAvatarObjectKey(userId: string): string {
 
 /**
  * Quy ước đặt tên ảnh bài đăng trong phòng trên R2:
- *   posts/<groupId>/post_<pollId>_<photoId>.jpg
+ *   posts/<groupId>/post_<photoId>.jpg
  */
 export function buildPostPhotoObjectKey(
   groupId: string,
-  pollId: string,
   photoId: string,
 ): string {
-  return `posts/${groupId}/post_${pollId}_${photoId}.jpg`;
+  return `posts/${groupId}/post_${photoId}.jpg`;
 }
 
 /**
  * Quy ước đặt tên ảnh thumbnail (640px) của bài đăng trên R2:
- *   thumbs/<groupId>/thumb_<pollId>_<photoId>.jpg
+ *   thumbs/<groupId>/thumb_<photoId>.jpg
  */
 export function buildPostThumbObjectKey(
   groupId: string,
-  pollId: string,
   photoId: string,
 ): string {
-  return `thumbs/${groupId}/thumb_${pollId}_${photoId}.jpg`;
+  return `thumbs/${groupId}/thumb_${photoId}.jpg`;
 }
 
 /**

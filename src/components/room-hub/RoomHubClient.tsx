@@ -1,11 +1,24 @@
 "use client";
 
-import { AlertCircle, Bell, Lock, UserPlus, X } from "lucide-react";
+import { AlertCircle, Bell, ExternalLink, Lock, MapPin, UserPlus, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useGroupRealtime } from "@/components/shell/useGroupRealtime";
+import { QrCodeModal } from "@/components/ui/QrCodeModal";
+import { trackEvent } from "@/lib/analytics/client";
+import { mergeUniqueById, prependUniqueById } from "@/lib/client/pagination";
+import {
+  consumePendingAuthAction,
+  type PendingAuthAction,
+  savePendingAuthAction,
+} from "@/lib/client/pending-auth-action";
+import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
+import type { LunchPhoto, RoomComment, RoomHubPayload } from "@/lib/domain/types";
+import { RoomCommentsSection } from "./RoomCommentsSection";
+import { RoomHeroCard } from "./RoomHeroCard";
+import { RoomPhotoGallery } from "./RoomPhotoGallery";
 
 const AuthModal = dynamic(
   () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
@@ -19,38 +32,15 @@ const PhotoUploadSheet = dynamic(
   () => import("@/components/photos/PhotoUploadSheet").then((m) => m.PhotoUploadSheet),
   { ssr: false },
 );
-const ManualPlaceModal = dynamic(
-  () => import("@/components/places/ManualPlaceModal").then((m) => m.ManualPlaceModal),
-  { ssr: false },
-);
-import { trackEvent } from "@/lib/analytics/client";
-import { mergeUniqueById, prependUniqueById } from "@/lib/client/pagination";
-import {
-  consumePendingAuthAction,
-  type PendingAuthAction,
-  savePendingAuthAction,
-} from "@/lib/client/pending-auth-action";
-import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
-import type {
-  LunchPhoto,
-  PlaceCategory,
-  PollDetail,
-  RoomComment,
-  TodayPollPayload,
-} from "@/lib/domain/types";
-import { RoomCommentsSection } from "./RoomCommentsSection";
-import { RoomHeroCard } from "./RoomHeroCard";
-import { RoomPhotoGallery } from "./RoomPhotoGallery";
-import { RoomPollSection } from "./RoomPollSection";
 
 interface RoomHubClientProps {
   groupId: string;
-  initialData: TodayPollPayload;
+  initialData: RoomHubPayload;
 }
 
 export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const router = useRouter();
-  const [data, setData] = useState<TodayPollPayload>(initialData);
+  const [data, setData] = useState<RoomHubPayload>(initialData);
   const [photosNextCursor, setPhotosNextCursor] = useState<string | null>(
     initialData.photosNextCursor ?? null,
   );
@@ -76,9 +66,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const [commentsLoadError, setCommentsLoadError] = useState<string | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [nominateOpen, setNominateOpen] = useState(false);
-  const [busyPollAction, setBusyPollAction] = useState<string | null>(null);
-  const [pendingVoteIds, setPendingVoteIds] = useState<Record<string, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -86,26 +73,26 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const [postingComment, setPostingComment] = useState(false);
   const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
   const [likingPhotoIds, setLikingPhotoIds] = useState<Record<string, boolean>>({});
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [qrInviteUrl, setQrInviteUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [roomDeleted, setRoomDeleted] = useState(false);
   const [liveNotice, setLiveNotice] = useState<{
     id: number;
     text: string;
-    targetId: "room-poll" | "room-photos" | "room-comments";
+    targetId: "room-photos" | "room-comments";
   } | null>(null);
+
   const resumedRef = useRef(false);
   const viewerIdRef = useRef<string | null>(initialData.viewerId ?? null);
-  const busyPollActionRef = useRef<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const photosHasMoreRef = useRef<boolean>(Boolean(initialData.photosHasMore));
   const commentsHasMoreRef = useRef<boolean>(Boolean(initialData.commentsHasMore));
 
   useEffect(() => {
     viewerIdRef.current = data.viewerId ?? null;
   }, [data.viewerId]);
-
-  useEffect(() => {
-    busyPollActionRef.current = busyPollAction;
-  }, [busyPollAction]);
 
   useEffect(() => {
     photosHasMoreRef.current = photosHasMore;
@@ -121,8 +108,14 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     return () => clearTimeout(timer);
   }, [liveNotice]);
 
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
   const showLiveNotice = useCallback(
-    (text: string, targetId: "room-poll" | "room-photos" | "room-comments") => {
+    (text: string, targetId: "room-photos" | "room-comments") => {
       setLiveNotice({ id: Date.now(), text, targetId });
     },
     [],
@@ -130,24 +123,14 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
 
   const refreshRoom = useCallback(async () => {
     try {
-      const res = await fetch(`/api/groups/${groupId}/polls/today`, { cache: "no-store" });
+      const res = await fetch(`/api/groups/${groupId}/hub`, { cache: "no-store" });
       if (res.status === 404) {
         setRoomDeleted(true);
         return;
       }
       if (res.ok) {
-        const next = (await res.json()) as TodayPollPayload;
-        let finalizedByOwner = false;
+        const next = (await res.json()) as RoomHubPayload;
         setData((prev) => {
-          if (
-            prev.pollDetail?.poll.status === "open" &&
-            next.pollDetail?.poll.status === "finalized" &&
-            !busyPollActionRef.current &&
-            !prev.isOwner
-          ) {
-            finalizedByOwner = true;
-          }
-
           const freshPhotoIds = new Set(next.photos.map((p) => p.id));
           const oldestFreshPhotoAt =
             next.photos.length > 0 ? next.photos[next.photos.length - 1].createdAt : null;
@@ -173,20 +156,21 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         });
         if (next.totalPhotoCount !== undefined) setTotalPhotoCount(next.totalPhotoCount);
         if (next.totalCommentCount !== undefined) setTotalCommentCount(next.totalCommentCount);
-        if (finalizedByOwner) {
-          showLiveNotice("Chủ phòng vừa chốt địa điểm!", "room-poll");
-        }
       }
     } catch {
       // Sẽ đồng bộ lại khi mạng ổn định
     }
-  }, [groupId, showLiveNotice]);
+  }, [groupId]);
 
   const refreshPhotosOnly = useCallback(async () => {
     try {
       const res = await fetch(`/api/groups/${groupId}/photos?mode=flat&limit=12`, {
         cache: "no-store",
       });
+      if (res.status === 404) {
+        setRoomDeleted(true);
+        return;
+      }
       if (!res.ok) return;
       const json = (await res.json()) as { items?: LunchPhoto[]; hasMore?: boolean };
       const incoming = json.items ?? [];
@@ -239,6 +223,10 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       const res = await fetch(`/api/groups/${groupId}/comments?limit=20`, {
         cache: "no-store",
       });
+      if (res.status === 404) {
+        setRoomDeleted(true);
+        return;
+      }
       if (!res.ok) return;
       const json = (await res.json()) as { items?: RoomComment[]; hasMore?: boolean };
       const incoming = json.items ?? [];
@@ -360,15 +348,13 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   const { onlineCount } = useGroupRealtime(
     groupId,
     {
-      onPollOrMembersChange: refreshRoom,
+      onMembersChange: refreshRoom,
       onPhotosChange: refreshPhotosOnly,
       onCommentsChange: refreshCommentsOnly,
     },
     data.isMember && !roomDeleted,
     data.viewerId ?? null,
   );
-
-  const activePollId = data.pollDetail?.poll.id ?? null;
 
   const googleMapsUrl =
     data.isMember && (data.group.meetingLat != null || data.group.meetingLabel)
@@ -378,6 +364,71 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           lng: data.group.meetingLng,
         })
       : null;
+
+  const ensureInviteUrl = useCallback(async (): Promise<string | null> => {
+    if (typeof window === "undefined" || !data.isOwner) return null;
+    if (data.activeInviteToken) {
+      return `${window.location.origin}/invite/${data.activeInviteToken}`;
+    }
+
+    setInviteBusy(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`/api/groups/${groupId}/invites`, { method: "POST" });
+      const json = (await res.json().catch(() => ({}))) as {
+        invite?: { token?: string };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.invite?.token) {
+        setErrorMessage(json.error?.message || "Không thể tạo link mời vào phòng.");
+        return null;
+      }
+      const token = json.invite.token;
+      setData((prev) => ({ ...prev, activeInviteToken: token }));
+      return `${window.location.origin}/invite/${token}`;
+    } catch {
+      setErrorMessage("Mất kết nối khi tạo link mời.");
+      return null;
+    } finally {
+      setInviteBusy(false);
+    }
+  }, [data.activeInviteToken, data.isOwner, groupId]);
+
+  const handleShareInvite = useCallback(async () => {
+    const inviteUrl = await ensureInviteUrl();
+    if (!inviteUrl) return;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: `Mời tham gia phòng ${data.group.name}`,
+          text: `Tham gia phòng "${data.group.name}" trên Đi Đâu Đây để xem ảnh và trò chuyện nhé:`,
+          url: inviteUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setInviteCopied(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setInviteCopied(false), 2200);
+    } catch {
+      setQrInviteUrl(inviteUrl);
+    }
+  }, [data.group.name, ensureInviteUrl]);
+
+  const handleOpenQr = useCallback(async () => {
+    const inviteUrl = await ensureInviteUrl();
+    if (inviteUrl) {
+      setQrInviteUrl(inviteUrl);
+    }
+  }, [ensureInviteUrl]);
 
   const joinRoomDirectly = useCallback(async (): Promise<boolean> => {
     setJoining(true);
@@ -425,11 +476,10 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   }
 
   async function handleToggleLike(photoId: string) {
-    if (!data.isMember || data.isExpired || likingPhotoIds[photoId]) return;
+    if (!data.isMember || likingPhotoIds[photoId]) return;
     setErrorMessage(null);
     setLikingPhotoIds((prev) => ({ ...prev, [photoId]: true }));
 
-    // Cập nhật lạc quan giao diện ngay lập tức
     setData((prev) => ({
       ...prev,
       photos: prev.photos.map((ph) =>
@@ -450,7 +500,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrorMessage(json.error?.message || "Không thể thả tim lúc này.");
-        await refreshRoom();
+        await refreshPhotosOnly();
         return;
       }
       const liked = Boolean(json.liked);
@@ -465,7 +515,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
       }));
     } catch {
       setErrorMessage("Mất kết nối khi thả tim.");
-      await refreshRoom();
+      await refreshPhotosOnly();
     } finally {
       setLikingPhotoIds((prev) => ({ ...prev, [photoId]: false }));
     }
@@ -492,7 +542,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   async function handleSubmitComment(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = commentText.trim();
-    if (!trimmed || !data.isMember || data.isExpired || postingComment) return;
+    if (!trimmed || !data.isMember || postingComment) return;
 
     setPostingComment(true);
     setErrorMessage(null);
@@ -562,99 +612,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     if (added) setTotalPhotoCount((c) => c + 1);
   }
 
-  async function handleNominatePlace(input: {
-    manualName: string;
-    manualAddress: string;
-    category: PlaceCategory;
-    lat: number | null;
-    lng: number | null;
-  }) {
-    if (!activePollId) {
-      throw new Error("Phòng chưa mở bình chọn.");
-    }
-    const res = await fetch(`/api/groups/${groupId}/polls/${activePollId}/nominations`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        source: "manual",
-        manualName: input.manualName,
-        manualAddress: input.manualAddress || null,
-        category: input.category,
-        lat: input.lat,
-        lng: input.lng,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(json.error?.message || "Không thể đề xuất địa điểm.");
-    }
-    const updatedPoll = json.pollDetail as PollDetail | undefined;
-    if (updatedPoll) {
-      setData((prev) => ({ ...prev, pollDetail: updatedPoll }));
-    }
-    trackEvent("place_nominated", { source: "manual" });
-  }
-
-  async function handleToggleVote(nominationId: string, currentlyVoted: boolean) {
-    if (!activePollId || pendingVoteIds[nominationId] || data.isExpired) return;
-    setPendingVoteIds((prev) => ({ ...prev, [nominationId]: true }));
-    setErrorMessage(null);
-    try {
-      const res = await fetch(`/api/groups/${groupId}/polls/${activePollId}/votes`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          nominationId,
-          selected: !currentlyVoted,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMessage(json.error?.message || "Không thể cập nhật bình chọn.");
-        return;
-      }
-      const updatedPoll = json.pollDetail as PollDetail | undefined;
-      if (updatedPoll) {
-        setData((prev) => ({ ...prev, pollDetail: updatedPoll }));
-      }
-      trackEvent("vote_toggled", { selected: !currentlyVoted });
-    } catch {
-      setErrorMessage("Mất kết nối khi bình chọn. Vui lòng thử lại.");
-    } finally {
-      setPendingVoteIds((prev) => ({ ...prev, [nominationId]: false }));
-    }
-  }
-
-  async function handleFinalizePoll(manualNominationId?: string) {
-    if (!activePollId || !data.isOwner || data.isExpired) return;
-    setBusyPollAction("finalize");
-    setErrorMessage(null);
-    try {
-      const res = await fetch(`/api/groups/${groupId}/polls/${activePollId}/finalize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ manualNominationId: manualNominationId ?? null }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMessage(json.error?.message || "Không thể chốt địa điểm.");
-        return;
-      }
-      const updatedPoll = json.pollDetail as PollDetail | undefined;
-      if (updatedPoll) {
-        setData((prev) => ({ ...prev, pollDetail: updatedPoll }));
-      }
-      trackEvent("poll_finalized", {
-        mode: manualNominationId ? "manual_no_votes" : "top_voted",
-      });
-      await refreshRoom();
-    } catch {
-      setErrorMessage("Mất kết nối khi chốt địa điểm.");
-    } finally {
-      setBusyPollAction(null);
-    }
-  }
-
   if (roomDeleted) {
     return (
       <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
@@ -683,7 +640,15 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
 
   return (
     <div className="space-y-5">
-      <RoomHeroCard data={data} totalPhotoCount={totalPhotoCount} onlineCount={onlineCount} />
+      <RoomHeroCard
+        data={data}
+        totalPhotoCount={totalPhotoCount}
+        onlineCount={onlineCount}
+        inviteCopied={inviteCopied}
+        inviteBusy={inviteBusy}
+        onShareInvite={data.isOwner ? () => void handleShareInvite() : undefined}
+        onOpenQr={data.isOwner ? () => void handleOpenQr() : undefined}
+      />
 
       {errorMessage && (
         <div
@@ -734,7 +699,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </div>
       )}
 
-      {/* Way B: Khóa địa điểm, ảnh chi tiết & bình luận nếu chưa tham gia */}
       {!data.isMember ? (
         <section className="rounded-2xl border border-[var(--accent-brick)]/30 bg-[var(--bg-surface)] p-6 text-center space-y-4">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-brick-soft)] text-[var(--accent-brick)]">
@@ -742,16 +706,16 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           </div>
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-              Tham gia phòng để xem địa điểm, bình chọn, ảnh &amp; bình luận
+              Tham gia phòng để xem địa điểm, ảnh &amp; bình luận
             </h2>
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
               Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để mở vị trí
-              Google Maps, bình chọn điểm hẹn, xem ảnh check-in và trò chuyện cùng nhóm.
+              Google Maps, đăng ảnh check-in và trò chuyện cùng nhóm.
             </p>
           </div>
           {data.isExpired ? (
             <div className="inline-flex items-center gap-2 rounded-xl bg-[var(--bg-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--ink-muted)]">
-              Phòng này đã hết hạn 24 giờ nên không thể tham gia thêm.
+              Phòng này đã đóng trên sảnh công khai. Bạn cần link mời từ chủ phòng để vào.
             </div>
           ) : (
             <button
@@ -767,18 +731,30 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </section>
       ) : (
         <>
-          <RoomPollSection
-            group={data.group}
-            pollDetail={data.pollDetail}
-            isOwner={data.isOwner}
-            isExpired={data.isExpired}
-            googleMapsUrl={googleMapsUrl}
-            busyAction={busyPollAction}
-            pendingVoteIds={pendingVoteIds}
-            onOpenNominate={() => setNominateOpen(true)}
-            onToggleVote={(nomId, voted) => void handleToggleVote(nomId, voted)}
-            onFinalize={(manualId) => void handleFinalizePoll(manualId)}
-          />
+          {(data.group.meetingLabel || googleMapsUrl) && (
+            <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-3 text-sm">
+              <div className="flex min-w-0 items-center gap-2">
+                <MapPin
+                  className="h-4 w-4 shrink-0 text-[var(--status-finalized)]"
+                  aria-hidden="true"
+                />
+                <span className="truncate font-medium text-[var(--ink-primary)]">
+                  {data.group.meetingLabel || "Vị trí phòng"}
+                </span>
+              </div>
+              {googleMapsUrl && (
+                <a
+                  href={googleMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90"
+                >
+                  <span>Mở Google Maps</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </section>
+          )}
 
           <RoomPhotoGallery
             groupId={groupId}
@@ -787,8 +763,8 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
             hasMore={photosHasMore}
             loadingMore={loadingMorePhotos}
             loadMoreError={photosLoadError}
-            isExpired={data.isExpired}
-            canUpload={Boolean(!data.isExpired && activePollId)}
+            canUpload={data.isMember}
+            canLike={data.isMember}
             likingPhotoIds={likingPhotoIds}
             onOpenUpload={() => setUploadOpen(true)}
             onSelectPhotoIndex={setLightboxIndex}
@@ -802,7 +778,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
             hasMoreOlder={commentsHasMore}
             loadingOlder={loadingOlderComments}
             loadOlderError={commentsLoadError}
-            isExpired={data.isExpired}
             commentText={commentText}
             postingComment={postingComment}
             deletingCommentId={deletingCommentId}
@@ -814,25 +789,16 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </>
       )}
 
-      {activePollId && uploadOpen && (
+      {data.isMember && uploadOpen && (
         <PhotoUploadSheet
           open={uploadOpen}
           groupId={groupId}
-          pollId={activePollId}
-          placeName={data.group.name}
+          roomName={data.group.name}
           defaultLocationLabel={data.group.meetingLabel}
           defaultLat={data.group.meetingLat}
           defaultLng={data.group.meetingLng}
           onClose={() => setUploadOpen(false)}
           onUploaded={handleUploadedPhoto}
-        />
-      )}
-
-      {activePollId && nominateOpen && (
-        <ManualPlaceModal
-          open={nominateOpen}
-          onClose={() => setNominateOpen(false)}
-          onSubmit={handleNominatePlace}
         />
       )}
 
@@ -844,6 +810,15 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           onChangeIndex={setLightboxIndex}
           onDelete={handleDeletePhoto}
           onToggleLike={handleToggleLike}
+        />
+      )}
+
+      {qrInviteUrl && (
+        <QrCodeModal
+          open={Boolean(qrInviteUrl)}
+          onClose={() => setQrInviteUrl(null)}
+          url={qrInviteUrl}
+          roomName={data.group.name}
         />
       )}
 
@@ -863,4 +838,3 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
     </div>
   );
 }
-

@@ -8,14 +8,8 @@ import {
   encodeTimeIdCursor,
   sanitizeSearchToken,
 } from "@/lib/domain/pagination";
-import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
 import { isRoomExpired } from "@/lib/domain/room-expiry";
-import type {
-  PaginatedResult,
-  PlaceCategory,
-  PollStatus,
-  RoomVisibility,
-} from "@/lib/domain/types";
+import type { PaginatedResult, RoomVisibility } from "@/lib/domain/types";
 import { invalidatePublicCaches } from "@/lib/redis/app-cache";
 import { type AdminSession, recordAdminAuditLog } from "@/lib/security/admin-auth";
 import {
@@ -40,7 +34,6 @@ export type AdminRoomsSort = "newest" | "expiring_soon" | "members" | "photos";
 export interface AdminRoomListItem {
   id: string;
   name: string;
-  description: string | null;
   visibility: RoomVisibility;
   hasPassword: boolean;
   meetingLabel: string | null;
@@ -54,6 +47,10 @@ export interface AdminRoomListItem {
   commentCount: number;
   expiresAt: string;
   isExpired: boolean;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  deletedByName: string | null;
+  isDeleted: boolean;
   createdAt: string;
 }
 
@@ -77,30 +74,6 @@ export interface AdminRoomInviteDto {
   createdAt: string;
 }
 
-export interface AdminRoomNominationDto {
-  id: string;
-  placeId: string;
-  placeName: string;
-  placeAddress: string | null;
-  category: PlaceCategory;
-  source: "google" | "manual";
-  googleMapsUrl: string;
-  nominatedByName: string;
-  voteCount: number;
-  nominationOrder: number;
-  createdAt: string;
-}
-
-export interface AdminRoomPollDto {
-  id: string;
-  pollDate: string;
-  status: PollStatus;
-  expiresAt: string;
-  winningNominationId: string | null;
-  finalizedAt: string | null;
-  nominations: AdminRoomNominationDto[];
-}
-
 export interface AdminRoomPhotoDto {
   id: string;
   uploadedBy: string;
@@ -111,6 +84,9 @@ export interface AdminRoomPhotoDto {
   likeCount: number;
   signedUrl: string;
   thumbnailUrl: string;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  isDeleted: boolean;
   createdAt: string;
 }
 
@@ -120,6 +96,9 @@ export interface AdminRoomCommentDto {
   authorName: string;
   authorEmail: string;
   content: string;
+  deletedAt: string | null;
+  deletedBy: string | null;
+  isDeleted: boolean;
   createdAt: string;
 }
 
@@ -127,7 +106,6 @@ export interface AdminRoomDetailDto {
   room: {
     id: string;
     name: string;
-    description: string | null;
     visibility: RoomVisibility;
     hasPassword: boolean;
     meetingLabel: string | null;
@@ -139,6 +117,10 @@ export interface AdminRoomDetailDto {
     creatorEmail: string;
     expiresAt: string;
     isExpired: boolean;
+    deletedAt: string | null;
+    deletedBy: string | null;
+    deletedByName: string | null;
+    isDeleted: boolean;
     createdAt: string;
     updatedAt: string;
   };
@@ -150,7 +132,6 @@ export interface AdminRoomDetailDto {
   };
   members: AdminRoomMemberDto[];
   invites: AdminRoomInviteDto[];
-  latestPoll: AdminRoomPollDto | null;
   photos: AdminRoomPhotoDto[];
   comments: AdminRoomCommentDto[];
 }
@@ -158,10 +139,20 @@ export interface AdminRoomDetailDto {
 export interface ListAdminRoomsOptions {
   q?: string | null;
   visibility?: "all" | "public" | "private";
-  status?: "all" | "active" | "expired";
+  status?: "all" | "active" | "expired" | "deleted";
   sort?: AdminRoomsSort;
   cursor?: string | null;
   limit?: number;
+}
+
+function assertSuperAdminForHardDelete(actor: AdminSession) {
+  if (actor.role !== "super_admin") {
+    throw new AppError(
+      "FORBIDDEN_SUPER_ADMIN_ONLY",
+      "Chỉ Super Admin mới được phép xóa vĩnh viễn phòng và dọn thùng rác.",
+      403,
+    );
+  }
 }
 
 export async function listAdminRooms(
@@ -175,16 +166,21 @@ export async function listAdminRooms(
   let query = adminClient
     .from("groups")
     .select(
-      "id, name, description, visibility, has_password, meeting_label, cover_storage_path, created_by, expires_at, created_at",
+      "id, name, visibility, has_password, meeting_label, cover_storage_path, created_by, expires_at, deleted_at, deleted_by, created_at",
     );
 
   if (options.visibility === "public" || options.visibility === "private") {
     query = query.eq("visibility", options.visibility);
   }
-  if (options.status === "active") {
-    query = query.gt("expires_at", nowIso);
-  } else if (options.status === "expired") {
-    query = query.lte("expires_at", nowIso);
+  if (options.status === "deleted") {
+    query = query.not("deleted_at", "is", null);
+  } else {
+    query = query.is("deleted_at", null);
+    if (options.status === "active") {
+      query = query.gt("expires_at", nowIso);
+    } else if (options.status === "expired") {
+      query = query.lte("expires_at", nowIso);
+    }
   }
 
   const rawQ = options.q?.trim() ?? "";
@@ -216,13 +212,14 @@ export async function listAdminRooms(
   let pageRows: Array<{
     id: string;
     name: string;
-    description: string | null;
     visibility: RoomVisibility;
     has_password: boolean | null;
     meeting_label: string | null;
     cover_storage_path?: string | null;
     created_by: string;
     expires_at: string | null;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
   }> = [];
   let nextCursor: string | null = null;
@@ -271,14 +268,21 @@ export async function listAdminRooms(
   }
 
   const groupIds = pageRows.map((g) => g.id);
-  const creatorIds = Array.from(new Set(pageRows.map((g) => g.created_by).filter(Boolean)));
+  const profileIds = Array.from(
+    new Set(
+      [
+        ...pageRows.map((g) => g.created_by),
+        ...pageRows.map((g) => g.deleted_by ?? ""),
+      ].filter(Boolean),
+    ),
+  );
 
   const [{ data: creatorRows }, { data: statsRows }, coverUrls] = await Promise.all([
-    creatorIds.length > 0
+    profileIds.length > 0
       ? adminClient
           .from("profiles")
           .select("id, display_name, email")
-          .in("id", creatorIds)
+          .in("id", profileIds)
       : Promise.resolve({ data: [] }),
     adminClient.rpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
     Promise.all(
@@ -317,6 +321,7 @@ export async function listAdminRooms(
 
   let items: AdminRoomListItem[] = pageRows.map((g, idx) => {
     const creator = creatorMap.get(g.created_by);
+    const deleter = g.deleted_by ? creatorMap.get(g.deleted_by) : null;
     const stat = statsMap.get(g.id);
     const expiresAt =
       g.expires_at ??
@@ -325,7 +330,6 @@ export async function listAdminRooms(
     return {
       id: g.id,
       name: g.name,
-      description: g.description,
       visibility: g.visibility ?? "public",
       hasPassword: Boolean(g.has_password),
       meetingLabel: g.meeting_label,
@@ -339,6 +343,10 @@ export async function listAdminRooms(
       commentCount: stat?.commentCount ?? 0,
       expiresAt,
       isExpired: isRoomExpired(expiresAt),
+      deletedAt: g.deleted_at ?? null,
+      deletedBy: g.deleted_by ?? null,
+      deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,
+      isDeleted: Boolean(g.deleted_at),
       createdAt: g.created_at,
     };
   });
@@ -368,8 +376,6 @@ export async function getAdminRoomDetail(
     groupRes,
     membersRes,
     invitesRes,
-    pollsRes,
-    placesRes,
     photosRes,
     commentsRes,
     statsRes,
@@ -377,7 +383,7 @@ export async function getAdminRoomDetail(
     adminClient
       .from("groups")
       .select(
-        "id, name, description, visibility, has_password, meeting_label, meeting_lat, meeting_lng, cover_storage_path, created_by, expires_at, created_at, updated_at",
+        "id, name, visibility, has_password, meeting_label, meeting_lat, meeting_lng, cover_storage_path, created_by, expires_at, deleted_at, deleted_by, created_at, updated_at",
       )
       .eq("id", groupId)
       .maybeSingle(),
@@ -393,26 +399,16 @@ export async function getAdminRoomDetail(
       .order("created_at", { ascending: false })
       .limit(10),
     adminClient
-      .from("daily_polls")
-      .select("id, poll_date, status, expires_at, winning_nomination_id, finalized_at, created_at")
-      .eq("group_id", groupId)
-      .order("created_at", { ascending: false })
-      .limit(1),
-    adminClient
-      .from("group_places")
-      .select("id, source, google_place_id, manual_name, manual_address, category, lat, lng")
-      .eq("group_id", groupId),
-    adminClient
       .from("lunch_photos")
       .select(
-        "id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, created_at, photo_likes(user_id)",
+        "id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(user_id)",
       )
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
       .limit(40),
     adminClient
       .from("room_comments")
-      .select("id, user_id, content, created_at")
+      .select("id, user_id, content, deleted_at, deleted_by, created_at")
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
       .limit(50),
@@ -429,7 +425,6 @@ export async function getAdminRoomDetail(
   const g = groupRes.data as {
     id: string;
     name: string;
-    description: string | null;
     visibility: RoomVisibility;
     has_password: boolean | null;
     meeting_label: string | null;
@@ -438,6 +433,8 @@ export async function getAdminRoomDetail(
     cover_storage_path: string | null;
     created_by: string;
     expires_at: string | null;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
     updated_at: string;
   };
@@ -456,26 +453,6 @@ export async function getAdminRoomDetail(
     revoked_at: string | null;
     created_at: string;
   }>;
-  const pollRow = ((pollsRes.data ?? [])[0] as {
-    id: string;
-    poll_date: string;
-    status: PollStatus;
-    expires_at: string | null;
-    winning_nomination_id: string | null;
-    finalized_at: string | null;
-    created_at: string;
-  } | undefined) ?? null;
-
-  const placeRows = (placesRes.data ?? []) as Array<{
-    id: string;
-    source: "google" | "manual";
-    google_place_id: string | null;
-    manual_name: string | null;
-    manual_address: string | null;
-    category: PlaceCategory;
-    lat: number | null;
-    lng: number | null;
-  }>;
   const photoRows = (photosRes.data ?? []) as Array<{
     id: string;
     uploaded_by: string;
@@ -484,6 +461,8 @@ export async function getAdminRoomDetail(
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
     photo_likes?: Array<{ user_id: string }> | null;
   }>;
@@ -491,43 +470,19 @@ export async function getAdminRoomDetail(
     id: string;
     user_id: string;
     content: string;
+    deleted_at: string | null;
+    deleted_by: string | null;
     created_at: string;
-  }>;
-
-  const [nomsRes, votesRes] = pollRow
-    ? await Promise.all([
-        adminClient
-          .from("poll_nominations")
-          .select("id, place_id, nominated_by, nomination_order, created_at")
-          .eq("poll_id", pollRow.id)
-          .order("nomination_order", { ascending: true }),
-        adminClient
-          .from("poll_votes")
-          .select("nomination_id, user_id")
-          .eq("poll_id", pollRow.id),
-      ])
-    : [{ data: [] }, { data: [] }];
-
-  const nomRows = (nomsRes.data ?? []) as Array<{
-    id: string;
-    place_id: string;
-    nominated_by: string | null;
-    nomination_order: number;
-    created_at: string;
-  }>;
-  const voteRows = (votesRes.data ?? []) as Array<{
-    nomination_id: string;
-    user_id: string;
   }>;
 
   const userIds = Array.from(
     new Set(
       [
         g.created_by,
+        g.deleted_by ?? "",
         ...memberRows.map((m) => m.user_id),
         ...photoRows.map((p) => p.uploaded_by),
         ...commentRows.map((c) => c.user_id),
-        ...nomRows.map((n) => n.nominated_by ?? ""),
       ].filter(Boolean),
     ),
   );
@@ -574,13 +529,7 @@ export async function getAdminRoomDetail(
   );
 
   const profileMap = new Map(profileRows.map((p) => [p.id, p]));
-  const placeMap = new Map(placeRows.map((p) => [p.id, p]));
   const signedPhotoMap = new Map(signedPhotos.map((p) => [p.id, p]));
-
-  const votesByNom = new Map<string, number>();
-  for (const v of voteRows) {
-    votesByNom.set(v.nomination_id, (votesByNom.get(v.nomination_id) ?? 0) + 1);
-  }
 
   const statRow = Array.isArray(statsRes.data)
     ? (statsRes.data[0] as {
@@ -594,52 +543,13 @@ export async function getAdminRoomDetail(
   const expiresAt =
     g.expires_at ?? new Date(new Date(g.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString();
   const creator = profileMap.get(g.created_by);
+  const deleter = g.deleted_by ? profileMap.get(g.deleted_by) : null;
   const nowMs = Date.now();
-
-  const latestPoll: AdminRoomPollDto | null = pollRow
-    ? {
-        id: pollRow.id,
-        pollDate: pollRow.poll_date,
-        status: pollRow.status,
-        expiresAt: pollRow.expires_at ?? expiresAt,
-        winningNominationId: pollRow.winning_nomination_id,
-        finalizedAt: pollRow.finalized_at,
-        nominations: nomRows.map((n) => {
-          const place = placeMap.get(n.place_id);
-          const placeName =
-            place?.manual_name ||
-            (place?.google_place_id ? `Google Place (${place.google_place_id.slice(0, 12)})` : "Địa điểm");
-          const googleMapsUrl = buildGoogleMapsPlaceUrl({
-            name: placeName,
-            address: place?.manual_address ?? undefined,
-            lat: place?.lat ?? undefined,
-            lng: place?.lng ?? undefined,
-            googlePlaceId: place?.google_place_id ?? undefined,
-          });
-          return {
-            id: n.id,
-            placeId: n.place_id,
-            placeName,
-            placeAddress: place?.manual_address ?? null,
-            category: place?.category ?? "other",
-            source: place?.source ?? "manual",
-            googleMapsUrl,
-            nominatedByName: n.nominated_by
-              ? profileMap.get(n.nominated_by)?.display_name?.trim() || "Thành viên"
-              : "Tài khoản đã xóa",
-            voteCount: votesByNom.get(n.id) ?? 0,
-            nominationOrder: n.nomination_order,
-            createdAt: n.created_at,
-          };
-        }),
-      }
-    : null;
 
   return {
     room: {
       id: g.id,
       name: g.name,
-      description: g.description,
       visibility: g.visibility ?? "public",
       hasPassword: Boolean(g.has_password),
       meetingLabel: g.meeting_label,
@@ -651,6 +561,10 @@ export async function getAdminRoomDetail(
       creatorEmail: creator?.email?.trim() || "",
       expiresAt,
       isExpired: isRoomExpired(expiresAt),
+      deletedAt: g.deleted_at ?? null,
+      deletedBy: g.deleted_by ?? null,
+      deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,
+      isDeleted: Boolean(g.deleted_at),
       createdAt: g.created_at,
       updatedAt: g.updated_at,
     },
@@ -681,7 +595,6 @@ export async function getAdminRoomDetail(
       isActive: !inv.revoked_at && new Date(inv.expires_at).getTime() > nowMs,
       createdAt: inv.created_at,
     })),
-    latestPoll,
     photos: photoRows.map((p) => {
       const urls = signedPhotoMap.get(p.id);
       return {
@@ -694,6 +607,9 @@ export async function getAdminRoomDetail(
         likeCount: Array.isArray(p.photo_likes) ? p.photo_likes.length : 0,
         signedUrl: urls?.signedUrl ?? "",
         thumbnailUrl: urls?.thumbnailUrl ?? "",
+        deletedAt: p.deleted_at ?? null,
+        deletedBy: p.deleted_by ?? null,
+        isDeleted: Boolean(p.deleted_at),
         createdAt: p.created_at,
       };
     }),
@@ -705,6 +621,9 @@ export async function getAdminRoomDetail(
         authorName: p?.display_name?.trim() || "Thành viên",
         authorEmail: p?.email?.trim() || "",
         content: c.content,
+        deletedAt: c.deleted_at ?? null,
+        deletedBy: c.deleted_by ?? null,
+        isDeleted: Boolean(c.deleted_at),
         createdAt: c.created_at,
       };
     }),
@@ -713,7 +632,6 @@ export async function getAdminRoomDetail(
 
 export interface UpdateAdminRoomPatch {
   name?: string;
-  description?: string | null;
   visibility?: RoomVisibility;
   meetingLabel?: string | null;
   meetingLat?: number | null;
@@ -760,11 +678,8 @@ export async function updateAdminRoom(
   const dbPatch: Record<string, unknown> = { updated_at: nowIso };
   let auditAction = "room.update";
   let oldCoverToDelete: string | null = null;
-  let syncPollExpiry: string | null = null;
-  let syncPollStatus: PollStatus | null = null;
 
   if (patch.name !== undefined) dbPatch.name = patch.name.trim();
-  if (patch.description !== undefined) dbPatch.description = patch.description?.trim() || null;
   if (patch.visibility !== undefined) dbPatch.visibility = patch.visibility;
   if (patch.meetingLabel !== undefined) dbPatch.meeting_label = patch.meetingLabel?.trim() || null;
   if (patch.meetingLat !== undefined) dbPatch.meeting_lat = patch.meetingLat;
@@ -772,20 +687,15 @@ export async function updateAdminRoom(
 
   if (patch.closeNow) {
     dbPatch.expires_at = nowIso;
-    syncPollExpiry = nowIso;
-    syncPollStatus = "expired";
     auditAction = "room.lifecycle.close";
   } else if (typeof patch.reopenHours === "number" && patch.reopenHours > 0) {
     const nextIso = new Date(Date.now() + patch.reopenHours * 3600_000).toISOString();
     dbPatch.expires_at = nextIso;
-    syncPollExpiry = nextIso;
-    syncPollStatus = "open";
     auditAction = "room.lifecycle.reopen";
   } else if (typeof patch.extendHours === "number" && patch.extendHours > 0) {
     const baseMs = Math.max(Date.now(), new Date(current.expires_at).getTime());
     const nextIso = new Date(baseMs + patch.extendHours * 3600_000).toISOString();
     dbPatch.expires_at = nextIso;
-    syncPollExpiry = nextIso;
     auditAction = "room.lifecycle.extend";
   } else if (patch.expiresAt) {
     const parsed = new Date(patch.expiresAt);
@@ -794,7 +704,6 @@ export async function updateAdminRoom(
     }
     const nextIso = parsed.toISOString();
     dbPatch.expires_at = nextIso;
-    syncPollExpiry = nextIso;
     auditAction = "room.lifecycle.extend";
   }
 
@@ -836,22 +745,6 @@ export async function updateAdminRoom(
     .eq("id", groupId);
   if (updateErr) {
     throw new AppError("ADMIN_ROOM_UPDATE_FAILED", "Không thể cập nhật phòng.", 500);
-  }
-
-  if (syncPollExpiry || syncPollStatus) {
-    const { data: latestPoll } = await adminClient
-      .from("daily_polls")
-      .select("id")
-      .eq("group_id", groupId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (latestPoll?.id) {
-      const pollPatch: Record<string, unknown> = {};
-      if (syncPollExpiry) pollPatch.expires_at = syncPollExpiry;
-      if (syncPollStatus) pollPatch.status = syncPollStatus;
-      await adminClient.from("daily_polls").update(pollPatch).eq("id", latestPoll.id);
-    }
   }
 
   if (oldCoverToDelete) {
@@ -1009,7 +902,7 @@ export async function createAdminRoomInvite(
     group_id: groupId,
     token: crypto.randomBytes(16).toString("hex"),
     created_by: actor.userId,
-    expires_at: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+    expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
   });
 
   await recordAdminAuditLog(adminClient, {
@@ -1052,93 +945,127 @@ export async function revokeAdminRoomInvites(
   return getAdminRoomDetail(adminClient, groupId);
 }
 
-export async function deleteAdminPollNomination(
+export async function softDeleteAdminRoom(
   adminClient: AdminClient,
   actor: AdminSession,
   groupId: string,
-  nominationId: string,
   req?: Request,
-): Promise<AdminRoomDetailDto> {
-  if (!UUID_RE.test(groupId) || !UUID_RE.test(nominationId)) {
-    throw new AppError("INVALID_ID", "Mã phòng hoặc đề xuất không hợp lệ.", 400);
+): Promise<{ deletedRoomId: string; deletedName: string }> {
+  if (!UUID_RE.test(groupId)) {
+    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
   }
 
-  const { error } = await adminClient
-    .from("poll_nominations")
-    .delete()
-    .eq("id", nominationId)
-    .eq("group_id", groupId);
-  if (error) {
-    throw new AppError("NOMINATION_DELETE_FAILED", "Không thể xóa đề xuất địa điểm.", 500);
+  const { data: groupRow, error: findErr } = await adminClient
+    .from("groups")
+    .select("id, name, visibility, created_by, deleted_at")
+    .eq("id", groupId)
+    .maybeSingle();
+
+  if (findErr) {
+    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể truy vấn phòng cần xóa.", 500);
+  }
+  if (!groupRow) {
+    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần xóa.", 404);
   }
 
-  await recordAdminAuditLog(adminClient, {
-    actorUserId: actor.userId,
-    actorEmail: actor.email,
-    action: "room.nomination.delete",
-    targetType: "group",
-    targetId: groupId,
-    metadata: { nominationId },
-    req,
-  });
-
-  return getAdminRoomDetail(adminClient, groupId);
-}
-
-export async function updateAdminPollStatus(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupId: string,
-  pollId: string,
-  status: PollStatus,
-  req?: Request,
-): Promise<AdminRoomDetailDto> {
-  if (!UUID_RE.test(groupId) || !UUID_RE.test(pollId)) {
-    throw new AppError("INVALID_ID", "Mã phòng hoặc phiên bình chọn không hợp lệ.", 400);
+  const typedGroup = groupRow as {
+    id: string;
+    name: string;
+    visibility: string;
+    created_by: string;
+    deleted_at: string | null;
+  };
+  if (typedGroup.deleted_at) {
+    return { deletedRoomId: groupId, deletedName: typedGroup.name };
   }
 
-  const patch: Record<string, unknown> = { status };
-  if (status === "open") {
-    patch.winning_nomination_id = null;
-    patch.winning_place_id = null;
-    patch.finalized_mode = null;
-    patch.finalized_at = null;
-  } else if (status === "finalized") {
-    patch.finalized_at = new Date().toISOString();
-    patch.finalized_by = actor.userId;
-  }
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await adminClient
+    .from("groups")
+    .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
+    .eq("id", groupId)
+    .is("deleted_at", null);
 
-  const { error } = await adminClient
-    .from("daily_polls")
-    .update(patch)
-    .eq("id", pollId)
-    .eq("group_id", groupId);
-  if (error) {
-    throw new AppError("POLL_UPDATE_FAILED", "Không thể đổi trạng thái bình chọn.", 500);
+  if (updateErr) {
+    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể đưa phòng vào thùng rác.", 500);
   }
 
   await Promise.all([
-    invalidatePublicCaches({ lobby: true }),
+    invalidatePublicCaches({ lobby: true, feed: true }),
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: "room.poll.status",
+      action: "room.soft_delete",
       targetType: "group",
       targetId: groupId,
-      metadata: { pollId, status },
+      metadata: {
+        name: typedGroup.name,
+        visibility: typedGroup.visibility,
+        createdBy: typedGroup.created_by,
+      },
       req,
     }),
   ]);
 
+  return { deletedRoomId: groupId, deletedName: typedGroup.name };
+}
+
+export async function restoreAdminRoom(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  groupId: string,
+  req?: Request,
+): Promise<AdminRoomDetailDto> {
+  if (!UUID_RE.test(groupId)) {
+    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
+  }
+
+  const { data: groupRow, error: findErr } = await adminClient
+    .from("groups")
+    .select("id, name, deleted_at")
+    .eq("id", groupId)
+    .maybeSingle();
+
+  if (findErr || !groupRow) {
+    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần khôi phục.", 404);
+  }
+
+  const typedGroup = groupRow as { id: string; name: string; deleted_at: string | null };
+  if (typedGroup.deleted_at) {
+    const nowIso = new Date().toISOString();
+    const { error: updateErr } = await adminClient
+      .from("groups")
+      .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
+      .eq("id", groupId);
+
+    if (updateErr) {
+      throw new AppError("ADMIN_ROOM_RESTORE_FAILED", "Không thể khôi phục phòng.", 500);
+    }
+
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true, feed: true }),
+      recordAdminAuditLog(adminClient, {
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        action: "room.restore",
+        targetType: "group",
+        targetId: groupId,
+        metadata: { name: typedGroup.name },
+        req,
+      }),
+    ]);
+  }
+
   return getAdminRoomDetail(adminClient, groupId);
 }
 
-export async function deleteAdminRoom(
+export async function hardDeleteAdminRoom(
   adminClient: AdminClient,
   actor: AdminSession,
   groupId: string,
   req?: Request,
 ): Promise<{ deletedRoomId: string; deletedName: string; mediaCount: number }> {
+  assertSuperAdminForHardDelete(actor);
   if (!UUID_RE.test(groupId)) {
     throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
   }
@@ -1169,7 +1096,7 @@ export async function deleteAdminRoom(
 
   const { error: deleteErr } = await adminClient.from("groups").delete().eq("id", groupId);
   if (deleteErr) {
-    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa phòng này.", 500);
+    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa vĩnh viễn phòng này.", 500);
   }
 
   const keySet = new Set<string>();
@@ -1192,7 +1119,7 @@ export async function deleteAdminRoom(
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: "room.delete",
+      action: "room.hard_delete",
       targetType: "group",
       targetId: groupId,
       metadata: {
@@ -1212,13 +1139,105 @@ export async function deleteAdminRoom(
   };
 }
 
-export async function bulkDeleteAdminRooms(
+export async function bulkSoftDeleteAdminRooms(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  groupIds: string[],
+  req?: Request,
+  options?: { skipAudit?: boolean },
+): Promise<{ deletedCount: number }> {
+  const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error } = await adminClient
+    .from("groups")
+    .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
+    .in("id", uniqueIds)
+    .is("deleted_at", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_ROOM_BULK_DELETE_FAILED", "Không thể đưa hàng loạt phòng vào thùng rác.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((g) => g.id);
+  if (affectedIds.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    options?.skipAudit
+      ? Promise.resolve()
+      : recordAdminAuditLog(adminClient, {
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          action: "room.bulk_soft_delete",
+          targetType: "group",
+          targetId: null,
+          metadata: { deletedCount: affectedIds.length, groupIds: affectedIds },
+          req,
+        }),
+  ]);
+
+  return { deletedCount: affectedIds.length };
+}
+
+export async function bulkRestoreAdminRooms(
+  adminClient: AdminClient,
+  actor: AdminSession,
+  groupIds: string[],
+  req?: Request,
+): Promise<{ restoredCount: number }> {
+  const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
+  if (uniqueIds.length === 0) {
+    throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedRows, error } = await adminClient
+    .from("groups")
+    .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
+    .in("id", uniqueIds)
+    .not("deleted_at", "is", null)
+    .select("id");
+
+  if (error) {
+    throw new AppError("ADMIN_ROOM_BULK_RESTORE_FAILED", "Không thể khôi phục hàng loạt phòng.", 500);
+  }
+
+  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((g) => g.id);
+  if (affectedIds.length === 0) {
+    return { restoredCount: 0 };
+  }
+
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: true }),
+    recordAdminAuditLog(adminClient, {
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      action: "room.bulk_restore",
+      targetType: "group",
+      targetId: null,
+      metadata: { restoredCount: affectedIds.length, groupIds: affectedIds },
+      req,
+    }),
+  ]);
+
+  return { restoredCount: affectedIds.length };
+}
+
+export async function bulkHardDeleteAdminRooms(
   adminClient: AdminClient,
   actor: AdminSession,
   groupIds: string[],
   req?: Request,
   options?: { skipAudit?: boolean },
 ): Promise<{ deletedCount: number; mediaCount: number }> {
+  assertSuperAdminForHardDelete(actor);
   const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
   if (uniqueIds.length === 0) {
     throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
@@ -1247,7 +1266,7 @@ export async function bulkDeleteAdminRooms(
   const foundIds = foundGroups.map((g) => g.id);
   const { error } = await adminClient.from("groups").delete().in("id", foundIds);
   if (error) {
-    throw new AppError("ADMIN_ROOM_BULK_DELETE_FAILED", "Không thể xóa hàng loạt phòng.", 500);
+    throw new AppError("ADMIN_ROOM_BULK_DELETE_FAILED", "Không thể xóa vĩnh viễn hàng loạt phòng.", 500);
   }
 
   const keySet = new Set<string>();
@@ -1274,7 +1293,7 @@ export async function bulkDeleteAdminRooms(
       : recordAdminAuditLog(adminClient, {
           actorUserId: actor.userId,
           actorEmail: actor.email,
-          action: "room.bulk_delete",
+          action: "room.bulk_hard_delete",
           targetType: "group",
           targetId: null,
           metadata: {
@@ -1289,35 +1308,37 @@ export async function bulkDeleteAdminRooms(
   return { deletedCount: foundIds.length, mediaCount: keySet.size };
 }
 
-export async function purgeExpiredAdminRooms(
+export async function purgeTrashedAdminRooms(
   adminClient: AdminClient,
   actor: AdminSession,
   olderThanDays: number,
   req?: Request,
 ): Promise<{ deletedCount: number; mediaCount: number }> {
-  const safeDays = Math.max(1, Math.min(365, Math.floor(olderThanDays)));
+  assertSuperAdminForHardDelete(actor);
+  const safeDays = Math.max(0, Math.min(365, Math.floor(olderThanDays)));
   const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
 
-  const { data: expiredGroups, error } = await adminClient
+  const { data: trashedGroups, error } = await adminClient
     .from("groups")
     .select("id")
-    .lte("expires_at", cutoffIso)
+    .not("deleted_at", "is", null)
+    .lte("deleted_at", cutoffIso)
     .limit(100);
 
   if (error) {
-    throw new AppError("ADMIN_PURGE_FAILED", "Không thể tìm các phòng hết hạn để dọn.", 500);
+    throw new AppError("ADMIN_PURGE_TRASH_FAILED", "Không thể tìm phòng trong thùng rác để dọn.", 500);
   }
 
-  const ids = ((expiredGroups ?? []) as Array<{ id: string }>).map((g) => g.id);
+  const ids = ((trashedGroups ?? []) as Array<{ id: string }>).map((g) => g.id);
   if (ids.length === 0) {
     return { deletedCount: 0, mediaCount: 0 };
   }
 
-  const res = await bulkDeleteAdminRooms(adminClient, actor, ids, req, { skipAudit: true });
+  const res = await bulkHardDeleteAdminRooms(adminClient, actor, ids, req, { skipAudit: true });
   await recordAdminAuditLog(adminClient, {
     actorUserId: actor.userId,
     actorEmail: actor.email,
-    action: "room.purge_expired",
+    action: "room.purge_trash",
     targetType: "group",
     targetId: null,
     metadata: {

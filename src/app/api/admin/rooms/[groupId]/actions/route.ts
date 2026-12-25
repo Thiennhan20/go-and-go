@@ -2,11 +2,10 @@ import { z } from "zod";
 import { handleApiError } from "@/lib/data";
 import {
   createAdminRoomInvite,
-  deleteAdminPollNomination,
   removeAdminRoomMember,
+  restoreAdminRoom,
   revokeAdminRoomInvites,
   transferAdminRoomOwner,
-  updateAdminPollStatus,
 } from "@/lib/data/admin";
 import { requireAdminApi } from "@/lib/security/admin-auth";
 import { noStoreJson } from "@/lib/security/http";
@@ -27,13 +26,7 @@ const roomActionSchema = z.discriminatedUnion("action", [
     action: z.literal("revoke_invites"),
   }),
   z.object({
-    action: z.literal("delete_nomination"),
-    nominationId: z.string().uuid(),
-  }),
-  z.object({
-    action: z.literal("update_poll_status"),
-    pollId: z.string().uuid(),
-    status: z.enum(["open", "finalized", "expired"]),
+    action: z.literal("restore_room"),
   }),
 ]);
 
@@ -64,24 +57,8 @@ export async function POST(
       case "revoke_invites":
         detail = await revokeAdminRoomInvites(admin.adminClient, admin, groupId, req);
         break;
-      case "delete_nomination":
-        detail = await deleteAdminPollNomination(
-          admin.adminClient,
-          admin,
-          groupId,
-          body.nominationId,
-          req,
-        );
-        break;
-      case "update_poll_status":
-        detail = await updateAdminPollStatus(
-          admin.adminClient,
-          admin,
-          groupId,
-          body.pollId,
-          body.status,
-          req,
-        );
+      case "restore_room":
+        detail = await restoreAdminRoom(admin.adminClient, admin, groupId, req);
         break;
     }
 
@@ -90,4 +67,3 @@ export async function POST(
     return handleApiError(err);
   }
 }
-

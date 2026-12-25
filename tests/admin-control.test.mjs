@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  ADMIN_ACTION_LABELS,
   buildAuditLogsCsv,
+  canHardDeleteAdminResource,
   escapeCsvCell,
 } from "../src/lib/admin/action-labels.ts";
 import {
@@ -104,6 +106,34 @@ describe("admin/audit CSV export", () => {
     assert.equal(csv.startsWith("\uFEFF"), true);
     assert.match(csv, /Xóa phòng/);
     assert.match(csv, /grp-1/);
+  });
+});
+
+describe("admin/soft-delete RBAC & labels", () => {
+  it("allows only super_admin to permanently delete resources", () => {
+    assert.equal(canHardDeleteAdminResource("super_admin"), true);
+    assert.equal(canHardDeleteAdminResource("admin"), false);
+  });
+
+  it("includes labels for soft delete, restore, hard delete, and purge trash actions", () => {
+    for (const action of [
+      "room.soft_delete",
+      "room.restore",
+      "room.hard_delete",
+      "room.purge_trash",
+      "photo.soft_delete",
+      "photo.restore",
+      "photo.hard_delete",
+      "comment.soft_delete",
+      "comment.restore",
+      "comment.hard_delete",
+      "user.soft_delete",
+      "user.restore",
+      "user.hard_delete",
+    ]) {
+      assert.equal(typeof ADMIN_ACTION_LABELS[action], "string");
+      assert.ok(ADMIN_ACTION_LABELS[action].length > 0);
+    }
   });
 });
 

@@ -12,7 +12,6 @@ import {
   encodeTimeIdCursor,
 } from "../../domain/pagination";
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
-import { isRoomExpired } from "../../domain/room-expiry";
 import type { LunchPhoto, PaginatedResult, RoomComment } from "../../domain/types";
 import { invalidatePublicCaches } from "../../redis/app-cache";
 import {
@@ -131,7 +130,6 @@ export async function signR2Photos(
       return {
         id: r.id,
         groupId: r.group_id,
-        pollId: r.poll_id,
         uploadedBy: r.uploaded_by,
         uploadedByName: meta?.name || "Thành viên",
         uploadedByAvatarUrl: meta?.avatarUrl ?? null,
@@ -169,7 +167,8 @@ export async function listRoomPhotosPage(
   let query = supabase
     .from("lunch_photos")
     .select("*, photo_likes(user_id)")
-    .eq("group_id", groupId);
+    .eq("group_id", groupId)
+    .is("deleted_at", null);
   if (cursor) {
     query = query.or(buildKeysetCursorFilter(cursor));
   }
@@ -224,30 +223,19 @@ function normalizePhotoMetadata(input: {
   return { caption, locationLabel };
 }
 
-async function assertPollAcceptsPhotos(
+async function assertGroupAcceptsPhotos(
   supabase: SupabaseServerClient,
   groupId: string,
-  pollId: string,
 ) {
-  const { data: pollData } = await supabase
-    .from("daily_polls")
-    .select("id, status, expires_at")
-    .eq("id", pollId)
-    .eq("group_id", groupId)
+  const { data: groupData } = await supabase
+    .from("groups")
+    .select("id")
+    .eq("id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
-  if (!pollData) {
-    throw new AppError("POLL_NOT_FOUND", "Không tìm thấy phiên hoạt động này.", 404);
-  }
-  if (
-    pollData.status === "expired" ||
-    (pollData.expires_at && isRoomExpired(pollData.expires_at))
-  ) {
-    throw new AppError(
-      "PHOTO_NOT_ALLOWED",
-      "Phòng đã hết hạn 24 giờ nên không thể đăng thêm ảnh.",
-      409,
-    );
+  if (!groupData) {
+    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
 }
 
@@ -287,7 +275,6 @@ async function insertLunchPhotoWithThumbFallback(
 export async function createDirectPhotoUploadTicket(
   ctx: SupabaseRepoContext,
   groupId: string,
-  pollId: string,
   input: CreatePhotoUploadTicketInput,
 ): Promise<DirectPhotoUploadTicket> {
   const { supabase } = await ctx.requireMemberRole(groupId);
@@ -302,11 +289,11 @@ export async function createDirectPhotoUploadTicket(
     throw new AppError("INVALID_IMAGE", "Ảnh thu nhỏ vượt quá giới hạn 1 MB.", 400);
   }
 
-  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+  await assertGroupAcceptsPhotos(supabase, groupId);
 
   const photoId = crypto.randomUUID();
-  const objectKey = buildPostPhotoObjectKey(groupId, pollId, photoId);
-  const thumbKey = hasThumb ? buildPostThumbObjectKey(groupId, pollId, photoId) : null;
+  const objectKey = buildPostPhotoObjectKey(groupId, photoId);
+  const thumbKey = hasThumb ? buildPostThumbObjectKey(groupId, photoId) : null;
   const expiresIn = 120;
 
   const [uploadUrl, thumbUploadUrl] = await Promise.all([
@@ -327,7 +314,6 @@ export async function createDirectPhotoUploadTicket(
 export async function commitDirectLunchPhoto(
   ctx: SupabaseRepoContext,
   groupId: string,
-  pollId: string,
   input: CommitDirectPhotoInput,
 ): Promise<LunchPhoto> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
@@ -336,19 +322,19 @@ export async function commitDirectLunchPhoto(
   if (!UUID_RE.test(input.photoId)) {
     throw new AppError("INVALID_PHOTO_ID", "Mã ảnh tải lên không hợp lệ.", 400);
   }
-  const expectedKey = buildPostPhotoObjectKey(groupId, pollId, input.photoId);
+  const expectedKey = buildPostPhotoObjectKey(groupId, input.photoId);
   if (input.objectKey !== expectedKey) {
     throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn lưu trữ ảnh không khớp.", 400);
   }
 
   const expectedThumbKey = input.thumbKey
-    ? buildPostThumbObjectKey(groupId, pollId, input.photoId)
+    ? buildPostThumbObjectKey(groupId, input.photoId)
     : null;
   if (input.thumbKey && input.thumbKey !== expectedThumbKey) {
     throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn ảnh thu nhỏ không khớp.", 400);
   }
 
-  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+  await assertGroupAcceptsPhotos(supabase, groupId);
 
   const [headFull, headThumb] = await Promise.all([
     headObjectFromR2(expectedKey),
@@ -389,7 +375,7 @@ export async function commitDirectLunchPhoto(
     {
       id: input.photoId,
       group_id: groupId,
-      poll_id: pollId,
+      poll_id: null,
       uploaded_by: userId,
       storage_path: expectedKey,
       caption,
@@ -427,13 +413,12 @@ export async function commitDirectLunchPhoto(
 export async function uploadLunchPhoto(
   ctx: SupabaseRepoContext,
   groupId: string,
-  pollId: string,
   input: UploadPhotoInput,
 ): Promise<LunchPhoto> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
   const { caption, locationLabel } = normalizePhotoMetadata(input);
 
-  await assertPollAcceptsPhotos(supabase, groupId, pollId);
+  await assertGroupAcceptsPhotos(supabase, groupId);
 
   const [sanitized, sanitizedThumb] = await Promise.all([
     sanitizeAndCompressImage(input.fileBuffer),
@@ -443,8 +428,8 @@ export async function uploadLunchPhoto(
   ]);
 
   const photoId = crypto.randomUUID();
-  const objectKey = buildPostPhotoObjectKey(groupId, pollId, photoId);
-  const thumbKey = sanitizedThumb ? buildPostThumbObjectKey(groupId, pollId, photoId) : null;
+  const objectKey = buildPostPhotoObjectKey(groupId, photoId);
+  const thumbKey = sanitizedThumb ? buildPostThumbObjectKey(groupId, photoId) : null;
 
   await Promise.all([
     uploadBufferToR2(objectKey, sanitized.buffer, sanitized.mimeType),
@@ -458,7 +443,7 @@ export async function uploadLunchPhoto(
     {
       id: photoId,
       group_id: groupId,
-      poll_id: pollId,
+      poll_id: null,
       uploaded_by: userId,
       storage_path: objectKey,
       caption,
@@ -504,6 +489,7 @@ export async function refreshPhotoSignedUrl(
     .select("storage_path")
     .eq("id", photoId)
     .eq("group_id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
   if (!row) {
@@ -522,33 +508,36 @@ export async function deleteLunchPhoto(
   groupId: string,
   photoId: string,
 ): Promise<void> {
-  const { supabase } = await ctx.requireMemberRole(groupId);
+  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
   const { data: row } = await supabase
     .from("lunch_photos")
-    .select("*")
+    .select("id, uploaded_by")
     .eq("id", photoId)
     .eq("group_id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
   if (!row) {
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này.", 404);
   }
 
-  const photoRow = row as DbPhotoRow;
-  const { error } = await supabase
+  if (role !== "owner" && row.uploaded_by !== userId) {
+    throw new AppError("FORBIDDEN", "Bạn không có quyền xóa ảnh này.", 403);
+  }
+
+  const admin = ctx.getAdminClient();
+  const { error } = await admin
     .from("lunch_photos")
-    .delete()
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: userId,
+    })
     .eq("id", photoId)
-    .eq("group_id", groupId);
+    .eq("group_id", groupId)
+    .is("deleted_at", null);
   if (error) throw mapRpcError(error);
 
-  await Promise.all([
-    deleteObjectFromR2(photoRow.storage_path).catch(() => {}),
-    photoRow.thumbnail_storage_path
-      ? deleteObjectFromR2(photoRow.thumbnail_storage_path).catch(() => {})
-      : Promise.resolve(),
-    invalidatePublicCaches({ lobby: true, feed: true }),
-  ]);
+  await invalidatePublicCaches({ lobby: true, feed: true });
 }
 
 export async function togglePhotoLike(
@@ -560,15 +549,13 @@ export async function togglePhotoLike(
 
   const { data: groupData } = await supabase
     .from("groups")
-    .select("expires_at")
+    .select("id")
     .eq("id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
   if (!groupData) {
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
-  }
-  if (groupData.expires_at && isRoomExpired(groupData.expires_at)) {
-    throw new AppError("POLL_EXPIRED", "Phòng đã hết hạn 24 giờ nên chỉ được phép xem.", 409);
   }
 
   const { data: photoRow } = await supabase
@@ -576,6 +563,7 @@ export async function togglePhotoLike(
     .select("id")
     .eq("id", photoId)
     .eq("group_id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
   if (!photoRow) {
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này trong phòng.", 404);
@@ -646,7 +634,11 @@ export async function listRoomCommentsPage(
   const limit = clampPageLimit(options.limit, 20, 50);
   const before = decodeTimeIdCursor(options.before);
 
-  let query = supabase.from("room_comments").select("*").eq("group_id", groupId);
+  let query = supabase
+    .from("room_comments")
+    .select("*")
+    .eq("group_id", groupId)
+    .is("deleted_at", null);
   if (before) {
     query = query.or(buildKeysetCursorFilter(before));
   }
@@ -691,15 +683,13 @@ export async function addRoomComment(
 
   const { data: groupData } = await supabase
     .from("groups")
-    .select("expires_at")
+    .select("id")
     .eq("id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
   if (!groupData) {
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
-  }
-  if (groupData.expires_at && isRoomExpired(groupData.expires_at)) {
-    throw new AppError("POLL_EXPIRED", "Phòng đã hết hạn 24 giờ nên chỉ được phép xem.", 409);
   }
 
   const { data, error } = await supabase
@@ -737,23 +727,33 @@ export async function deleteRoomComment(
   groupId: string,
   commentId: string,
 ): Promise<void> {
-  const { supabase } = await ctx.requireMemberRole(groupId);
+  const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
   const { data: row } = await supabase
     .from("room_comments")
-    .select("id")
+    .select("id, user_id")
     .eq("id", commentId)
     .eq("group_id", groupId)
+    .is("deleted_at", null)
     .maybeSingle();
 
   if (!row) {
     throw new AppError("COMMENT_NOT_FOUND", "Không tìm thấy bình luận này.", 404);
   }
 
-  const { error } = await supabase
+  if (role !== "owner" && row.user_id !== userId) {
+    throw new AppError("FORBIDDEN", "Bạn không có quyền xóa bình luận này.", 403);
+  }
+
+  const admin = ctx.getAdminClient();
+  const { error } = await admin
     .from("room_comments")
-    .delete()
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: userId,
+    })
     .eq("id", commentId)
-    .eq("group_id", groupId);
+    .eq("group_id", groupId)
+    .is("deleted_at", null);
   if (error) throw mapRpcError(error);
   await invalidatePublicCaches({ lobby: true });
 }

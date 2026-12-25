@@ -19,7 +19,7 @@ export async function GET(req: Request) {
 
     const statusParam = searchParams.get("status");
     const status =
-      statusParam === "active" || statusParam === "expired"
+      statusParam === "active" || statusParam === "expired" || statusParam === "deleted"
         ? statusParam
         : "all";
 
