@@ -159,6 +159,7 @@ export interface DataRepository {
     groupId: string,
     input: CreatePhotoUploadTicketInput,
   ): Promise<DirectPhotoUploadTicket>;
+  abortDirectPhotoUploadTicket(groupId: string, photoId: string): Promise<void>;
   commitDirectLunchPhoto(
     groupId: string,
     input: CommitDirectPhotoInput,

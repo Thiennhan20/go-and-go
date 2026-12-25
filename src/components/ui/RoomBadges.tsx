@@ -1,6 +1,7 @@
 "use client";
 
 import { Clock, Globe, Lock } from "lucide-react";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
 import { formatRemaining24h } from "@/lib/domain/room-expiry";
 import type { RoomVisibility } from "@/lib/domain/types";
 
@@ -22,7 +23,8 @@ export function RoomBadges({
   className = "",
 }: RoomBadgesProps) {
   const isPrivate = visibility === "private";
-  const remaining = expiresAt ? formatRemaining24h(expiresAt) : null;
+  const nowMs = useMinuteClock();
+  const remaining = expiresAt && nowMs !== null ? formatRemaining24h(expiresAt, new Date(nowMs)) : null;
   const remainingLabel = remaining
     ? remaining.expired && expiredLabel
       ? expiredLabel
@@ -42,6 +44,7 @@ export function RoomBadges({
         </span>
         {showRemaining && remaining && (
           <span
+            suppressHydrationWarning
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 tabular-nums backdrop-blur-xs ${
               remaining.expired ? "bg-black/55 text-white/85" : "bg-black/65 text-white"
             }`}
@@ -72,6 +75,7 @@ export function RoomBadges({
       </span>
       {showRemaining && remaining && (
         <span
+          suppressHydrationWarning
           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
             remaining.expired
               ? "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"

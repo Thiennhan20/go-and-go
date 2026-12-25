@@ -7,15 +7,19 @@ export const dynamic = "force-dynamic";
 
 async function FeedDataLoader() {
   const repo = getPageRepository();
-  const page = await repo
-    .listPublicPhotoFeedPage({ limit: 12 })
-    .catch(() => ({ items: [], nextCursor: null, hasMore: false }));
+  let initialError: string | null = null;
+  const page = await repo.listPublicPhotoFeedPage({ limit: 12 }).catch((err) => {
+    console.error("[FEED_SSR_ERROR]", err);
+    initialError = "Không thể tải bảng ảnh vui chơi lúc này. Vui lòng thử lại.";
+    return { items: [], nextCursor: null, hasMore: false };
+  });
 
   return (
     <FeedClient
       initialItems={page.items}
       initialNextCursor={page.nextCursor}
       initialHasMore={page.hasMore}
+      initialError={initialError}
     />
   );
 }
@@ -36,4 +40,3 @@ export default function PublicFeedPage() {
     </div>
   );
 }
-

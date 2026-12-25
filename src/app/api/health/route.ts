@@ -1,6 +1,6 @@
 import { SupabaseRepoContext } from "@/lib/data/supabase/context";
 import { warmLobbyPage1CacheIfStale } from "@/lib/data/supabase/rooms";
-import { isSupabaseConfigured } from "@/lib/env";
+import { isR2Configured, isSupabaseConfigured } from "@/lib/env";
 import { getRedisClient } from "@/lib/redis/client";
 import { noStoreJson } from "@/lib/security/http";
 import { runInBackground } from "@/lib/server/background";
@@ -17,7 +17,7 @@ export async function GET() {
       try {
         const { error } = await repoCtx.callViewerRpc(
           "rpc_list_lobby_groups",
-          { p_show_expired: true, p_limit: 1 },
+          { p_show_expired: false, p_limit: 1 },
           null,
         );
         return error ? "error" : "ok";
@@ -37,24 +37,30 @@ export async function GET() {
     })(),
   ]);
 
+  const storageStatus: DependencyStatus = isR2Configured() ? "ok" : "unconfigured";
+
   if (supabaseStatus === "ok" && redisStatus === "ok") {
     runInBackground(() => warmLobbyPage1CacheIfStale(repoCtx));
   }
 
-  const healthy = supabaseStatus !== "error";
+  const unhealthy = supabaseStatus === "error" || supabaseStatus === "unconfigured";
+  const degraded =
+    !unhealthy && (redisStatus === "degraded" || storageStatus === "unconfigured");
+
   return noStoreJson(
     {
-      ok: healthy,
-      status: healthy ? "ok" : "unhealthy",
+      ok: !unhealthy,
+      status: unhealthy ? "unhealthy" : degraded ? "degraded" : "ok",
       checks: {
         app: "ok",
         database: supabaseStatus,
         cache: redisStatus,
+        storage: storageStatus,
       },
       latencyMs: Math.max(0, Date.now() - startedAt),
       timestamp: new Date().toISOString(),
     },
-    { status: healthy ? 200 : 503 },
+    { status: unhealthy ? 503 : 200 },
   );
 }
 

@@ -10,8 +10,14 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { AuthModal, AuthProfileContext } from "@/components/auth/AuthModal";
+import dynamic from "next/dynamic";
+import { AuthProfileContext } from "@/components/auth/AuthProfileContext";
 import { ThemeControls } from "@/components/theme/ThemeControls";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
 import type { GroupSwitcherItem, Profile } from "@/lib/domain/types";
 import { AccountMenu } from "./AccountMenu";
 import { NavigationIcon } from "./NavigationIcon";
@@ -254,14 +260,16 @@ export function AppShell({
         </div>
       </nav>
 
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={(p) => {
-          setProfile(p);
-          router.refresh();
-        }}
-      />
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={(p) => {
+            setProfile(p);
+            router.refresh();
+          }}
+        />
+      )}
     </div>
   );
 }

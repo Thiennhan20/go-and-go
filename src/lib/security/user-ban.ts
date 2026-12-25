@@ -101,7 +101,10 @@ export async function getUserBanState(userId: string | null | undefined): Promis
     }
 
     if (res.error) {
-      // Nếu chưa chạy migration 0017 thì bỏ qua kiểm tra để không chặn app
+      // Nếu chưa chạy migration 0017 thì bỏ qua kiểm tra để không chặn app, nhưng luôn log rõ lỗi
+      if (res.error.code !== "42703") {
+        console.error("[USER_BAN_CHECK_DB_ERROR]", { userId, code: res.error.code, message: res.error.message });
+      }
       return UNBANNED;
     }
 
@@ -118,7 +121,11 @@ export async function getUserBanState(userId: string | null | undefined): Promis
       setCachedUserBanState(userId, { bannedUntil, reason, deletedAt }),
     );
     return evaluateBanState(bannedUntil, reason, deletedAt);
-  } catch {
+  } catch (err) {
+    console.error("[USER_BAN_CHECK_EXCEPTION]", {
+      userId,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return UNBANNED;
   }
 }

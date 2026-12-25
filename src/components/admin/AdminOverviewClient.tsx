@@ -50,7 +50,7 @@ export function AdminOverviewClient({ initialStats }: { initialStats: AdminDashb
     setRefreshing(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/overview", { cache: "no-store" });
+      const res = await fetch("/api/admin/overview?refresh=1", { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as {
         stats?: AdminDashboardStats;
         error?: { message?: string };
@@ -381,14 +381,32 @@ export function AdminOverviewClient({ initialStats }: { initialStats: AdminDashb
                 <HardDrive className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Cloudflare R2
               </dt>
-              <dd
-                className={`font-semibold ${
-                  stats.health.storage === "ok"
-                    ? "text-[var(--status-finalized)]"
-                    : "text-[var(--status-warning)]"
-                }`}
-              >
-                {stats.health.storage === "ok" ? "Đã kết nối" : "Chưa cấu hình"}
+              <dd className="text-right text-xs font-semibold">
+                <span
+                  className={
+                    stats.health.storage === "ok"
+                      ? "text-[var(--status-finalized)]"
+                      : "text-[var(--status-warning)]"
+                  }
+                >
+                  {stats.health.storage === "ok" ? "Đã kết nối" : "Chưa cấu hình"}
+                </span>
+                {stats.health.r2CleanupQueue &&
+                  (stats.health.r2CleanupQueue.queued > 0 ||
+                    stats.health.r2CleanupQueue.failed > 0) && (
+                    <span
+                      className={`block font-normal ${
+                        stats.health.r2CleanupQueue.failed > 0
+                          ? "text-[var(--status-danger)]"
+                          : "text-[var(--ink-muted)]"
+                      }`}
+                    >
+                      Hàng đợi xóa: {stats.health.r2CleanupQueue.queued} chờ
+                      {stats.health.r2CleanupQueue.failed > 0
+                        ? ` · ${stats.health.r2CleanupQueue.failed} lỗi`
+                        : ""}
+                    </span>
+                  )}
               </dd>
             </div>
 

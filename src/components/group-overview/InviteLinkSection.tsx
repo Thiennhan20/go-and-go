@@ -1,8 +1,13 @@
 "use client";
 
 import { Ban, Check, Copy, Link2, Loader2, QrCode, RefreshCw, Share2 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useState } from "react";
-import { QrCodeModal } from "@/components/ui/QrCodeModal";
+
+const QrCodeModal = dynamic(
+  () => import("@/components/ui/QrCodeModal").then((m) => m.QrCodeModal),
+  { ssr: false },
+);
 
 interface InviteLinkSectionProps {
   inviteUrl: string | null;

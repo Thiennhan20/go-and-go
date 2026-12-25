@@ -3,11 +3,9 @@
 import { ClipboardList, Download, Loader2, Search } from "lucide-react";
 import { useState } from "react";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
-import {
-  ACTIVE_ADMIN_ACTION_LABELS,
-  ADMIN_TARGET_TYPE_LABELS,
-  getAdminActionLabel,
-} from "@/lib/admin/action-labels";
+import { ACTIVE_ADMIN_ACTION_LABELS, ADMIN_TARGET_TYPE_LABELS, getAdminActionLabel } from "@/lib/admin/action-labels";
+import { mergeUniqueById } from "@/lib/client/pagination";
+import { useAbortableRequest } from "@/lib/client/use-abortable-request";
 import type { AdminAuditLogItem } from "@/lib/data/admin";
 import type { PaginatedResult } from "@/lib/domain/types";
 
@@ -73,6 +71,8 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
     return sp;
   }
 
+  const auditReq = useAbortableRequest();
+
   async function fetchAuditLogs(opts: {
     action: string;
     targetType: string;
@@ -82,28 +82,39 @@ export function AdminAuditClient({ initialPage }: AdminAuditClientProps) {
     cursor?: string | null;
     append?: boolean;
   }) {
+    const reqState = auditReq.begin();
     if (opts.append) setLoadingMore(true);
     else setLoadingFilter(true);
     setError(null);
     try {
       const sp = buildFilterParams(opts);
-      const res = await fetch(`/api/admin/audit?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/audit?${sp.toString()}`, {
+        cache: "no-store",
+        signal: reqState.signal,
+      });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminAuditLogItem>
       > & { error?: { message?: string } };
+      if (!reqState.isLatest()) return;
       if (!res.ok) {
         setError(data.error?.message || "Không thể tải thêm nhật ký.");
         return;
       }
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setItems((prev) => (opts.append ? [...prev, ...incoming] : incoming));
+      setItems((prev) =>
+        opts.append ? mergeUniqueById(prev, incoming, (l) => l.id) : incoming,
+      );
       setNextCursor(data.nextCursor ?? null);
       setHasMore(Boolean(data.hasMore));
-    } catch {
-      setError("Mất kết nối khi tải nhật ký.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqState.isLatest()) setError("Mất kết nối khi tải nhật ký.");
     } finally {
-      setLoadingFilter(false);
-      setLoadingMore(false);
+      reqState.finish();
+      if (reqState.isLatest()) {
+        setLoadingFilter(false);
+        setLoadingMore(false);
+      }
     }
   }
 

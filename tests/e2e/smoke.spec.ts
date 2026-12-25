@@ -7,7 +7,7 @@ test.describe("Smoke checks", () => {
 
     const res = await page.goto("/");
     expect(res?.status()).toBe(200);
-    await expect(page.getByText("Đi Đâu Đây").first()).toBeVisible();
+    await expect(page.getByText("Đi Đâu Đây", { exact: true }).first()).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -34,8 +34,14 @@ test.describe("Smoke checks", () => {
     expect([200, 503]).toContain(res.status());
     const cacheControl = res.headers()["cache-control"] ?? "";
     expect(cacheControl).toContain("no-store");
-    const json = (await res.json()) as { status?: string };
-    expect(typeof json.status).toBe("string");
+    const json = (await res.json()) as {
+      status?: string;
+      checks?: { storage?: string };
+    };
+    expect(["ok", "degraded", "unhealthy"]).toContain(json.status);
+    if (json.checks?.storage !== undefined) {
+      expect(["ok", "unconfigured"]).toContain(json.checks.storage);
+    }
   });
 
   test("robots.txt and sitemap.xml are served cleanly", async ({ request }) => {

@@ -4,8 +4,14 @@ import { Camera, Compass, FolderHeart } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AuthModal, AuthProfileContext } from "@/components/auth/AuthModal";
+import dynamic from "next/dynamic";
+import { AuthProfileContext } from "@/components/auth/AuthProfileContext";
 import { ThemeControls } from "@/components/theme/ThemeControls";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
 import { BrandMark } from "@/components/ui/BrandMark";
 import type { Profile } from "@/lib/domain/types";
 import { AccountMenu } from "./AccountMenu";
@@ -174,15 +180,17 @@ export function MainShell({
             </div>
           </nav>
 
-          <AuthModal
-            open={authOpen}
-            title="Đăng nhập tài khoản"
-            onClose={() => setAuthOpen(false)}
-            onSuccess={(loggedInProfile) => {
-              updateProfile(loggedInProfile);
-              router.refresh();
-            }}
-          />
+          {authOpen && (
+            <AuthModal
+              open={authOpen}
+              title="Đăng nhập tài khoản"
+              onClose={() => setAuthOpen(false)}
+              onSuccess={(loggedInProfile) => {
+                updateProfile(loggedInProfile);
+                router.refresh();
+              }}
+            />
+          )}
         </div>
       </AuthProfileContext.Provider>
     </MainProfileContext.Provider>

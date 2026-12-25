@@ -43,3 +43,34 @@ export async function POST(
   }
 }
 
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ groupId: string }> },
+) {
+  try {
+    const { groupId } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const photoId = z.string().uuid().parse(searchParams.get("photoId") ?? "");
+
+    const ip = getClientIp(req);
+    const limit = await checkSlidingRateLimit(`photo:presign:abort:${ip}:${groupId}`, 60, 5 * 60_000);
+    if (!limit.allowed) {
+      return noStoreJson(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: `Bạn gửi yêu cầu quá nhanh. Vui lòng đợi ${limit.retryAfterSeconds} giây rồi thử lại.`,
+          },
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+      );
+    }
+
+    const repo = getRepository();
+    await repo.abortDirectPhotoUploadTicket(groupId, photoId);
+    return noStoreJson({ ok: true });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+

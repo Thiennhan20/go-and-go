@@ -1,6 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSiteUrl } from "@/lib/env";
+import { getAdminUserIds, getSiteUrl } from "@/lib/env";
 import { hardenAuthCookieOptions, SUPABASE_AUTH_COOKIE_RE } from "@/lib/supabase/cookies";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -134,6 +134,23 @@ function readSupabaseCookieValue(request: NextRequest): string | null {
   return null;
 }
 
+function extractJwtSubFromCookie(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const decoded = raw.startsWith("base64-")
+      ? decodeBase64UrlToUtf8(raw.slice("base64-".length))
+      : raw;
+    const session = JSON.parse(decoded) as { access_token?: string };
+    if (!session.access_token) return null;
+    const parts = session.access_token.split(".");
+    if (parts.length !== 3 || !parts[1]) return null;
+    const payload = JSON.parse(decodeBase64UrlToUtf8(parts[1])) as { sub?: unknown };
+    return typeof payload.sub === "string" && payload.sub.trim() ? payload.sub.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Chỉ cần chạy supabase.auth.getUser() ở middleware cho page request khi có cookie phiên
  * và access_token sắp hết hạn/không đọc được exp (cần làm mới cookie trước khi RSC chạy).
@@ -186,6 +203,21 @@ export async function middleware(request: NextRequest) {
         { status: 403 },
       );
       return applySecurityHeaders(forbidden, pathname, request);
+    }
+  }
+
+  // Fast-path stealth 404 trước khi Next.js streaming SSR flush HTTP 200.
+  // Không bao giờ cấp quyền admin ở middleware; AdminLayout vẫn xác minh Dual-Key đầy đủ.
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    const rawCookie = readSupabaseCookieValue(request);
+    const allowlist = getAdminUserIds();
+    const sub = extractJwtSubFromCookie(rawCookie);
+    if (!rawCookie || allowlist.size === 0 || (sub !== null && !allowlist.has(sub.toLowerCase()))) {
+      const stealthNotFound = NextResponse.rewrite(
+        new URL("/__admin_stealth_404__", request.url),
+        { status: 404 },
+      );
+      return applySecurityHeaders(stealthNotFound, pathname, request);
     }
   }
 

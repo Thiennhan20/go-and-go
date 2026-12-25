@@ -23,7 +23,6 @@ import {
   invalidateActiveSeasonalCache,
   setCachedActiveSeasonal,
 } from "@/lib/redis/app-cache";
-import { redisAcquireLock, redisDeleteKeys } from "@/lib/redis/client";
 import {
   type ActiveSeasonalPayload,
   computeSeasonalCacheTtlSeconds,
@@ -31,26 +30,39 @@ import {
   sanitizeSeasonalConfig,
   type SeasonalEffectConfig,
   selectActiveEvent,
-  selectEventsNeedingPreparation,
 } from "@/lib/seasonal/schema";
+import {
+  classifySeasonalCronOutcome,
+  runScheduledSeasonalPreparationWithDeps,
+  type SeasonalCronCleanupSummary,
+  type SeasonalCronOutcome,
+  type SeasonalCronRunResult,
+} from "./seasonal-cron";
+
+export {
+  classifySeasonalCronOutcome,
+  type SeasonalCronCleanupSummary,
+  type SeasonalCronOutcome,
+  type SeasonalCronRunResult,
+};
 import { type AdminSession, recordAdminAuditLog } from "@/lib/security/admin-auth";
 import { runInBackground } from "@/lib/server/background";
 import {
   buildSeasonalBannerObjectKey,
   createPresignedR2Url,
-  deleteObjectsFromR2InBatches,
   uploadBufferToR2,
 } from "@/lib/storage/r2";
+import {
+  collectPaginatedQuery,
+  enqueueR2CleanupKeys,
+  processR2CleanupQueue,
+} from "@/lib/storage/r2-cleanup-queue";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BANNER_URL_TTL_SECONDS = 3600;
-const CRON_PREP_LOCK_KEY = "lock:seasonal:cron-prepare:v1";
-const CRON_PREP_LOCK_TTL_SECONDS = 120;
-const MAX_PREP_RETRIES = 3;
-const MAX_EVENTS_PER_CRON_RUN = 2;
 
 const EMPTY_ACTIVE_PAYLOAD: ActiveSeasonalPayload = {
   active: false,
@@ -1038,16 +1050,33 @@ export async function deleteSeasonalEvent(
     throw new AppError("INVALID_EVENT_ID", "Mã dịp lễ không hợp lệ.", 400);
   }
 
-  const [{ data: existing }, { data: revisions }] = await Promise.all([
-    adminClient.from("seasonal_events").select("id, name").eq("id", eventId).maybeSingle(),
-    adminClient.from("seasonal_revisions").select("banner_r2_key").eq("event_id", eventId),
-  ]);
-
+  const { data: existing, error: existErr } = await adminClient
+    .from("seasonal_events")
+    .select("id, name")
+    .eq("id", eventId)
+    .maybeSingle();
+  if (existErr) {
+    throw new AppError("SEASONAL_DELETE_FAILED", "Không thể truy vấn dịp lễ.", 500);
+  }
   if (!existing) {
     throw new AppError("EVENT_NOT_FOUND", "Không tìm thấy dịp lễ.", 404);
   }
 
-  const bannerKeys = ((revisions ?? []) as Array<{ banner_r2_key: string | null }>)
+  let revisions: Array<{ banner_r2_key: string | null }>;
+  try {
+    revisions = await collectPaginatedQuery<{ banner_r2_key: string | null }>((from, to) =>
+      adminClient
+        .from("seasonal_revisions")
+        .select("banner_r2_key")
+        .eq("event_id", eventId)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+  } catch {
+    throw new AppError("SEASONAL_DELETE_FAILED", "Không thể kiểm kê ảnh banner trước khi xóa dịp lễ.", 500);
+  }
+
+  const bannerKeys = revisions
     .map((r) => r.banner_r2_key)
     .filter((k): k is string => Boolean(k));
 
@@ -1057,7 +1086,19 @@ export async function deleteSeasonalEvent(
   }
 
   if (bannerKeys.length > 0) {
-    runInBackground(() => deleteObjectsFromR2InBatches(bannerKeys, 10));
+    try {
+      const enq = await enqueueR2CleanupKeys(adminClient, bannerKeys, `seasonal_event_delete:${eventId}`);
+      if (enq.mode === "queue" && enq.queuedCount > 0) {
+        runInBackground(() =>
+          processR2CleanupQueue(adminClient, {
+            batchSize: Math.min(20, enq.queuedCount),
+            maxDurationMs: 15_000,
+          }),
+        );
+      }
+    } catch (enqErr) {
+      console.error("[SEASONAL_EVENT_ENQUEUE_ERROR]", enqErr);
+    }
   }
 
   await Promise.all([
@@ -1091,6 +1132,27 @@ function shouldRegenerateBanner(
   return Boolean(
     userInstruction && /(banner|ảnh|hình nền|ảnh bìa|minh họa|vẽ lại)/i.test(userInstruction),
   );
+}
+
+async function enqueueAndProcessSeasonalCleanup(
+  adminClient: AdminClient,
+  keys: string[],
+  reason: string,
+) {
+  if (keys.length === 0) return;
+  try {
+    const enq = await enqueueR2CleanupKeys(adminClient, keys, reason);
+    if (enq.mode === "queue" && enq.queuedCount > 0) {
+      runInBackground(() =>
+        processR2CleanupQueue(adminClient, {
+          batchSize: Math.min(20, enq.queuedCount),
+          maxDurationMs: 12_000,
+        }),
+      );
+    }
+  } catch (enqErr) {
+    console.error("[SEASONAL_CLEANUP_ENQUEUE_ERROR]", { reason, count: keys.length, enqErr });
+  }
 }
 
 export async function generateSeasonalRevision(
@@ -1237,7 +1299,11 @@ export async function generateSeasonalRevision(
 
     if (revInsertErr || !insertedRev) {
       if (uploadedBannerKey) {
-        await deleteObjectsFromR2InBatches([uploadedBannerKey], 1).catch(() => {});
+        await enqueueAndProcessSeasonalCleanup(
+          adminClient,
+          [uploadedBannerKey],
+          "seasonal_revision_insert_failed",
+        );
         uploadedBannerKey = null;
       }
       throw new AppError("SEASONAL_REVISION_SAVE_FAILED", "Không thể lưu phiên bản hiệu ứng.", 500);
@@ -1317,7 +1383,11 @@ export async function generateSeasonalRevision(
     return { revision, bannerWarning, detail };
   } catch (err) {
     if (uploadedBannerKey && !revisionSaved) {
-      await deleteObjectsFromR2InBatches([uploadedBannerKey], 1).catch(() => {});
+      await enqueueAndProcessSeasonalCleanup(
+        adminClient,
+        [uploadedBannerKey],
+        "seasonal_revision_generate_failed",
+      );
     }
     const message = err instanceof Error ? err.message : String(err);
     await adminClient
@@ -1448,13 +1518,28 @@ export async function deleteSeasonalRevision(
     throw new AppError("SEASONAL_REVISION_DELETE_FAILED", "Không thể xóa phiên bản hiệu ứng.", 500);
   }
 
+  let bannerQueued = false;
   if (bannerKey) {
-    const { count } = await adminClient
+    const { count, error: countErr } = await adminClient
       .from("seasonal_revisions")
       .select("id", { count: "exact", head: true })
       .eq("banner_r2_key", bannerKey);
-    if ((count ?? 0) === 0) {
-      runInBackground(() => deleteObjectsFromR2InBatches([bannerKey], 1).catch(() => {}));
+    // Tuyệt đối không xóa banner nếu query count lỗi (tránh xóa nhầm banner đang dùng chung)
+    if (countErr) {
+      console.error("[SEASONAL_BANNER_REF_COUNT_ERROR]", { bannerKey, countErr });
+    } else if (count === 0) {
+      bannerQueued = true;
+      try {
+        const enq = await enqueueR2CleanupKeys(adminClient, [bannerKey], `seasonal_revision_delete:${revisionId}`);
+        if (enq.mode === "queue" && enq.queuedCount > 0) {
+          runInBackground(() =>
+            processR2CleanupQueue(adminClient, { batchSize: 1, maxDurationMs: 10_000 }),
+          );
+        }
+      } catch (enqErr) {
+        bannerQueued = false;
+        console.error("[SEASONAL_REVISION_ENQUEUE_ERROR]", enqErr);
+      }
     }
   }
 
@@ -1467,7 +1552,7 @@ export async function deleteSeasonalRevision(
     metadata: {
       revisionId,
       version: (revRow as { version: number }).version,
-      bannerRemoved: Boolean(bannerKey),
+      bannerRemoved: bannerQueued,
     },
     req,
   });
@@ -1560,7 +1645,11 @@ export async function uploadManualSeasonalBanner(
     .single();
 
   if (insertErr || !insertedRev) {
-    await deleteObjectsFromR2InBatches([key], 1);
+    await enqueueAndProcessSeasonalCleanup(
+      adminClient,
+      [key],
+      "seasonal_manual_banner_insert_failed",
+    );
     throw new AppError("SEASONAL_REVISION_SAVE_FAILED", "Không thể lưu ảnh banner.", 500);
   }
 
@@ -1612,132 +1701,12 @@ export async function uploadManualSeasonalBanner(
 export async function runScheduledSeasonalPreparation(params?: {
   actor?: AdminSession | null;
   req?: Request;
-}): Promise<{
-  skipped?: string;
-  checkedCount: number;
-  prepared: Array<{ eventId: string; name: string; version: number; bannerWarning: string | null }>;
-  failed: Array<{ eventId: string; name: string; error: string }>;
-}> {
-  if (!isGeminiConfigured()) {
-    return {
-      skipped: "GEMINI_NOT_CONFIGURED",
-      checkedCount: 0,
-      prepared: [],
-      failed: [],
-    };
-  }
-
-  const locked = await redisAcquireLock(CRON_PREP_LOCK_KEY, CRON_PREP_LOCK_TTL_SECONDS);
-  if (!locked) {
-    return {
-      skipped: "LOCK_BUSY",
-      checkedCount: 0,
-      prepared: [],
-      failed: [],
-    };
-  }
-
-  const adminClient = params?.actor?.adminClient ?? createSupabaseAdminClient();
-  try {
-    const { data: eventRows, error } = await adminClient
-      .from("seasonal_events")
-      .select(
-        "id, name, is_enabled, auto_generate, active_revision_id, starts_at, ends_at, lead_days, retry_count",
-      )
-      .eq("is_enabled", true)
-      .eq("auto_generate", true)
-      .is("active_revision_id", null)
-      .order("starts_at", { ascending: true });
-
-    if (error) {
-      return {
-        skipped: isMissingSeasonalTableError(error) ? "MIGRATION_MISSING" : "DB_ERROR",
-        checkedCount: 0,
-        prepared: [],
-        failed: [],
-      };
-    }
-
-    const candidates = (
-      (eventRows ?? []) as Array<{
-        id: string;
-        name: string;
-        is_enabled: boolean;
-        auto_generate: boolean;
-        active_revision_id: string | null;
-        starts_at: string;
-        ends_at: string;
-        lead_days: number;
-        retry_count: number;
-      }>
-    ).map((r) => ({
-      id: r.id,
-      name: r.name,
-      isEnabled: r.is_enabled,
-      autoGenerate: r.auto_generate,
-      activeRevisionId: r.active_revision_id,
-      startsAt: r.starts_at,
-      endsAt: r.ends_at,
-      leadDays: r.lead_days,
-      retryCount: r.retry_count,
-    }));
-
-    const due = selectEventsNeedingPreparation(candidates, new Date(), MAX_PREP_RETRIES).slice(
-      0,
-      MAX_EVENTS_PER_CRON_RUN,
-    );
-
-    const prepared: Array<{
-      eventId: string;
-      name: string;
-      version: number;
-      bannerWarning: string | null;
-    }> = [];
-    const failed: Array<{ eventId: string; name: string; error: string }> = [];
-
-    for (const ev of due) {
-      try {
-        const res = await generateSeasonalRevision(adminClient, {
-          eventId: ev.id,
-          source: params?.actor ? "admin_generate" : "cron",
-          mode: "initial",
-          actor: params?.actor ?? null,
-          req: params?.req,
-        });
-        prepared.push({
-          eventId: ev.id,
-          name: ev.name,
-          version: res.revision.version,
-          bannerWarning: res.bannerWarning,
-        });
-      } catch (err) {
-        failed.push({
-          eventId: ev.id,
-          name: ev.name,
-          error: (err instanceof Error ? err.message : String(err)).slice(0, 200),
-        });
-      }
-    }
-
-    if (params?.actor) {
-      await recordAdminAuditLog(adminClient, {
-        actorUserId: params.actor.userId,
-        actorEmail: params.actor.email,
-        action: "seasonal.prepare.run",
-        targetType: "seasonal_events",
-        metadata: {
-          checkedCount: candidates.length,
-          dueCount: due.length,
-          preparedCount: prepared.length,
-          failedCount: failed.length,
-        },
-        req: params.req,
-      });
-    }
-
-    await invalidateActiveSeasonalCache();
-    return { checkedCount: candidates.length, prepared, failed };
-  } finally {
-    await redisDeleteKeys(CRON_PREP_LOCK_KEY);
-  }
+}): Promise<SeasonalCronRunResult> {
+  return runScheduledSeasonalPreparationWithDeps(
+    {
+      generateRevision: generateSeasonalRevision,
+      isMissingSeasonalTableError,
+    },
+    params,
+  );
 }

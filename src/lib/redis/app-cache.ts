@@ -2,6 +2,7 @@ import type { Group, PaginatedResult, Profile, PublicPhotoFeedItem } from "../do
 import type { ProfileMeta } from "../data/supabase/mappers";
 import type { ActiveSeasonalPayload } from "../seasonal/schema";
 import {
+  redisAcquireLock,
   redisBumpNamespaceVersion,
   redisDeleteKeys,
   redisGetJson,
@@ -10,8 +11,15 @@ import {
   redisMGetJson,
   redisSetJson,
 } from "./client";
+import {
+  unwrapVersionedEnvelope,
+  writeVersionedEnvelopeIfFresh,
+} from "./versioned-envelope";
 
 const LOBBY_PAGE1_CACHE_KEY = "cache:lobby:base:v6:p1:lim8";
+const LOBBY_VERSION_KEY = "cache:lobby:ver:v1";
+const LOBBY_WARM_LOCK_KEY = "lock:lobby:warm:v1";
+const LOBBY_WARM_LOCK_TTL_SECONDS = 25;
 const LOBBY_CACHE_TTL_SECONDS = 360;
 
 const FEED_VERSION_KEY = "cache:feed:ver:v1";
@@ -24,6 +32,9 @@ const SEASONAL_ACTIVE_CACHE_TTL_SECONDS = 900;
 
 const APP_SETTINGS_CACHE_KEY = "cache:app:settings:v1";
 const APP_SETTINGS_CACHE_TTL_SECONDS = 60;
+
+const ADMIN_DASHBOARD_CACHE_KEY = "cache:admin:dashboard:v1";
+const ADMIN_DASHBOARD_CACHE_TTL_SECONDS = 30;
 
 const USER_BAN_CACHE_TTL_SECONDS = 300;
 
@@ -49,18 +60,55 @@ export interface CachedLobbyBasePayload {
 export interface CachedLobbyBasePagePayload extends CachedLobbyBasePayload {
   nextCursor: string | null;
   hasMore: boolean;
+  version?: number;
 }
 
-export async function getCachedLobbyPage1(): Promise<CachedLobbyBasePagePayload | null> {
-  return redisGetJson<CachedLobbyBasePagePayload>(LOBBY_PAGE1_CACHE_KEY);
+export async function getCachedLobbyPage1(): Promise<{
+  payload: CachedLobbyBasePagePayload | null;
+  version: number;
+}> {
+  const [rawVersion, rawPayload] = await redisMGetJson<
+    number | string | CachedLobbyBasePagePayload
+  >([LOBBY_VERSION_KEY, LOBBY_PAGE1_CACHE_KEY]);
+  const unwrapped = unwrapVersionedEnvelope<CachedLobbyBasePagePayload>(
+    rawVersion,
+    rawPayload,
+  );
+  if (!unwrapped.value || !("groups" in unwrapped.value)) {
+    return { payload: null, version: unwrapped.version };
+  }
+  return { payload: unwrapped.value, version: unwrapped.version };
 }
 
-export async function setCachedLobbyPage1(payload: CachedLobbyBasePagePayload): Promise<void> {
-  await redisSetJson(LOBBY_PAGE1_CACHE_KEY, payload, LOBBY_CACHE_TTL_SECONDS);
+export async function setCachedLobbyPage1(
+  payload: CachedLobbyBasePagePayload,
+  expectedVersion?: number,
+): Promise<void> {
+  await writeVersionedEnvelopeIfFresh({
+    expectedVersion,
+    getVersion: () => redisGetNamespaceVersion(LOBBY_VERSION_KEY),
+    setJson: (targetVersion) =>
+      redisSetJson(
+        LOBBY_PAGE1_CACHE_KEY,
+        { ...payload, version: targetVersion },
+        LOBBY_CACHE_TTL_SECONDS,
+      ),
+  });
+}
+
+export async function acquireLobbyWarmLock(): Promise<boolean> {
+  return redisAcquireLock(LOBBY_WARM_LOCK_KEY, LOBBY_WARM_LOCK_TTL_SECONDS);
+}
+
+export async function getLobbyVersion(): Promise<number> {
+  return redisGetNamespaceVersion(LOBBY_VERSION_KEY);
 }
 
 export async function invalidateLobbyCache(): Promise<void> {
-  await redisDeleteKeys(LOBBY_PAGE1_CACHE_KEY);
+  await Promise.all([
+    redisBumpNamespaceVersion(LOBBY_VERSION_KEY),
+    redisDeleteKeys(LOBBY_PAGE1_CACHE_KEY),
+  ]);
 }
 
 export async function getLobbyPage1RemainingTtl(): Promise<number | null> {
@@ -88,61 +136,72 @@ interface CachedVersionedFeedPage1 {
   page: PaginatedResult<PublicPhotoFeedItem>;
 }
 
-function parseNamespaceVersion(raw: unknown): number {
-  const parsed = Number(raw ?? 0);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
-}
-
 function buildUserFeedPage1EnvelopeKey(userId: string): string {
   return `cache:feed:p1:v4:lim12:user:${userId}`;
 }
 
 export async function getCachedUserPhotoFeedPage1(
   userId: string,
-): Promise<PaginatedResult<PublicPhotoFeedItem> | null> {
+): Promise<{ page: PaginatedResult<PublicPhotoFeedItem> | null; version: number }> {
   const [rawVersion, rawEnvelope] = await redisMGetJson<
     number | string | CachedVersionedFeedPage1
   >([FEED_VERSION_KEY, buildUserFeedPage1EnvelopeKey(userId)]);
 
-  if (!rawEnvelope || typeof rawEnvelope !== "object" || !("page" in rawEnvelope)) {
-    return null;
-  }
-
-  const currentVersion = parseNamespaceVersion(rawVersion);
-  if (rawEnvelope.version !== currentVersion) {
-    return null;
-  }
-
-  return rawEnvelope.page;
+  const unwrapped = unwrapVersionedEnvelope<PaginatedResult<PublicPhotoFeedItem>>(
+    rawVersion,
+    rawEnvelope,
+  );
+  return { page: unwrapped.value, version: unwrapped.version };
 }
 
 export async function setCachedUserPhotoFeedPage1(
   userId: string,
   page: PaginatedResult<PublicPhotoFeedItem>,
+  expectedVersion?: number,
 ): Promise<void> {
-  const version = await redisGetNamespaceVersion(FEED_VERSION_KEY);
-  const envelope: CachedVersionedFeedPage1 = { version, page };
-  await redisSetJson(
-    buildUserFeedPage1EnvelopeKey(userId),
-    envelope,
-    FEED_CACHE_TTL_SECONDS,
-  );
+  await writeVersionedEnvelopeIfFresh({
+    expectedVersion,
+    getVersion: () => redisGetNamespaceVersion(FEED_VERSION_KEY),
+    setJson: (targetVersion) => {
+      const envelope: CachedVersionedFeedPage1 = { version: targetVersion, page };
+      return redisSetJson(
+        buildUserFeedPage1EnvelopeKey(userId),
+        envelope,
+        FEED_CACHE_TTL_SECONDS,
+      );
+    },
+  });
+}
+
+export async function invalidateUserFeedCache(userId: string): Promise<void> {
+  if (!userId) return;
+  await redisDeleteKeys(buildUserFeedPage1EnvelopeKey(userId));
 }
 
 export async function invalidatePublicFeedCache(): Promise<void> {
   await redisBumpNamespaceVersion(FEED_VERSION_KEY);
 }
 
+export async function getCachedAdminDashboardStats<T>(): Promise<T | null> {
+  return redisGetJson<T>(ADMIN_DASHBOARD_CACHE_KEY);
+}
+
+export async function setCachedAdminDashboardStats<T>(stats: T): Promise<void> {
+  await redisSetJson(ADMIN_DASHBOARD_CACHE_KEY, stats, ADMIN_DASHBOARD_CACHE_TTL_SECONDS);
+}
+
+export async function invalidateAdminDashboardCache(): Promise<void> {
+  await redisDeleteKeys(ADMIN_DASHBOARD_CACHE_KEY);
+}
+
 export async function invalidatePublicCaches(options: {
   lobby?: boolean;
   feed?: boolean;
 }): Promise<void> {
-  const tasks: Promise<void>[] = [];
+  const tasks: Promise<void>[] = [invalidateAdminDashboardCache()];
   if (options.lobby) tasks.push(invalidateLobbyCache());
   if (options.feed) tasks.push(invalidatePublicFeedCache());
-  if (tasks.length > 0) {
-    await Promise.all(tasks);
-  }
+  await Promise.all(tasks);
 }
 
 export async function getCachedActiveSeasonal(): Promise<ActiveSeasonalPayload | null> {
@@ -203,6 +262,7 @@ export async function invalidateAllAppCaches(): Promise<void> {
     invalidatePublicFeedCache(),
     invalidateActiveSeasonalCache(),
     invalidateAppSettingsCache(),
+    invalidateAdminDashboardCache(),
   ]);
 }
 

@@ -15,14 +15,16 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
-import { formatVietnamTime } from "@/lib/domain/timezone";
+import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
 
 interface PhotoLightboxProps {
   photos: LunchPhoto[];
   activeIndex: number | null;
+  activePhotoId?: string | null;
   onClose: () => void;
   onChangeIndex: (index: number) => void;
+  onChangePhotoId?: (photoId: string) => void;
   onDelete: (photoId: string) => Promise<void>;
   onToggleLike?: (photoId: string) => Promise<void>;
 }
@@ -30,8 +32,10 @@ interface PhotoLightboxProps {
 export function PhotoLightbox({
   photos,
   activeIndex,
+  activePhotoId = null,
   onClose,
   onChangeIndex,
+  onChangePhotoId,
   onDelete,
   onToggleLike,
 }: PhotoLightboxProps) {
@@ -48,13 +52,21 @@ export function PhotoLightbox({
   const imgRef = useRef<HTMLImageElement>(null);
   const onCloseRef = useRef(onClose);
   const onChangeIndexRef = useRef(onChangeIndex);
+  const onChangePhotoIdRef = useRef(onChangePhotoId);
   onCloseRef.current = onClose;
   onChangeIndexRef.current = onChangeIndex;
+  onChangePhotoIdRef.current = onChangePhotoId;
 
-  const isOpen = activeIndex !== null;
+  const resolvedIndex =
+    activePhotoId !== null
+      ? photos.findIndex((p) => p.id === activePhotoId)
+      : activeIndex !== null
+        ? activeIndex
+        : -1;
+  const photo = resolvedIndex >= 0 ? photos[resolvedIndex] ?? null : null;
+  const isOpen = photo !== null;
   useBodyScrollLock(isOpen);
 
-  const photo = activeIndex !== null ? photos[activeIndex] ?? null : null;
   const photoId = photo?.id ?? null;
   const photoSignedUrl = photo?.signedUrl ?? null;
 
@@ -70,7 +82,7 @@ export function PhotoLightbox({
         Boolean(el) && el!.src === photoSignedUrl && el!.complete && el!.naturalWidth > 0;
       setImgLoading(!ready);
     }
-  }, [activeIndex, photoId, photoSignedUrl]);
+  }, [resolvedIndex, photoId, photoSignedUrl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -86,21 +98,35 @@ export function PhotoLightbox({
   }, [isOpen]);
 
   useEffect(() => {
-    if (activeIndex === null) return;
+    if (resolvedIndex < 0 || !isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCloseRef.current();
-      if (e.key === "ArrowLeft" && activeIndex > 0) onChangeIndexRef.current(activeIndex - 1);
-      if (e.key === "ArrowRight" && activeIndex < photos.length - 1) {
-        onChangeIndexRef.current(activeIndex + 1);
+      if (e.key === "ArrowLeft" && resolvedIndex > 0) {
+        const nextIdx = resolvedIndex - 1;
+        onChangeIndexRef.current(nextIdx);
+        const nextPhoto = photos[nextIdx];
+        if (nextPhoto) onChangePhotoIdRef.current?.(nextPhoto.id);
+      }
+      if (e.key === "ArrowRight" && resolvedIndex < photos.length - 1) {
+        const nextIdx = resolvedIndex + 1;
+        onChangeIndexRef.current(nextIdx);
+        const nextPhoto = photos[nextIdx];
+        if (nextPhoto) onChangePhotoIdRef.current?.(nextPhoto.id);
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => {
       window.removeEventListener("keydown", handleKey);
     };
-  }, [activeIndex, photos.length]);
+  }, [resolvedIndex, isOpen, photos]);
 
-  if (!photo || activeIndex === null) return null;
+  if (!photo || resolvedIndex < 0) return null;
+
+  const goToIndex = (nextIdx: number) => {
+    onChangeIndex(nextIdx);
+    const nextPhoto = photos[nextIdx];
+    if (nextPhoto) onChangePhotoId?.(nextPhoto.id);
+  };
 
   async function handleConfirmDelete() {
     if (!photo || deleting) return;
@@ -110,7 +136,13 @@ export function PhotoLightbox({
       await onDelete(photo.id);
       onClose();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Không thể xóa ảnh. Vui lòng thử lại.");
+      setDeleteError(
+        err instanceof TypeError
+          ? "Mất kết nối mạng khi xóa ảnh. Vui lòng thử lại."
+          : err instanceof Error
+            ? err.message
+            : "Không thể xóa ảnh. Vui lòng thử lại.",
+      );
     } finally {
       setDeleting(false);
     }
@@ -183,8 +215,8 @@ export function PhotoLightbox({
       <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold">{photo.uploadedByName}</div>
-          <div className="text-xs text-white/75 tabular-nums">
-            Đăng lúc {formatVietnamTime(photo.createdAt)} · {activeIndex + 1}/{photos.length}
+          <div suppressHydrationWarning className="text-xs text-white/75 tabular-nums">
+            Đăng lúc {formatVietnamSmartTimestamp(photo.createdAt)} · {resolvedIndex + 1}/{photos.length}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -300,18 +332,18 @@ export function PhotoLightbox({
           const dx = touch.clientX - start.x;
           const dy = touch.clientY - start.y;
           if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy)) return;
-          if (dx < 0 && activeIndex < photos.length - 1) {
-            onChangeIndex(activeIndex + 1);
-          } else if (dx > 0 && activeIndex > 0) {
-            onChangeIndex(activeIndex - 1);
+          if (dx < 0 && resolvedIndex < photos.length - 1) {
+            goToIndex(resolvedIndex + 1);
+          } else if (dx > 0 && resolvedIndex > 0) {
+            goToIndex(resolvedIndex - 1);
           }
         }}
       >
-        {activeIndex > 0 && (
+        {resolvedIndex > 0 && (
           <button
             type="button"
             aria-label="Ảnh trước"
-            onClick={() => onChangeIndex(activeIndex - 1)}
+            onClick={() => goToIndex(resolvedIndex - 1)}
             className="absolute left-3 z-10 flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
           >
             <ChevronLeft className="h-6 w-6" aria-hidden="true" />
@@ -362,11 +394,11 @@ export function PhotoLightbox({
           </div>
         )}
 
-        {activeIndex < photos.length - 1 && (
+        {resolvedIndex < photos.length - 1 && (
           <button
             type="button"
             aria-label="Ảnh tiếp theo"
-            onClick={() => onChangeIndex(activeIndex + 1)}
+            onClick={() => goToIndex(resolvedIndex + 1)}
             className="absolute right-3 z-10 flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
           >
             <ChevronRight className="h-6 w-6" aria-hidden="true" />

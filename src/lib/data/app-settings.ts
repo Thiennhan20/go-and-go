@@ -11,6 +11,7 @@ import { AppError } from "@/lib/data/repository";
 import { getSupabaseServiceRoleKey, isSupabaseConfigured } from "@/lib/env";
 import {
   getCachedAppSettings,
+  invalidateAdminDashboardCache,
   invalidateAppSettingsCache,
   setCachedAppSettings,
 } from "@/lib/redis/app-cache";
@@ -170,6 +171,7 @@ export async function updateAppSettings(
   const mapped = mapAppSettingsRow(data);
   await Promise.all([
     invalidateAppSettingsCache(),
+    invalidateAdminDashboardCache(),
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,

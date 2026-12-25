@@ -21,9 +21,31 @@ import { runInBackground } from "@/lib/server/background";
 import {
   createPresignedR2Url,
   deleteObjectFromR2,
-  deleteObjectsFromR2InBatches,
 } from "@/lib/storage/r2";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { broadcastRoomSyncEvent } from "@/lib/supabase/realtime-broadcast";
+import {
+  ADMIN_ROOM_BULK_LIMIT,
+  ADMIN_ROOM_PURGE_LIMIT,
+  bulkHardDeleteAdminRooms,
+  bulkRestoreAdminRooms,
+  bulkSoftDeleteAdminRooms,
+  hardDeleteAdminRoom,
+  purgeTrashedAdminRooms,
+  restoreAdminRoomById,
+  softDeleteAdminRoom,
+} from "./admin-rooms-trash";
+
+export {
+  ADMIN_ROOM_BULK_LIMIT,
+  ADMIN_ROOM_PURGE_LIMIT,
+  bulkHardDeleteAdminRooms,
+  bulkRestoreAdminRooms,
+  bulkSoftDeleteAdminRooms,
+  hardDeleteAdminRoom,
+  purgeTrashedAdminRooms,
+  softDeleteAdminRoom,
+};
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
 
@@ -43,8 +65,10 @@ export interface AdminRoomListItem {
   creatorEmail: string;
   memberCount: number;
   photoCount: number;
+  trashedPhotoCount?: number;
   likeCount: number;
   commentCount: number;
+  trashedCommentCount?: number;
   expiresAt: string;
   isExpired: boolean;
   deletedAt: string | null;
@@ -127,8 +151,10 @@ export interface AdminRoomDetailDto {
   stats: {
     memberCount: number;
     photoCount: number;
+    trashedPhotoCount?: number;
     likeCount: number;
     commentCount: number;
+    trashedCommentCount?: number;
   };
   members: AdminRoomMemberDto[];
   invites: AdminRoomInviteDto[];
@@ -145,14 +171,21 @@ export interface ListAdminRoomsOptions {
   limit?: number;
 }
 
-function assertSuperAdminForHardDelete(actor: AdminSession) {
-  if (actor.role !== "super_admin") {
-    throw new AppError(
-      "FORBIDDEN_SUPER_ADMIN_ONLY",
-      "Chỉ Super Admin mới được phép xóa vĩnh viễn phòng và dọn thùng rác.",
-      403,
-    );
-  }
+function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42883" ||
+    error.code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(error.message ?? "")
+  );
+}
+
+function decodeOffsetCursor(cursor: string | null | undefined): number {
+  if (!cursor) return 0;
+  const match = /^off:(\d+)$/.exec(cursor.trim());
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
 }
 
 export async function listAdminRooms(
@@ -162,6 +195,123 @@ export async function listAdminRooms(
   const sort: AdminRoomsSort = options.sort ?? "newest";
   const limit = clampPageLimit(options.limit, 20, 40);
   const nowIso = new Date().toISOString();
+  const rawQ = options.q?.trim() ?? "";
+
+  // Ưu tiên RPC SQL sắp xếp & phân trang trên toàn bộ tập dữ liệu (migration 0021)
+  const useOffsetRpc = sort !== "newest" || (options.cursor?.startsWith("off:") ?? false) || !options.cursor;
+  if (useOffsetRpc) {
+    const offset = decodeOffsetCursor(options.cursor);
+    const rpcRes = await adminClient.rpc("rpc_admin_list_rooms", {
+      p_status: options.status ?? "all",
+      p_visibility: options.visibility ?? "all",
+      p_query: rawQ || null,
+      p_sort: sort,
+      p_offset: offset,
+      p_limit: limit,
+    });
+
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      const rows = rpcRes.data as Array<{
+        id: string;
+        name: string;
+        visibility: RoomVisibility;
+        has_password: boolean | null;
+        meeting_label: string | null;
+        cover_storage_path: string | null;
+        created_by: string;
+        expires_at: string | null;
+        deleted_at: string | null;
+        deleted_by: string | null;
+        created_at: string;
+        member_count: number | string;
+        photo_count: number | string;
+        trashed_photo_count: number | string;
+        like_count?: number | string;
+        comment_count: number | string;
+        trashed_comment_count: number | string;
+        total_count: number | string;
+      }>;
+
+      if (rows.length === 0) {
+        return { items: [], nextCursor: null, hasMore: false };
+      }
+
+      const profileIds = Array.from(
+        new Set(
+          [
+            ...rows.map((g) => g.created_by),
+            ...rows.map((g) => g.deleted_by ?? ""),
+          ].filter(Boolean),
+        ),
+      );
+      const [{ data: creatorRows }, coverUrls] = await Promise.all([
+        profileIds.length > 0
+          ? adminClient
+              .from("profiles")
+              .select("id, display_name, email")
+              .in("id", profileIds)
+          : Promise.resolve({ data: [] }),
+        Promise.all(
+          rows.map((g) =>
+            g.cover_storage_path
+              ? createPresignedR2Url(g.cover_storage_path, COVER_URL_TTL).catch(() => "")
+              : Promise.resolve(""),
+          ),
+        ),
+      ]);
+      const creatorMap = new Map(
+        (
+          (creatorRows ?? []) as Array<{
+            id: string;
+            display_name: string | null;
+            email: string | null;
+          }>
+        ).map((c) => [c.id, c]),
+      );
+
+      const totalCount = Number(rows[0]?.total_count ?? rows.length);
+      const hasMore = offset + rows.length < totalCount;
+      const nextCursor = hasMore ? `off:${offset + rows.length}` : null;
+
+      const items: AdminRoomListItem[] = rows.map((g, idx) => {
+        const creator = creatorMap.get(g.created_by);
+        const deleter = g.deleted_by ? creatorMap.get(g.deleted_by) : null;
+        const expiresAt =
+          g.expires_at ??
+          new Date(new Date(g.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString();
+        return {
+          id: g.id,
+          name: g.name,
+          visibility: g.visibility ?? "public",
+          hasPassword: Boolean(g.has_password),
+          meetingLabel: g.meeting_label,
+          coverImageUrl: coverUrls[idx] || null,
+          createdBy: g.created_by,
+          creatorName: creator?.display_name?.trim() || "Thành viên",
+          creatorEmail: creator?.email?.trim() || "",
+          memberCount: Number(g.member_count ?? 0),
+          photoCount: Number(g.photo_count ?? 0),
+          trashedPhotoCount: Number(g.trashed_photo_count ?? 0),
+          likeCount: Number(g.like_count ?? 0),
+          commentCount: Number(g.comment_count ?? 0),
+          trashedCommentCount: Number(g.trashed_comment_count ?? 0),
+          expiresAt,
+          isExpired: isRoomExpired(expiresAt),
+          deletedAt: g.deleted_at ?? null,
+          deletedBy: g.deleted_by ?? null,
+          deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,
+          isDeleted: Boolean(g.deleted_at),
+          createdAt: g.created_at,
+        };
+      });
+
+      return { items, nextCursor, hasMore };
+    }
+
+    if (rpcRes.error && !isMissingRpcError(rpcRes.error)) {
+      throw new AppError("ADMIN_ROOMS_QUERY_FAILED", "Không thể tải danh sách phòng.", 500);
+    }
+  }
 
   let query = adminClient
     .from("groups")
@@ -183,7 +333,6 @@ export async function listAdminRooms(
     }
   }
 
-  const rawQ = options.q?.trim() ?? "";
   if (rawQ) {
     if (UUID_RE.test(rawQ)) {
       query = query.eq("id", rawQ);
@@ -207,7 +356,7 @@ export async function listAdminRooms(
     }
   }
 
-  // Sắp xếp theo members/photos cần lấy tối đa 100 bản ghi gần nhất để sort trong RAM
+  // Fallback trước migration 0021
   const useMemorySort = sort === "members" || sort === "photos";
   let pageRows: Array<{
     id: string;
@@ -236,9 +385,11 @@ export async function listAdminRooms(
     pageRows = (data ?? []) as typeof pageRows;
   } else if (sort === "expiring_soon") {
     const { data, error } = await query
+      .is("deleted_at", null)
+      .gt("expires_at", nowIso)
       .order("expires_at", { ascending: true })
       .order("id", { ascending: false })
-      .limit(60);
+      .limit(limit);
     if (error) {
       throw new AppError("ADMIN_ROOMS_QUERY_FAILED", "Không thể tải danh sách phòng.", 500);
     }
@@ -401,7 +552,7 @@ export async function getAdminRoomDetail(
     adminClient
       .from("lunch_photos")
       .select(
-        "id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(user_id)",
+        "id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
       )
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
@@ -464,7 +615,7 @@ export async function getAdminRoomDetail(
     deleted_at: string | null;
     deleted_by: string | null;
     created_at: string;
-    photo_likes?: Array<{ user_id: string }> | null;
+    photo_likes?: Array<{ count?: number | string; user_id?: string }> | null;
   }>;
   const commentRows = (commentsRes.data ?? []) as Array<{
     id: string;
@@ -604,7 +755,9 @@ export async function getAdminRoomDetail(
         caption: p.caption,
         locationLabel: p.location_label,
         sizeBytes: p.size_bytes,
-        likeCount: Array.isArray(p.photo_likes) ? p.photo_likes.length : 0,
+        likeCount: Array.isArray(p.photo_likes)
+          ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)
+          : 0,
         signedUrl: urls?.signedUrl ?? "",
         thumbnailUrl: urls?.thumbnailUrl ?? "",
         deletedAt: p.deleted_at ?? null,
@@ -734,7 +887,13 @@ export async function updateAdminRoom(
     dbPatch.has_password = true;
     auditAction = "room.password.set";
   } else if (patch.removePassword) {
-    await adminClient.from("group_secrets").delete().eq("group_id", groupId);
+    const { error: rmPwErr } = await adminClient
+      .from("group_secrets")
+      .delete()
+      .eq("group_id", groupId);
+    if (rmPwErr) {
+      throw new AppError("ROOM_PASSWORD_REMOVE_FAILED", "Không thể gỡ mật khẩu phòng.", 500);
+    }
     dbPatch.has_password = false;
     auditAction = "room.password.remove";
   }
@@ -770,6 +929,7 @@ export async function updateAdminRoom(
       req,
     }),
   ]);
+  runInBackground(() => broadcastRoomSyncEvent(groupId, { kind: "room_updated" }));
 
   return getAdminRoomDetail(adminClient, groupId);
 }
@@ -803,11 +963,14 @@ export async function removeAdminRoomMember(
     );
   }
 
-  await adminClient
+  const { error: delErr } = await adminClient
     .from("group_members")
     .delete()
     .eq("group_id", groupId)
     .eq("user_id", targetUserId);
+  if (delErr) {
+    throw new AppError("MEMBER_REMOVE_FAILED", "Không thể gỡ thành viên khỏi phòng.", 500);
+  }
 
   await Promise.all([
     invalidatePublicCaches({ lobby: true, feed: true }),
@@ -821,8 +984,34 @@ export async function removeAdminRoomMember(
       req,
     }),
   ]);
+  runInBackground(() =>
+    broadcastRoomSyncEvent(groupId, { kind: "member_removed", userId: targetUserId }),
+  );
 
   return getAdminRoomDetail(adminClient, groupId);
+}
+
+function mapTransferOwnerError(error: { message?: string; code?: string }): AppError {
+  const msg = error.message || "";
+  if (msg.includes("GROUP_NOT_FOUND")) {
+    return new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng.", 404);
+  }
+  if (msg.includes("GROUP_DELETED")) {
+    return new AppError("GROUP_DELETED", "Không thể chuyển quyền chủ phòng đang ở thùng rác.", 409);
+  }
+  if (msg.includes("TARGET_USER_NOT_FOUND")) {
+    return new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng nhận quyền.", 404);
+  }
+  if (msg.includes("TARGET_USER_DELETED")) {
+    return new AppError("TARGET_USER_DELETED", "Không thể chuyển quyền cho tài khoản đã bị xóa.", 409);
+  }
+  if (msg.includes("TARGET_USER_BANNED")) {
+    return new AppError("TARGET_USER_BANNED", "Không thể chuyển quyền cho tài khoản đang bị khóa.", 409);
+  }
+  if (msg.includes("GROUP_MEMBER_NOT_FOUND")) {
+    return new AppError("MEMBER_NOT_FOUND", "Người nhận quyền phải là thành viên của phòng.", 400);
+  }
+  return new AppError("OWNER_TRANSFER_FAILED", "Không thể chuyển quyền chủ phòng. Vui lòng thử lại.", 500);
 }
 
 export async function transferAdminRoomOwner(
@@ -836,47 +1025,46 @@ export async function transferAdminRoomOwner(
     throw new AppError("INVALID_ID", "Mã phòng hoặc thành viên không hợp lệ.", 400);
   }
 
-  const { data: targetMember } = await adminClient
-    .from("group_members")
-    .select("id, role")
-    .eq("group_id", groupId)
-    .eq("user_id", newOwnerUserId)
-    .maybeSingle();
+  const rpcRes = await adminClient.rpc("rpc_transfer_room_owner", {
+    p_group_id: groupId,
+    p_new_owner_user_id: newOwnerUserId,
+  });
 
-  if (!targetMember) {
-    throw new AppError("MEMBER_NOT_FOUND", "Người nhận quyền phải là thành viên của phòng.", 404);
+  if (rpcRes.error) {
+    if (isMissingRpcError(rpcRes.error)) {
+      throw new AppError(
+        "MIGRATION_REQUIRED",
+        "Vui lòng chạy migration 0021_data_integrity_realtime_and_admin_rpcs.sql trên Supabase để chuyển quyền chủ phòng an toàn.",
+        503,
+      );
+    }
+    throw mapTransferOwnerError(rpcRes.error);
   }
 
-  await adminClient
-    .from("group_members")
-    .update({ role: "member" })
-    .eq("group_id", groupId)
-    .eq("role", "owner");
+  const row = (Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data) as
+    | { previous_owner_id?: string | null; new_owner_id?: string; changed?: boolean }
+    | null;
 
-  await Promise.all([
-    adminClient
-      .from("group_members")
-      .update({ role: "owner" })
-      .eq("group_id", groupId)
-      .eq("user_id", newOwnerUserId),
-    adminClient
-      .from("groups")
-      .update({ created_by: newOwnerUserId, updated_at: new Date().toISOString() })
-      .eq("id", groupId),
-  ]);
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "room.owner.transfer",
-      targetType: "group",
-      targetId: groupId,
-      metadata: { newOwnerUserId },
-      req,
-    }),
-  ]);
+  if (row?.changed) {
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true }),
+      recordAdminAuditLog(adminClient, {
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        action: "room.owner.transfer",
+        targetType: "group",
+        targetId: groupId,
+        metadata: {
+          previousOwnerUserId: row.previous_owner_id ?? null,
+          newOwnerUserId: row.new_owner_id ?? newOwnerUserId,
+        },
+        req,
+      }),
+    ]);
+    runInBackground(() =>
+      broadcastRoomSyncEvent(groupId, { kind: "owner_transferred", newOwnerUserId }),
+    );
+  }
 
   return getAdminRoomDetail(adminClient, groupId);
 }
@@ -892,18 +1080,24 @@ export async function createAdminRoomInvite(
   }
 
   const nowIso = new Date().toISOString();
-  await adminClient
+  const { error: revokeErr } = await adminClient
     .from("group_invites")
     .update({ revoked_at: nowIso })
     .eq("group_id", groupId)
     .is("revoked_at", null);
+  if (revokeErr) {
+    throw new AppError("INVITE_REVOKE_FAILED", "Không thể thu hồi link mời cũ.", 500);
+  }
 
-  await adminClient.from("group_invites").insert({
+  const { error: insertErr } = await adminClient.from("group_invites").insert({
     group_id: groupId,
     token: crypto.randomBytes(16).toString("hex"),
     created_by: actor.userId,
     expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
   });
+  if (insertErr) {
+    throw new AppError("INVITE_CREATE_FAILED", "Không thể tạo link mời mới.", 500);
+  }
 
   await recordAdminAuditLog(adminClient, {
     actorUserId: actor.userId,
@@ -927,11 +1121,14 @@ export async function revokeAdminRoomInvites(
     throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
   }
 
-  await adminClient
+  const { error: revokeErr } = await adminClient
     .from("group_invites")
     .update({ revoked_at: new Date().toISOString() })
     .eq("group_id", groupId)
     .is("revoked_at", null);
+  if (revokeErr) {
+    throw new AppError("INVITE_REVOKE_FAILED", "Không thể thu hồi link mời.", 500);
+  }
 
   await recordAdminAuditLog(adminClient, {
     actorUserId: actor.userId,
@@ -945,411 +1142,12 @@ export async function revokeAdminRoomInvites(
   return getAdminRoomDetail(adminClient, groupId);
 }
 
-export async function softDeleteAdminRoom(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupId: string,
-  req?: Request,
-): Promise<{ deletedRoomId: string; deletedName: string }> {
-  if (!UUID_RE.test(groupId)) {
-    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
-  }
-
-  const { data: groupRow, error: findErr } = await adminClient
-    .from("groups")
-    .select("id, name, visibility, created_by, deleted_at")
-    .eq("id", groupId)
-    .maybeSingle();
-
-  if (findErr) {
-    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể truy vấn phòng cần xóa.", 500);
-  }
-  if (!groupRow) {
-    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần xóa.", 404);
-  }
-
-  const typedGroup = groupRow as {
-    id: string;
-    name: string;
-    visibility: string;
-    created_by: string;
-    deleted_at: string | null;
-  };
-  if (typedGroup.deleted_at) {
-    return { deletedRoomId: groupId, deletedName: typedGroup.name };
-  }
-
-  const nowIso = new Date().toISOString();
-  const { error: updateErr } = await adminClient
-    .from("groups")
-    .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
-    .eq("id", groupId)
-    .is("deleted_at", null);
-
-  if (updateErr) {
-    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể đưa phòng vào thùng rác.", 500);
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "room.soft_delete",
-      targetType: "group",
-      targetId: groupId,
-      metadata: {
-        name: typedGroup.name,
-        visibility: typedGroup.visibility,
-        createdBy: typedGroup.created_by,
-      },
-      req,
-    }),
-  ]);
-
-  return { deletedRoomId: groupId, deletedName: typedGroup.name };
-}
-
 export async function restoreAdminRoom(
   adminClient: AdminClient,
   actor: AdminSession,
   groupId: string,
   req?: Request,
 ): Promise<AdminRoomDetailDto> {
-  if (!UUID_RE.test(groupId)) {
-    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
-  }
-
-  const { data: groupRow, error: findErr } = await adminClient
-    .from("groups")
-    .select("id, name, deleted_at")
-    .eq("id", groupId)
-    .maybeSingle();
-
-  if (findErr || !groupRow) {
-    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần khôi phục.", 404);
-  }
-
-  const typedGroup = groupRow as { id: string; name: string; deleted_at: string | null };
-  if (typedGroup.deleted_at) {
-    const nowIso = new Date().toISOString();
-    const { error: updateErr } = await adminClient
-      .from("groups")
-      .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
-      .eq("id", groupId);
-
-    if (updateErr) {
-      throw new AppError("ADMIN_ROOM_RESTORE_FAILED", "Không thể khôi phục phòng.", 500);
-    }
-
-    await Promise.all([
-      invalidatePublicCaches({ lobby: true, feed: true }),
-      recordAdminAuditLog(adminClient, {
-        actorUserId: actor.userId,
-        actorEmail: actor.email,
-        action: "room.restore",
-        targetType: "group",
-        targetId: groupId,
-        metadata: { name: typedGroup.name },
-        req,
-      }),
-    ]);
-  }
-
+  await restoreAdminRoomById(adminClient, actor, groupId, req);
   return getAdminRoomDetail(adminClient, groupId);
 }
-
-export async function hardDeleteAdminRoom(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupId: string,
-  req?: Request,
-): Promise<{ deletedRoomId: string; deletedName: string; mediaCount: number }> {
-  assertSuperAdminForHardDelete(actor);
-  if (!UUID_RE.test(groupId)) {
-    throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
-  }
-
-  const [{ data: groupRow }, { data: photoRows }] = await Promise.all([
-    adminClient
-      .from("groups")
-      .select("id, name, visibility, created_by, cover_storage_path")
-      .eq("id", groupId)
-      .maybeSingle(),
-    adminClient
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .eq("group_id", groupId),
-  ]);
-
-  if (!groupRow) {
-    throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần xóa.", 404);
-  }
-
-  const typedGroup = groupRow as {
-    id: string;
-    name: string;
-    visibility: string;
-    created_by: string;
-    cover_storage_path?: string | null;
-  };
-
-  const { error: deleteErr } = await adminClient.from("groups").delete().eq("id", groupId);
-  if (deleteErr) {
-    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa vĩnh viễn phòng này.", 500);
-  }
-
-  const keySet = new Set<string>();
-  if (typedGroup.cover_storage_path) keySet.add(typedGroup.cover_storage_path);
-  for (const row of (photoRows ?? []) as Array<{
-    storage_path?: string | null;
-    thumbnail_storage_path?: string | null;
-  }>) {
-    if (row.storage_path) keySet.add(row.storage_path);
-    if (row.thumbnail_storage_path) keySet.add(row.thumbnail_storage_path);
-  }
-
-  if (keySet.size > 0) {
-    const keys = Array.from(keySet);
-    runInBackground(() => deleteObjectsFromR2InBatches(keys, 10));
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "room.hard_delete",
-      targetType: "group",
-      targetId: groupId,
-      metadata: {
-        name: typedGroup.name,
-        visibility: typedGroup.visibility,
-        createdBy: typedGroup.created_by,
-        r2KeysQueued: keySet.size,
-      },
-      req,
-    }),
-  ]);
-
-  return {
-    deletedRoomId: groupId,
-    deletedName: typedGroup.name,
-    mediaCount: keySet.size,
-  };
-}
-
-export async function bulkSoftDeleteAdminRooms(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupIds: string[],
-  req?: Request,
-  options?: { skipAudit?: boolean },
-): Promise<{ deletedCount: number }> {
-  const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
-  if (uniqueIds.length === 0) {
-    throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
-  }
-
-  const nowIso = new Date().toISOString();
-  const { data: updatedRows, error } = await adminClient
-    .from("groups")
-    .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
-    .in("id", uniqueIds)
-    .is("deleted_at", null)
-    .select("id");
-
-  if (error) {
-    throw new AppError("ADMIN_ROOM_BULK_DELETE_FAILED", "Không thể đưa hàng loạt phòng vào thùng rác.", 500);
-  }
-
-  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((g) => g.id);
-  if (affectedIds.length === 0) {
-    return { deletedCount: 0 };
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    options?.skipAudit
-      ? Promise.resolve()
-      : recordAdminAuditLog(adminClient, {
-          actorUserId: actor.userId,
-          actorEmail: actor.email,
-          action: "room.bulk_soft_delete",
-          targetType: "group",
-          targetId: null,
-          metadata: { deletedCount: affectedIds.length, groupIds: affectedIds },
-          req,
-        }),
-  ]);
-
-  return { deletedCount: affectedIds.length };
-}
-
-export async function bulkRestoreAdminRooms(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupIds: string[],
-  req?: Request,
-): Promise<{ restoredCount: number }> {
-  const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
-  if (uniqueIds.length === 0) {
-    throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
-  }
-
-  const nowIso = new Date().toISOString();
-  const { data: updatedRows, error } = await adminClient
-    .from("groups")
-    .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
-    .in("id", uniqueIds)
-    .not("deleted_at", "is", null)
-    .select("id");
-
-  if (error) {
-    throw new AppError("ADMIN_ROOM_BULK_RESTORE_FAILED", "Không thể khôi phục hàng loạt phòng.", 500);
-  }
-
-  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((g) => g.id);
-  if (affectedIds.length === 0) {
-    return { restoredCount: 0 };
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "room.bulk_restore",
-      targetType: "group",
-      targetId: null,
-      metadata: { restoredCount: affectedIds.length, groupIds: affectedIds },
-      req,
-    }),
-  ]);
-
-  return { restoredCount: affectedIds.length };
-}
-
-export async function bulkHardDeleteAdminRooms(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  groupIds: string[],
-  req?: Request,
-  options?: { skipAudit?: boolean },
-): Promise<{ deletedCount: number; mediaCount: number }> {
-  assertSuperAdminForHardDelete(actor);
-  const uniqueIds = Array.from(new Set(groupIds.filter((id) => UUID_RE.test(id)))).slice(0, 50);
-  if (uniqueIds.length === 0) {
-    throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
-  }
-
-  const [{ data: groups }, { data: photos }] = await Promise.all([
-    adminClient
-      .from("groups")
-      .select("id, name, cover_storage_path")
-      .in("id", uniqueIds),
-    adminClient
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .in("group_id", uniqueIds),
-  ]);
-
-  const foundGroups = (groups ?? []) as Array<{
-    id: string;
-    name: string;
-    cover_storage_path: string | null;
-  }>;
-  if (foundGroups.length === 0) {
-    return { deletedCount: 0, mediaCount: 0 };
-  }
-
-  const foundIds = foundGroups.map((g) => g.id);
-  const { error } = await adminClient.from("groups").delete().in("id", foundIds);
-  if (error) {
-    throw new AppError("ADMIN_ROOM_BULK_DELETE_FAILED", "Không thể xóa vĩnh viễn hàng loạt phòng.", 500);
-  }
-
-  const keySet = new Set<string>();
-  for (const g of foundGroups) {
-    if (g.cover_storage_path) keySet.add(g.cover_storage_path);
-  }
-  for (const p of (photos ?? []) as Array<{
-    storage_path?: string | null;
-    thumbnail_storage_path?: string | null;
-  }>) {
-    if (p.storage_path) keySet.add(p.storage_path);
-    if (p.thumbnail_storage_path) keySet.add(p.thumbnail_storage_path);
-  }
-
-  if (keySet.size > 0) {
-    const keys = Array.from(keySet);
-    runInBackground(() => deleteObjectsFromR2InBatches(keys, 10));
-  }
-
-  await Promise.all([
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    options?.skipAudit
-      ? Promise.resolve()
-      : recordAdminAuditLog(adminClient, {
-          actorUserId: actor.userId,
-          actorEmail: actor.email,
-          action: "room.bulk_hard_delete",
-          targetType: "group",
-          targetId: null,
-          metadata: {
-            deletedCount: foundIds.length,
-            groupIds: foundIds,
-            r2KeysQueued: keySet.size,
-          },
-          req,
-        }),
-  ]);
-
-  return { deletedCount: foundIds.length, mediaCount: keySet.size };
-}
-
-export async function purgeTrashedAdminRooms(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  olderThanDays: number,
-  req?: Request,
-): Promise<{ deletedCount: number; mediaCount: number }> {
-  assertSuperAdminForHardDelete(actor);
-  const safeDays = Math.max(0, Math.min(365, Math.floor(olderThanDays)));
-  const cutoffIso = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000).toISOString();
-
-  const { data: trashedGroups, error } = await adminClient
-    .from("groups")
-    .select("id")
-    .not("deleted_at", "is", null)
-    .lte("deleted_at", cutoffIso)
-    .limit(100);
-
-  if (error) {
-    throw new AppError("ADMIN_PURGE_TRASH_FAILED", "Không thể tìm phòng trong thùng rác để dọn.", 500);
-  }
-
-  const ids = ((trashedGroups ?? []) as Array<{ id: string }>).map((g) => g.id);
-  if (ids.length === 0) {
-    return { deletedCount: 0, mediaCount: 0 };
-  }
-
-  const res = await bulkHardDeleteAdminRooms(adminClient, actor, ids, req, { skipAudit: true });
-  await recordAdminAuditLog(adminClient, {
-    actorUserId: actor.userId,
-    actorEmail: actor.email,
-    action: "room.purge_trash",
-    targetType: "group",
-    targetId: null,
-    metadata: {
-      olderThanDays: safeDays,
-      cutoffIso,
-      deletedCount: res.deletedCount,
-      mediaCount: res.mediaCount,
-    },
-    req,
-  });
-
-  return res;
-}
-

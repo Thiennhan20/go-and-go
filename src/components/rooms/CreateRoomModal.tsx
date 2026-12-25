@@ -18,10 +18,18 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LocationMapPickerModal } from "@/components/location/LocationMapPickerModal";
-import { ManualAddressModal } from "@/components/location/ManualAddressModal";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+
+const LocationMapPickerModal = dynamic(
+  () => import("@/components/location/LocationMapPickerModal").then((m) => m.LocationMapPickerModal),
+  { ssr: false },
+);
+const ManualAddressModal = dynamic(
+  () => import("@/components/location/ManualAddressModal").then((m) => m.ManualAddressModal),
+  { ssr: false },
+);
 import { trackEvent } from "@/lib/analytics/client";
 import {
   formatCoordsFallback,

@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { getSiteUrl, isSupabaseConfigured } from "@/lib/env";
 import { verifyAdminDualKey } from "@/lib/security/admin-auth";
 import { sanitizeInternalNextPath } from "@/lib/security/http";
+import { getUserBanState } from "@/lib/security/user-ban";
 import { redirectWithAuthCookies } from "@/lib/supabase/cookies";
 import {
   extractUserContactEmail,
@@ -147,6 +148,16 @@ export async function GET(request: NextRequest) {
     await supabase.auth.signOut();
     return redirectWithCookies(
       `${origin}/login?next=${encodeURIComponent(safeNext)}&auth_error=email_not_verified`,
+      pendingCookies,
+      request,
+    );
+  }
+
+  const banState = await getUserBanState(authedUser.id);
+  if (banState.isBanned) {
+    await supabase.auth.signOut();
+    return redirectWithCookies(
+      `${origin}/login?next=${encodeURIComponent(safeNext)}&auth_error=account_banned`,
       pendingCookies,
       request,
     );

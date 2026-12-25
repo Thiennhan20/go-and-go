@@ -1,11 +1,9 @@
 import crypto from "node:crypto";
 import { sanitizeAndCompressImage } from "../../domain/image-sanitizer";
 import {
-  buildKeysetCursorFilter,
   clampPageLimit,
   decodeTimeIdCursor,
   encodeTimeIdCursor,
-  sanitizeSearchToken,
 } from "../../domain/pagination";
 import { buildDefaultRoomName } from "../../domain/room-defaults";
 import { isRoomExpired } from "../../domain/room-expiry";
@@ -19,22 +17,14 @@ import type {
   GroupSummary,
   GroupSwitcherItem,
   InvitePreview,
-  LobbyRoomCard,
   PaginatedResult,
-  PublicPhotoFeedItem,
   RoomComment,
   RoomHubPayload,
 } from "../../domain/types";
 import { getSupabaseServiceRoleKey, isSupabaseConfigured } from "../../env";
 import {
-  type CachedLobbyBasePayload,
-  type CachedLobbyStats,
-  getCachedLobbyPage1,
-  getCachedUserPhotoFeedPage1,
-  getLobbyPage1RemainingTtl,
   invalidatePublicCaches,
-  setCachedLobbyPage1,
-  setCachedUserPhotoFeedPage1,
+  invalidateUserFeedCache,
 } from "../../redis/app-cache";
 import {
   hashRoomPassword,
@@ -42,17 +32,16 @@ import {
   ROOM_PASSWORD_MIN_LENGTH,
   verifyRoomPassword,
 } from "../../security/room-password";
-import { runInBackground } from "../../server/background";
 import {
   buildCoverObjectKey,
   deleteObjectFromR2,
   uploadBufferToR2,
 } from "../../storage/r2";
+import { broadcastRoomSyncEvent } from "../../supabase/realtime-broadcast";
 import {
   AppError,
   type CreateGroupInput,
   type CursorPageOptions,
-  type ListLobbyRoomsOptions,
   type UpdateGroupInput,
 } from "../repository";
 import { type SupabaseRepoContext } from "./context";
@@ -67,8 +56,22 @@ import {
 import {
   type DbPhotoWithLikesRow,
   extractEmbeddedPhotoLikes,
+  LUNCH_PHOTO_SELECT_COLUMNS,
+  ROOM_COMMENT_SELECT_COLUMNS,
   signR2Photos,
 } from "./social-photos";
+
+export {
+  listLobbyRoomsPage,
+  listPublicPhotoFeedPage,
+  warmLobbyPage1CacheIfStale,
+} from "./lobby-feed";
+
+const GROUP_SELECT_COLUMNS =
+  "id, name, created_by, visibility, cover_storage_path, has_password, expires_at, meeting_lat, meeting_lng, meeting_label, created_at, updated_at";
+const GROUP_MEMBER_SELECT_COLUMNS = "id, group_id, user_id, role, joined_at";
+const GROUP_INVITE_SELECT_COLUMNS =
+  "id, group_id, token, created_by, expires_at, revoked_at, created_at";
 
 const INVITE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -88,11 +91,15 @@ export async function joinGroupByInvite(
   ctx: SupabaseRepoContext,
   token: string,
 ): Promise<{ groupId: string }> {
+  const { user } = await ctx.requireUser();
   const { data, error } = await ctx.callAuthenticatedRpc("rpc_join_group_by_invite", {
     p_token: token,
   });
   if (error) throw mapRpcError(error);
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true }),
+    invalidateUserFeedCache(user.id),
+  ]);
   return { groupId: data as string };
 }
 
@@ -129,7 +136,10 @@ export async function joinGroup(
       p_group_id: groupId,
     });
     if (error) throw mapRpcError(error);
-    await invalidatePublicCaches({ lobby: true, feed: true });
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true }),
+      invalidateUserFeedCache(user.id),
+    ]);
     return { groupId: data as string };
   }
 
@@ -198,390 +208,8 @@ export async function joinGroup(
 
   if (insertErr) throw mapRpcError(insertErr);
 
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  await invalidatePublicCaches({ lobby: true });
   return { groupId };
-}
-
-async function hydrateLobbyBaseFromGroups(
-  ctx: SupabaseRepoContext,
-  rawRows: DbGroupRow[],
-): Promise<CachedLobbyBasePayload> {
-  if (rawRows.length === 0) {
-    return { groups: [], creators: [], stats: [] };
-  }
-
-  const groupIds = rawRows.map((row) => row.id);
-  const creatorIds = rawRows.map((row) => row.created_by);
-
-  const [groups, profileMap, { data: statsData, error: statsErr }] = await Promise.all([
-    Promise.all(rawRows.map((row) => signGroupCover(mapGroup(row), row.cover_storage_path))),
-    ctx.fetchProfileMetaMap(creatorIds, null),
-    ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: groupIds }),
-  ]);
-
-  const stats: Array<[string, CachedLobbyStats]> = [];
-
-  if (!statsErr && Array.isArray(statsData)) {
-    for (const row of statsData as Array<{
-      group_id: string;
-      member_count: number | string;
-      photo_count: number | string;
-      like_count: number | string;
-      comment_count: number | string;
-    }>) {
-      stats.push([
-        row.group_id,
-        {
-          memberCount: Number(row.member_count ?? 0),
-          photoCount: Number(row.photo_count ?? 0),
-          likeCount: Number(row.like_count ?? 0),
-          commentCount: Number(row.comment_count ?? 0),
-        },
-      ]);
-    }
-  }
-
-  return {
-    groups,
-    creators: Array.from(profileMap.entries()),
-    stats,
-  };
-}
-
-type LobbyMembershipRow = {
-  group_id: string;
-  role: string;
-  groups?:
-    | {
-        meeting_lat: number | null;
-        meeting_lng: number | null;
-        meeting_label: string | null;
-      }
-    | Array<{
-        meeting_lat: number | null;
-        meeting_lng: number | null;
-        meeting_label: string | null;
-      }>
-    | null;
-};
-
-async function fetchUserMembershipsForGroups(
-  supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
-  userId: string | null,
-  groupIds: string[],
-): Promise<LobbyMembershipRow[]> {
-  if (!userId || groupIds.length === 0) return [];
-  const { data } = await supabase
-    .from("group_members")
-    .select("group_id, role, groups(meeting_lat, meeting_lng, meeting_label)")
-    .eq("user_id", userId)
-    .in("group_id", groupIds);
-  return (data ?? []) as unknown as LobbyMembershipRow[];
-}
-
-async function assembleLobbyCards(
-  supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
-  userId: string | null,
-  base: CachedLobbyBasePayload,
-  preloadedMemberships?: LobbyMembershipRow[],
-): Promise<LobbyRoomCard[]> {
-  if (base.groups.length === 0) return [];
-
-  const groupIds = base.groups.map((group) => group.id);
-  const myMemberships =
-    preloadedMemberships ?? (await fetchUserMembershipsForGroups(supabase, userId, groupIds));
-
-  const myRoleByGroup = new Map<string, GroupRole>();
-  const myLocByGroup = new Map<
-    string,
-    { meeting_lat: number | null; meeting_lng: number | null; meeting_label: string | null }
-  >();
-  for (const m of myMemberships ?? []) {
-    myRoleByGroup.set(m.group_id, m.role as GroupRole);
-    const loc = Array.isArray(m.groups) ? m.groups[0] : m.groups;
-    if (loc) {
-      myLocByGroup.set(m.group_id, loc);
-    }
-  }
-
-  const profileMap = new Map(base.creators);
-  const statsMap = new Map(base.stats);
-
-  return base.groups.map((group) => {
-    const myRole = myRoleByGroup.get(group.id) ?? null;
-    const isMember = myRole !== null;
-    const expired = isRoomExpired(group.expiresAt);
-    const creatorMeta = profileMap.get(group.createdBy);
-    const stats = statsMap.get(group.id);
-
-    let safeGroup: Group;
-    if (isMember) {
-      const memberLoc = myLocByGroup.get(group.id);
-      safeGroup =
-        memberLoc && (group.meetingLat == null || group.meetingLabel == null)
-          ? {
-              ...group,
-              meetingLat: memberLoc.meeting_lat ?? group.meetingLat,
-              meetingLng: memberLoc.meeting_lng ?? group.meetingLng,
-              meetingLabel: memberLoc.meeting_label ?? group.meetingLabel,
-            }
-          : group;
-    } else {
-      safeGroup = maskGroupLocationForNonMember(group);
-    }
-
-    return {
-      group: safeGroup,
-      creatorName: creatorMeta?.name || "Thành viên",
-      creatorAvatarUrl: creatorMeta?.avatarUrl ?? null,
-      memberCount: stats?.memberCount ?? 1,
-      isMember,
-      myRole,
-      isExpired: expired,
-      photoCount: stats?.photoCount ?? 0,
-      likeCount: stats?.likeCount ?? 0,
-      commentCount: stats?.commentCount ?? 0,
-    };
-  });
-}
-
-async function fetchLobbyGroupRows(
-  ctx: SupabaseRepoContext,
-  params: {
-    visibility: "all" | "public" | "private";
-    q: string;
-    cursor: { ts: string; id: string } | null;
-    limit: number;
-  },
-) {
-  const { data, error } = await ctx.callViewerRpc(
-    "rpc_list_lobby_groups",
-    {
-      p_show_expired: false,
-      p_visibility: params.visibility !== "all" ? params.visibility : null,
-      p_query: params.q || null,
-      p_cursor_ts: params.cursor?.ts ?? null,
-      p_cursor_id: params.cursor?.id ?? null,
-      p_limit: params.limit + 1,
-    },
-    null,
-  );
-
-  return { data: error ? null : ((data ?? []) as DbGroupRow[]), error };
-}
-
-export async function listLobbyRoomsPage(
-  ctx: SupabaseRepoContext,
-  options: ListLobbyRoomsOptions = {},
-): Promise<PaginatedResult<LobbyRoomCard>> {
-  if (!isSupabaseConfigured()) return { items: [], nextCursor: null, hasMore: false };
-
-  const limit = clampPageLimit(options.limit, 8, 24);
-  const cursor = decodeTimeIdCursor(options.cursor);
-  const q = sanitizeSearchToken(options.q || "");
-  const visibility: "all" | "public" | "private" =
-    options.visibility && options.visibility !== "all" ? options.visibility : "all";
-  const isDefaultPage1 = !cursor && limit === 8 && !q && visibility === "all";
-
-  const [{ supabase, user }, cachedPage1] = await Promise.all([
-    ctx.readAuthContext(),
-    isDefaultPage1 ? getCachedLobbyPage1() : Promise.resolve(null),
-  ]);
-
-  if (cachedPage1) {
-    const activeGroups = cachedPage1.groups.filter((g) => !isRoomExpired(g.expiresAt));
-    const items = await assembleLobbyCards(supabase, user?.id ?? null, {
-      ...cachedPage1,
-      groups: activeGroups,
-    });
-    return {
-      items,
-      nextCursor: cachedPage1.nextCursor,
-      hasMore: cachedPage1.hasMore,
-    };
-  }
-
-  const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
-    visibility,
-    q,
-    cursor,
-    limit,
-  });
-
-  if (error) throw mapRpcError(error);
-
-  const allFetchedRows = (groupsData ?? []).filter((row) =>
-    row.expires_at ? !isRoomExpired(row.expires_at) : true,
-  );
-  const hasMore = allFetchedRows.length > limit;
-  const pageRows = hasMore ? allFetchedRows.slice(0, limit) : allFetchedRows;
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
-
-  const pageGroupIds = pageRows.map((g) => g.id);
-  const [base, memberships] = await Promise.all([
-    hydrateLobbyBaseFromGroups(ctx, pageRows),
-    fetchUserMembershipsForGroups(supabase, user?.id ?? null, pageGroupIds),
-  ]);
-  if (isDefaultPage1) {
-    runInBackground(() => setCachedLobbyPage1({ ...base, nextCursor, hasMore }));
-  }
-
-  const items = await assembleLobbyCards(supabase, user?.id ?? null, base, memberships);
-  return { items, nextCursor, hasMore };
-}
-
-export async function warmLobbyPage1CacheIfStale(ctx: SupabaseRepoContext): Promise<void> {
-  if (!isSupabaseConfigured()) return;
-  const remainingTtl = await getLobbyPage1RemainingTtl();
-  if (remainingTtl === null || remainingTtl > 90) return;
-
-  const limit = 8;
-  const { data: groupsData, error } = await fetchLobbyGroupRows(ctx, {
-    visibility: "all",
-    q: "",
-    cursor: null,
-    limit,
-  });
-
-  if (error) return;
-
-  const allFetchedRows = (groupsData ?? []).filter((row) =>
-    row.expires_at ? !isRoomExpired(row.expires_at) : true,
-  );
-  const hasMore = allFetchedRows.length > limit;
-  const pageRows = hasMore ? allFetchedRows.slice(0, limit) : allFetchedRows;
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
-
-  const base = await hydrateLobbyBaseFromGroups(ctx, pageRows);
-  await setCachedLobbyPage1({ ...base, nextCursor, hasMore });
-}
-
-async function hydrateFeedItemsForRows(
-  ctx: SupabaseRepoContext,
-  supabase: Awaited<ReturnType<typeof ctx.getServerClient>>,
-  rows: DbPhotoWithLikesRow[],
-  groupMap: Map<string, { id: string; name: string }>,
-  userId: string,
-): Promise<PublicPhotoFeedItem[]> {
-  if (rows.length === 0) return [];
-  const uploaderIds = rows.map((r) => r.uploaded_by);
-  const profileMap = await ctx.fetchProfileMetaMap(uploaderIds, userId);
-  const signed = await signR2Photos(
-    supabase,
-    rows,
-    profileMap,
-    userId,
-    false,
-    extractEmbeddedPhotoLikes(rows),
-  );
-  return signed.map((photo) => {
-    const grp = groupMap.get(photo.groupId)!;
-    return {
-      photo,
-      groupId: grp.id,
-      groupName: grp.name,
-      createdDate: getVietnamDateString(new Date(photo.createdAt)),
-    };
-  });
-}
-
-async function fetchViewerJoinedPublicGroups(
-  supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
-  userId: string,
-): Promise<Array<{ id: string; name: string }>> {
-  const { data: joinedData, error } = await supabase
-    .from("group_members")
-    .select("group_id, groups!inner(id, name, visibility, deleted_at)")
-    .eq("user_id", userId)
-    .eq("groups.visibility", "public")
-    .is("groups.deleted_at", null);
-
-  if (error || !joinedData) return [];
-
-  const seen = new Set<string>();
-  const result: Array<{ id: string; name: string }> = [];
-  for (const row of joinedData as unknown as Array<{
-    group_id: string;
-    groups:
-      | { id: string; name: string }
-      | Array<{ id: string; name: string }>
-      | null;
-  }>) {
-    const grp = Array.isArray(row.groups) ? row.groups[0] : row.groups;
-    if (grp && grp.id && !seen.has(grp.id)) {
-      seen.add(grp.id);
-      result.push({
-        id: grp.id,
-        name: grp.name,
-      });
-    }
-  }
-  return result;
-}
-
-export async function listPublicPhotoFeedPage(
-  ctx: SupabaseRepoContext,
-  options: CursorPageOptions = {},
-): Promise<PaginatedResult<PublicPhotoFeedItem>> {
-  if (!isSupabaseConfigured()) return { items: [], nextCursor: null, hasMore: false };
-  const { supabase, user } = await ctx.readAuthContext();
-  if (!user) return { items: [], nextCursor: null, hasMore: false };
-
-  const limit = clampPageLimit(options.limit, 12, 30);
-  const cursor = decodeTimeIdCursor(options.cursor);
-  const isDefaultPage1 = !cursor && limit === 12;
-
-  if (isDefaultPage1) {
-    const cachedPage = await getCachedUserPhotoFeedPage1(user.id);
-    if (cachedPage) return cachedPage;
-  }
-
-  const groups = await fetchViewerJoinedPublicGroups(supabase, user.id);
-  if (groups.length === 0) {
-    const emptyPage = { items: [], nextCursor: null, hasMore: false };
-    if (isDefaultPage1) runInBackground(() => setCachedUserPhotoFeedPage1(user.id, emptyPage));
-    return emptyPage;
-  }
-
-  const groupMap = new Map(groups.map((g) => [g.id, g]));
-  let query = supabase
-    .from("lunch_photos")
-    .select("*, photo_likes(user_id)")
-    .is("deleted_at", null)
-    .in(
-      "group_id",
-      groups.map((g) => g.id),
-    );
-
-  if (cursor) {
-    query = query.or(buildKeysetCursorFilter(cursor));
-  }
-
-  const { data: photosData, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
-
-  if (error) throw mapRpcError(error);
-
-  const rawRows = (photosData ?? []) as DbPhotoWithLikesRow[];
-  const hasMore = rawRows.length > limit;
-  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
-
-  const items = await hydrateFeedItemsForRows(ctx, supabase, pageRows, groupMap, user.id);
-  const page: PaginatedResult<PublicPhotoFeedItem> = { items, nextCursor, hasMore };
-
-  if (isDefaultPage1) {
-    runInBackground(() => setCachedUserPhotoFeedPage1(user.id, page));
-  }
-  return page;
 }
 
 export async function listMyGroupSwitcher(
@@ -629,7 +257,7 @@ export async function listMyGroupsPage(
   let query = supabase
     .from("group_members")
     .select(
-      "id, joined_at, role, groups!inner(*, member_totals:group_members(count))",
+      `id, joined_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
     )
     .eq("user_id", user.id)
     .is("groups.deleted_at", null);
@@ -828,7 +456,7 @@ export async function getRoomHub(
       .eq("group_id", groupId),
     supabase
       .from("lunch_photos")
-      .select("*, photo_likes(user_id)")
+      .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, photo_likes(user_id)`)
       .eq("group_id", groupId)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
@@ -841,7 +469,7 @@ export async function getRoomHub(
       .is("deleted_at", null),
     supabase
       .from("room_comments")
-      .select("*")
+      .select(ROOM_COMMENT_SELECT_COLUMNS)
       .eq("group_id", groupId)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
@@ -954,7 +582,10 @@ export async function getGroupOverview(
     await Promise.all([
       signGroupCover(rawGroup, groupRow.cover_storage_path),
       isMember
-        ? supabase.from("group_members").select("*").eq("group_id", groupId)
+        ? supabase
+            .from("group_members")
+            .select(GROUP_MEMBER_SELECT_COLUMNS)
+            .eq("group_id", groupId)
         : Promise.resolve({ data: [] }),
       !isMember
         ? ctx.callPublicRpc("rpc_lobby_room_stats", { p_group_ids: [groupId] })
@@ -962,7 +593,7 @@ export async function getGroupOverview(
       isOwner
         ? supabase
             .from("group_invites")
-            .select("*")
+            .select(GROUP_INVITE_SELECT_COLUMNS)
             .eq("group_id", groupId)
             .is("revoked_at", null)
             .gt("expires_at", new Date().toISOString())
@@ -1086,10 +717,16 @@ export async function updateGroup(
     .update(patch)
     .eq("id", groupId)
     .is("deleted_at", null)
-    .select("*")
+    .select(GROUP_SELECT_COLUMNS)
     .single();
   if (error) throw mapRpcError(error);
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  const visibilityChanged = nextVisibility !== currentVisibility;
+  const shouldInvalidateFeed =
+    visibilityChanged || (nextVisibility === "public" && input.name !== undefined);
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: shouldInvalidateFeed }),
+    broadcastRoomSyncEvent(groupId, { kind: "room_updated" }),
+  ]);
   const updatedRow = data as DbGroupRow;
   return signGroupCover(mapGroup(updatedRow), updatedRow.cover_storage_path);
 }
@@ -1116,7 +753,7 @@ export async function createOrRotateInvite(
       created_by: userId,
       expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
     })
-    .select("*")
+    .select(GROUP_INVITE_SELECT_COLUMNS)
     .single();
   if (error) throw mapRpcError(error);
 
@@ -1167,7 +804,11 @@ export async function removeMember(
     .eq("group_id", groupId)
     .eq("user_id", targetUserId);
   if (error) throw mapRpcError(error);
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true }),
+    invalidateUserFeedCache(targetUserId),
+    broadcastRoomSyncEvent(groupId, { kind: "member_removed", userId: targetUserId }),
+  ]);
 }
 
 export async function deleteGroup(
@@ -1190,7 +831,7 @@ export async function deleteGroup(
     })
     .eq("id", groupId)
     .is("deleted_at", null)
-    .select("id")
+    .select("id, visibility")
     .maybeSingle();
 
   if (error) throw mapRpcError(error);
@@ -1198,5 +839,9 @@ export async function deleteGroup(
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
 
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  const isPublic = (updated as { visibility?: string }).visibility !== "private";
+  await Promise.all([
+    invalidatePublicCaches({ lobby: true, feed: isPublic }),
+    broadcastRoomSyncEvent(groupId, { kind: "room_deleted" }),
+  ]);
 }

@@ -44,3 +44,38 @@ export function formatVietnamTime(isoTimestamp: string): string {
   }).format(dt);
 }
 
+/**
+ * Định dạng thời gian thông minh theo múi giờ Việt Nam cho phòng kéo dài nhiều ngày:
+ * - Cùng ngày: "14:25"
+ * - Hôm qua: "Hôm qua · 14:25"
+ * - Khác năm: "24/12/2025 · 14:25"
+ * - Ngày khác cùng năm: "24/12 · 14:25"
+ */
+export function formatVietnamSmartTimestamp(
+  isoTimestamp: string,
+  referenceNow: Date = new Date(),
+): string {
+  const target = new Date(isoTimestamp);
+  if (Number.isNaN(target.getTime())) return "";
+
+  const timeText = formatVietnamTime(isoTimestamp);
+  const targetDateStr = getVietnamDateString(target);
+  const todayStr = getVietnamDateString(referenceNow);
+
+  if (targetDateStr === todayStr) {
+    return timeText;
+  }
+
+  const yesterdayDate = new Date(referenceNow.getTime() - 24 * 60 * 60 * 1000);
+  if (targetDateStr === getVietnamDateString(yesterdayDate)) {
+    return `Hôm qua · ${timeText}`;
+  }
+
+  const [ty, tm, td] = targetDateStr.split("-");
+  const [ry] = todayStr.split("-");
+  if (ty !== ry) {
+    return `${td}/${tm}/${ty} · ${timeText}`;
+  }
+  return `${td}/${tm} · ${timeText}`;
+}
+

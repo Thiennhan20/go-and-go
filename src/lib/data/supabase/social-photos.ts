@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  detectImageMime,
   MAX_PHOTO_BYTES,
   MAX_THUMB_BYTES,
   sanitizeAndCompressImage,
@@ -14,15 +15,22 @@ import {
 import { buildGoogleMapsPlaceUrl } from "../../domain/places-categories";
 import type { LunchPhoto, PaginatedResult, RoomComment } from "../../domain/types";
 import { invalidatePublicCaches } from "../../redis/app-cache";
+import { runInBackground } from "../../server/background";
 import {
   buildPostPhotoObjectKey,
   buildPostThumbObjectKey,
-  createPresignedR2Url,
   createPresignedR2PutUrl,
+  createPresignedR2Url,
   deleteObjectFromR2,
   headObjectFromR2,
+  readR2ObjectHeadBytes,
   uploadBufferToR2,
 } from "../../storage/r2";
+import {
+  enqueueR2CleanupKeys,
+  processR2CleanupQueue,
+} from "../../storage/r2-cleanup-queue";
+import { broadcastRoomSyncEvent } from "../../supabase/realtime-broadcast";
 import {
   AppError,
   type CommitDirectPhotoInput,
@@ -41,11 +49,30 @@ import {
   type ProfileMeta,
 } from "./mappers";
 
+export const LUNCH_PHOTO_SELECT_COLUMNS =
+  "id, group_id, uploaded_by, storage_path, thumbnail_storage_path, caption, location_label, location_lat, location_lng, mime_type, size_bytes, width, height, created_at";
+
+export const ROOM_COMMENT_SELECT_COLUMNS =
+  "id, group_id, user_id, content, created_at";
+
 export type PhotoLikeRow = { photo_id: string; user_id: string };
 
 export type DbPhotoWithLikesRow = DbPhotoRow & {
   photo_likes?: Array<{ user_id: string }> | null;
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PENDING_TICKET_TTL_MS = 15 * 60_000;
+
+function isMissingTableOrColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    error.code === "42703" ||
+    /does not exist|schema cache/i.test(error.message ?? "")
+  );
+}
 
 export function extractEmbeddedPhotoLikes(
   rows: DbPhotoWithLikesRow[],
@@ -166,7 +193,7 @@ export async function listRoomPhotosPage(
 
   let query = supabase
     .from("lunch_photos")
-    .select("*, photo_likes(user_id)")
+    .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, photo_likes(user_id)`)
     .eq("group_id", groupId)
     .is("deleted_at", null);
   if (cursor) {
@@ -180,7 +207,7 @@ export async function listRoomPhotosPage(
 
   if (error) throw mapRpcError(error);
 
-  const rawRows = (photosData ?? []) as DbPhotoWithLikesRow[];
+  const rawRows = (photosData ?? []) as unknown as DbPhotoWithLikesRow[];
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
   const lastRow = pageRows[pageRows.length - 1];
@@ -206,8 +233,6 @@ export async function listRoomPhotosPage(
   return { items, nextCursor, hasMore };
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function normalizePhotoMetadata(input: {
   caption?: string | null;
   locationLabel?: string | null;
@@ -226,17 +251,23 @@ function normalizePhotoMetadata(input: {
 async function assertGroupAcceptsPhotos(
   supabase: SupabaseServerClient,
   groupId: string,
-) {
-  const { data: groupData } = await supabase
+): Promise<{ visibility: "public" | "private" }> {
+  const { data: groupData, error } = await supabase
     .from("groups")
-    .select("id")
+    .select("id, visibility")
     .eq("id", groupId)
     .is("deleted_at", null)
     .maybeSingle();
 
+  if (error) {
+    throw mapRpcError(error);
+  }
   if (!groupData) {
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
+  return {
+    visibility: (groupData as { visibility?: string }).visibility === "private" ? "private" : "public",
+  };
 }
 
 async function insertLunchPhotoWithThumbFallback(
@@ -247,11 +278,11 @@ async function insertLunchPhotoWithThumbFallback(
   const firstAttempt = await supabase
     .from("lunch_photos")
     .insert(thumbKey ? { ...payload, thumbnail_storage_path: thumbKey } : payload)
-    .select("*")
+    .select(LUNCH_PHOTO_SELECT_COLUMNS)
     .single();
 
   if (!firstAttempt.error) {
-    return { row: firstAttempt.data as DbPhotoRow, error: null, droppedThumb: false };
+    return { row: firstAttempt.data as unknown as DbPhotoRow, error: null, droppedThumb: false };
   }
 
   const errMsg = firstAttempt.error.message || "";
@@ -260,10 +291,10 @@ async function insertLunchPhotoWithThumbFallback(
     const retry = await supabase
       .from("lunch_photos")
       .insert(payload)
-      .select("*")
+      .select(LUNCH_PHOTO_SELECT_COLUMNS)
       .single();
     return {
-      row: (retry.data as DbPhotoRow | null) ?? null,
+      row: (retry.data as unknown as DbPhotoRow | null) ?? null,
       error: retry.error,
       droppedThumb: true,
     };
@@ -272,12 +303,70 @@ async function insertLunchPhotoWithThumbFallback(
   return { row: null, error: firstAttempt.error, droppedThumb: false };
 }
 
+function scheduleQueueCleanup(ctx: SupabaseRepoContext, keys: string[], reason: string) {
+  if (keys.length === 0) return;
+  const admin = ctx.getAdminClient();
+  runInBackground(async () => {
+    try {
+      const enq = await enqueueR2CleanupKeys(admin, keys, reason);
+      if (enq.mode === "queue" && enq.queuedCount > 0) {
+        await processR2CleanupQueue(admin, { batchSize: Math.min(20, enq.queuedCount), maxDurationMs: 10_000 });
+      }
+    } catch (err) {
+      console.error("[PHOTO_R2_CLEANUP_QUEUE_ERROR]", { reason, count: keys.length, err });
+    }
+  });
+}
+
+async function resolveIdempotentExistingPhoto(
+  ctx: SupabaseRepoContext,
+  supabase: SupabaseServerClient,
+  groupId: string,
+  userId: string,
+  role: "owner" | "member",
+  photoId: string,
+): Promise<LunchPhoto | null> {
+  const admin = ctx.getAdminClient();
+  const { data: existing, error } = await admin
+    .from("lunch_photos")
+    .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, deleted_at`)
+    .eq("id", photoId)
+    .maybeSingle();
+
+  if (error) {
+    throw mapRpcError(error);
+  }
+  if (!existing) {
+    return null;
+  }
+
+  const typed = existing as unknown as DbPhotoRow & { deleted_at?: string | null };
+  if (typed.group_id !== groupId || typed.uploaded_by !== userId) {
+    throw new AppError(
+      "PHOTO_ALREADY_EXISTS",
+      "Mã ảnh này đã được sử dụng trong hệ thống.",
+      409,
+    );
+  }
+  if (typed.deleted_at) {
+    throw new AppError(
+      "PHOTO_ALREADY_DELETED",
+      "Ảnh này đã bị xóa trước đó.",
+      409,
+    );
+  }
+
+  const profileMap = await ctx.fetchProfileMetaMap([userId], userId);
+  const signed = await signR2Photos(supabase, [typed], profileMap, userId, role === "owner");
+  return signed[0];
+}
+
 export async function createDirectPhotoUploadTicket(
   ctx: SupabaseRepoContext,
   groupId: string,
   input: CreatePhotoUploadTicketInput,
 ): Promise<DirectPhotoUploadTicket> {
-  const { supabase } = await ctx.requireMemberRole(groupId);
+  const { supabase, userId } = await ctx.requireMemberRole(groupId);
   if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > MAX_PHOTO_BYTES) {
     throw new AppError("INVALID_IMAGE", "Ảnh vượt quá giới hạn 5 MB hoặc không hợp lệ.", 400);
   }
@@ -296,10 +385,29 @@ export async function createDirectPhotoUploadTicket(
   const thumbKey = hasThumb ? buildPostThumbObjectKey(groupId, photoId) : null;
   const expiresIn = 120;
 
-  const [uploadUrl, thumbUploadUrl] = await Promise.all([
+  const admin = ctx.getAdminClient();
+  const pendingExpiresAt = new Date(Date.now() + PENDING_TICKET_TTL_MS).toISOString();
+  const pendingInsert = admin.from("pending_photo_uploads").insert({
+    photo_id: photoId,
+    group_id: groupId,
+    uploaded_by: userId,
+    object_key: objectKey,
+    thumb_key: thumbKey,
+    expected_size_bytes: Math.round(input.sizeBytes),
+    expected_thumb_size_bytes: hasThumb ? Math.round(input.thumbSizeBytes!) : null,
+    status: "pending",
+    expires_at: pendingExpiresAt,
+  });
+
+  const [uploadUrl, thumbUploadUrl, pendingRes] = await Promise.all([
     createPresignedR2PutUrl(objectKey, "image/jpeg", expiresIn),
     thumbKey ? createPresignedR2PutUrl(thumbKey, "image/jpeg", expiresIn) : Promise.resolve(null),
+    pendingInsert,
   ]);
+
+  if (pendingRes.error && !isMissingTableOrColumnError(pendingRes.error)) {
+    console.error("[PENDING_PHOTO_TICKET_INSERT_ERROR]", pendingRes.error);
+  }
 
   return {
     photoId,
@@ -309,6 +417,72 @@ export async function createDirectPhotoUploadTicket(
     thumbUploadUrl,
     expiresIn,
   };
+}
+
+export async function abortDirectPhotoUploadTicket(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  photoId: string,
+): Promise<void> {
+  const { userId } = await ctx.requireMemberRole(groupId);
+  if (!UUID_RE.test(photoId)) {
+    throw new AppError("INVALID_PHOTO_ID", "Mã ảnh không hợp lệ.", 400);
+  }
+
+  const admin = ctx.getAdminClient();
+  // Tuyệt đối không xóa nếu photoId đã tồn tại trong lunch_photos
+  const { data: committedPhoto, error: photoCheckErr } = await admin
+    .from("lunch_photos")
+    .select("id")
+    .eq("id", photoId)
+    .maybeSingle();
+
+  if (photoCheckErr) {
+    throw mapRpcError(photoCheckErr);
+  }
+  if (committedPhoto) {
+    return;
+  }
+
+  const { data: ticketRow, error: ticketErr } = await admin
+    .from("pending_photo_uploads")
+    .select("photo_id, group_id, uploaded_by, object_key, thumb_key, status")
+    .eq("photo_id", photoId)
+    .maybeSingle();
+
+  if (ticketErr) {
+    if (isMissingTableOrColumnError(ticketErr)) {
+      return;
+    }
+    throw mapRpcError(ticketErr);
+  }
+  if (!ticketRow) {
+    return;
+  }
+
+  const ticket = ticketRow as {
+    photo_id: string;
+    group_id: string;
+    uploaded_by: string;
+    object_key: string;
+    thumb_key: string | null;
+    status: string;
+  };
+  if (ticket.group_id !== groupId || ticket.uploaded_by !== userId) {
+    throw new AppError("FORBIDDEN", "Bạn không có quyền hủy phiên tải ảnh này.", 403);
+  }
+  if (ticket.status === "committed") {
+    return;
+  }
+
+  await admin
+    .from("pending_photo_uploads")
+    .update({ status: "aborted" })
+    .eq("photo_id", photoId)
+    .eq("status", "pending");
+
+  const cleanupKeys = [ticket.object_key, ticket.thumb_key ?? ""].filter(Boolean);
+  scheduleQueueCleanup(ctx, cleanupKeys, "aborted_direct_upload");
 }
 
 export async function commitDirectLunchPhoto(
@@ -334,31 +508,108 @@ export async function commitDirectLunchPhoto(
     throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn ảnh thu nhỏ không khớp.", 400);
   }
 
-  await assertGroupAcceptsPhotos(supabase, groupId);
-
-  const [headFull, headThumb] = await Promise.all([
-    headObjectFromR2(expectedKey),
-    expectedThumbKey ? headObjectFromR2(expectedThumbKey) : Promise.resolve(null),
-  ]);
-
-  if (!headFull || headFull.contentLength <= 0 || headFull.contentLength > MAX_PHOTO_BYTES) {
-    await Promise.all([
-      deleteObjectFromR2(expectedKey).catch(() => {}),
-      expectedThumbKey ? deleteObjectFromR2(expectedThumbKey).catch(() => {}) : Promise.resolve(),
-    ]);
-    throw new AppError("INVALID_IMAGE", "Ảnh tải lên R2 không hợp lệ hoặc vượt quá 5 MB.", 400);
+  // 1. Idempotency check TRƯỚC KHI động đến R2 — tuyệt đối không xóa object của bản ghi đã commit
+  const alreadyCommitted = await resolveIdempotentExistingPhoto(
+    ctx,
+    supabase,
+    groupId,
+    userId,
+    role,
+    input.photoId,
+  );
+  const admin = ctx.getAdminClient();
+  if (alreadyCommitted) {
+    void admin
+      .from("pending_photo_uploads")
+      .update({ status: "committed", committed_at: new Date().toISOString() })
+      .eq("photo_id", input.photoId)
+      .then(undefined, () => {});
+    return alreadyCommitted;
   }
 
+  const { visibility } = await assertGroupAcceptsPhotos(supabase, groupId);
+
+  // 2. Xác minh ticket nếu bảng pending_photo_uploads tồn tại
+  let ticketThumbKey: string | null = null;
+  const { data: ticketRow, error: ticketErr } = await admin
+    .from("pending_photo_uploads")
+    .select("photo_id, group_id, uploaded_by, object_key, thumb_key, status")
+    .eq("photo_id", input.photoId)
+    .maybeSingle();
+
+  if (ticketErr && !isMissingTableOrColumnError(ticketErr)) {
+    throw mapRpcError(ticketErr);
+  }
+  if (ticketRow) {
+    const ticket = ticketRow as {
+      group_id: string;
+      uploaded_by: string;
+      object_key: string;
+      thumb_key: string | null;
+      status: string;
+    };
+    if (
+      ticket.group_id !== groupId ||
+      ticket.uploaded_by !== userId ||
+      ticket.object_key !== expectedKey
+    ) {
+      throw new AppError("FORBIDDEN", "Phiên tải ảnh không hợp lệ hoặc không thuộc về bạn.", 403);
+    }
+    if (ticket.status === "aborted") {
+      throw new AppError("UPLOAD_ABORTED", "Phiên tải ảnh này đã bị hủy. Vui lòng thử lại.", 409);
+    }
+    ticketThumbKey = ticket.thumb_key ?? null;
+  }
+
+  // 3. Xác minh kích thước & magic bytes thực tế trên R2
+  const [headFull, headThumb, fullHeaderBytes, thumbHeaderBytes] = await Promise.all([
+    headObjectFromR2(expectedKey),
+    expectedThumbKey ? headObjectFromR2(expectedThumbKey) : Promise.resolve(null),
+    readR2ObjectHeadBytes(expectedKey, 32),
+    expectedThumbKey ? readR2ObjectHeadBytes(expectedThumbKey, 32) : Promise.resolve(null),
+  ]);
+
+  const detectedFullMime = fullHeaderBytes ? detectImageMime(fullHeaderBytes) : null;
+  if (
+    !headFull ||
+    headFull.contentLength <= 0 ||
+    headFull.contentLength > MAX_PHOTO_BYTES ||
+    !detectedFullMime
+  ) {
+    // Chỉ dọn khi chắc chắn chưa có bản ghi lunch_photos sử dụng key này
+    const keysToClean = [expectedKey];
+    if (expectedThumbKey) keysToClean.push(expectedThumbKey);
+    if (ticketThumbKey && ticketThumbKey !== expectedThumbKey) keysToClean.push(ticketThumbKey);
+    scheduleQueueCleanup(ctx, keysToClean, "invalid_direct_upload");
+
+    if (!headFull || headFull.contentLength <= 0) {
+      throw new AppError("INVALID_IMAGE", "Không tìm thấy tệp ảnh đã tải lên R2.", 400);
+    }
+    if (headFull.contentLength > MAX_PHOTO_BYTES) {
+      throw new AppError("INVALID_IMAGE", "Ảnh tải lên R2 vượt quá giới hạn 5 MB.", 400);
+    }
+    throw new AppError(
+      "INVALID_IMAGE",
+      "Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG hoặc WebP.",
+      400,
+    );
+  }
+
+  const detectedThumbMime = thumbHeaderBytes ? detectImageMime(thumbHeaderBytes) : null;
   const validThumbKey =
     expectedThumbKey &&
     headThumb &&
     headThumb.contentLength > 0 &&
-    headThumb.contentLength <= MAX_THUMB_BYTES
+    headThumb.contentLength <= MAX_THUMB_BYTES &&
+    Boolean(detectedThumbMime)
       ? expectedThumbKey
       : null;
 
   if (expectedThumbKey && !validThumbKey) {
-    await deleteObjectFromR2(expectedThumbKey).catch(() => {});
+    scheduleQueueCleanup(ctx, [expectedThumbKey], "invalid_direct_thumb");
+  } else if (!expectedThumbKey && ticketThumbKey) {
+    // Client upload full thành công nhưng thumb lỗi và commit không kèm thumbKey
+    scheduleQueueCleanup(ctx, [ticketThumbKey], "skipped_failed_thumb");
   }
 
   const cleanWidth =
@@ -382,7 +633,7 @@ export async function commitDirectLunchPhoto(
       location_label: locationLabel,
       location_lat: input.locationLat ?? null,
       location_lng: input.locationLng ?? null,
-      mime_type: "image/jpeg",
+      mime_type: detectedFullMime,
       size_bytes: headFull.contentLength,
       width: cleanWidth,
       height: cleanHeight,
@@ -391,21 +642,47 @@ export async function commitDirectLunchPhoto(
   );
 
   if (insertErr || !row) {
-    await Promise.all([
-      deleteObjectFromR2(expectedKey).catch(() => {}),
-      validThumbKey ? deleteObjectFromR2(validThumbKey).catch(() => {}) : Promise.resolve(),
-    ]);
+    // Race condition 2 request commit cùng lúc -> Postgres 23505: KHÔNG xóa R2!
+    if (insertErr?.code === "23505") {
+      const winner = await resolveIdempotentExistingPhoto(
+        ctx,
+        supabase,
+        groupId,
+        userId,
+        role,
+        input.photoId,
+      );
+      if (winner) return winner;
+      throw new AppError(
+        "PHOTO_ALREADY_EXISTS",
+        "Mã ảnh này đã tồn tại trong hệ thống.",
+        409,
+      );
+    }
+
+    const keysToClean = [expectedKey];
+    if (validThumbKey) keysToClean.push(validThumbKey);
+    scheduleQueueCleanup(ctx, keysToClean, "commit_insert_failed");
     throw mapRpcError(insertErr ?? {});
   }
 
   if (droppedThumb && validThumbKey) {
-    await deleteObjectFromR2(validThumbKey).catch(() => {});
+    scheduleQueueCleanup(ctx, [validThumbKey], "thumb_column_missing");
+  }
+
+  // Đánh dấu ticket committed (best effort)
+  if (!ticketErr) {
+    void admin
+      .from("pending_photo_uploads")
+      .update({ status: "committed", committed_at: new Date().toISOString() })
+      .eq("photo_id", input.photoId)
+      .then(undefined, () => {});
   }
 
   const profileMap = await ctx.fetchProfileMetaMap([userId], userId);
   const [signed] = await Promise.all([
     signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
-    invalidatePublicCaches({ lobby: true, feed: true }),
+    invalidatePublicCaches({ lobby: true, feed: visibility === "public" }),
   ]);
   return signed[0];
 }
@@ -418,7 +695,7 @@ export async function uploadLunchPhoto(
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
   const { caption, locationLabel } = normalizePhotoMetadata(input);
 
-  await assertGroupAcceptsPhotos(supabase, groupId);
+  const { visibility } = await assertGroupAcceptsPhotos(supabase, groupId);
 
   const [sanitized, sanitizedThumb] = await Promise.all([
     sanitizeAndCompressImage(input.fileBuffer),
@@ -459,21 +736,29 @@ export async function uploadLunchPhoto(
   );
 
   if (insertErr || !row) {
+    const cleanupKeys = [objectKey];
+    if (thumbKey) cleanupKeys.push(thumbKey);
     await Promise.all([
-      deleteObjectFromR2(objectKey).catch(() => {}),
-      thumbKey ? deleteObjectFromR2(thumbKey).catch(() => {}) : Promise.resolve(),
+      deleteObjectFromR2(objectKey).catch(() => {
+        scheduleQueueCleanup(ctx, [objectKey], "multipart_insert_failed");
+      }),
+      thumbKey
+        ? deleteObjectFromR2(thumbKey).catch(() => {
+            scheduleQueueCleanup(ctx, [thumbKey], "multipart_insert_failed");
+          })
+        : Promise.resolve(),
     ]);
     throw mapRpcError(insertErr ?? {});
   }
 
   if (droppedThumb && thumbKey) {
-    await deleteObjectFromR2(thumbKey).catch(() => {});
+    scheduleQueueCleanup(ctx, [thumbKey], "thumb_column_missing");
   }
 
   const profileMap = await ctx.fetchProfileMetaMap([userId], userId);
   const [signed] = await Promise.all([
     signR2Photos(supabase, [row], profileMap, userId, role === "owner", []),
-    invalidatePublicCaches({ lobby: true, feed: true }),
+    invalidatePublicCaches({ lobby: true, feed: visibility === "public" }),
   ]);
   return signed[0];
 }
@@ -484,7 +769,7 @@ export async function refreshPhotoSignedUrl(
   photoId: string,
 ): Promise<string> {
   const { supabase } = await ctx.requireMemberRole(groupId);
-  const { data: row } = await supabase
+  const { data: row, error } = await supabase
     .from("lunch_photos")
     .select("storage_path")
     .eq("id", photoId)
@@ -492,6 +777,7 @@ export async function refreshPhotoSignedUrl(
     .is("deleted_at", null)
     .maybeSingle();
 
+  if (error) throw mapRpcError(error);
   if (!row) {
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này.", 404);
   }
@@ -509,14 +795,18 @@ export async function deleteLunchPhoto(
   photoId: string,
 ): Promise<void> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
-  const { data: row } = await supabase
-    .from("lunch_photos")
-    .select("id, uploaded_by")
-    .eq("id", photoId)
-    .eq("group_id", groupId)
-    .is("deleted_at", null)
-    .maybeSingle();
+  const [{ data: row, error: fetchErr }, { data: groupRow }] = await Promise.all([
+    supabase
+      .from("lunch_photos")
+      .select("id, uploaded_by")
+      .eq("id", photoId)
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .maybeSingle(),
+    supabase.from("groups").select("visibility").eq("id", groupId).maybeSingle(),
+  ]);
 
+  if (fetchErr) throw mapRpcError(fetchErr);
   if (!row) {
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này.", 404);
   }
@@ -537,7 +827,11 @@ export async function deleteLunchPhoto(
     .is("deleted_at", null);
   if (error) throw mapRpcError(error);
 
-  await invalidatePublicCaches({ lobby: true, feed: true });
+  const isPublic = (groupRow as { visibility?: string } | null)?.visibility !== "private";
+  await invalidatePublicCaches({ lobby: true, feed: isPublic });
+  runInBackground(() =>
+    broadcastRoomSyncEvent(groupId, { kind: "photo_deleted", photoId }),
+  );
 }
 
 export async function togglePhotoLike(
@@ -547,34 +841,37 @@ export async function togglePhotoLike(
 ): Promise<{ liked: boolean; likeCount: number }> {
   const { supabase, userId } = await ctx.requireMemberRole(groupId);
 
-  const { data: groupData } = await supabase
+  const { data: groupData, error: groupErr } = await supabase
     .from("groups")
-    .select("id")
+    .select("id, visibility")
     .eq("id", groupId)
     .is("deleted_at", null)
     .maybeSingle();
 
+  if (groupErr) throw mapRpcError(groupErr);
   if (!groupData) {
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
 
-  const { data: photoRow } = await supabase
+  const { data: photoRow, error: photoErr } = await supabase
     .from("lunch_photos")
     .select("id")
     .eq("id", photoId)
     .eq("group_id", groupId)
     .is("deleted_at", null)
     .maybeSingle();
+  if (photoErr) throw mapRpcError(photoErr);
   if (!photoRow) {
     throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này trong phòng.", 404);
   }
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingErr } = await supabase
     .from("photo_likes")
     .select("id")
     .eq("photo_id", photoId)
     .eq("user_id", userId)
     .maybeSingle();
+  if (existingErr) throw mapRpcError(existingErr);
 
   let liked = false;
   if (existing) {
@@ -591,19 +888,31 @@ export async function togglePhotoLike(
       group_id: groupId,
       user_id: userId,
     });
-    if (error) throw mapRpcError(error);
-    liked = true;
+    if (error) {
+      if (error.code === "23505") {
+        liked = true;
+      } else {
+        throw mapRpcError(error);
+      }
+    } else {
+      liked = true;
+    }
   }
 
+  const isPublic = (groupData as { visibility?: string }).visibility !== "private";
   const [{ count }] = await Promise.all([
     supabase
       .from("photo_likes")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .eq("photo_id", photoId),
-    invalidatePublicCaches({ lobby: true, feed: true }),
+    invalidatePublicCaches({ lobby: true, feed: isPublic }),
   ]);
 
-  return { liked, likeCount: count ?? 0 };
+  const likeCount = count ?? 0;
+  runInBackground(() =>
+    broadcastRoomSyncEvent(groupId, { kind: "photo_like_changed", photoId, likeCount }),
+  );
+  return { liked, likeCount };
 }
 
 function mapRoomCommentRow(
@@ -636,7 +945,7 @@ export async function listRoomCommentsPage(
 
   let query = supabase
     .from("room_comments")
-    .select("*")
+    .select(ROOM_COMMENT_SELECT_COLUMNS)
     .eq("group_id", groupId)
     .is("deleted_at", null);
   if (before) {
@@ -681,13 +990,14 @@ export async function addRoomComment(
     throw new AppError("INVALID_COMMENT", "Bình luận phải từ 1 đến 500 ký tự.", 400);
   }
 
-  const { data: groupData } = await supabase
+  const { data: groupData, error: groupErr } = await supabase
     .from("groups")
     .select("id")
     .eq("id", groupId)
     .is("deleted_at", null)
     .maybeSingle();
 
+  if (groupErr) throw mapRpcError(groupErr);
   if (!groupData) {
     throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
   }
@@ -699,7 +1009,7 @@ export async function addRoomComment(
       user_id: userId,
       content: trimmed,
     })
-    .select("*")
+    .select(ROOM_COMMENT_SELECT_COLUMNS)
     .single();
 
   if (error) throw mapRpcError(error);
@@ -728,7 +1038,7 @@ export async function deleteRoomComment(
   commentId: string,
 ): Promise<void> {
   const { supabase, userId, role } = await ctx.requireMemberRole(groupId);
-  const { data: row } = await supabase
+  const { data: row, error: fetchErr } = await supabase
     .from("room_comments")
     .select("id, user_id")
     .eq("id", commentId)
@@ -736,6 +1046,7 @@ export async function deleteRoomComment(
     .is("deleted_at", null)
     .maybeSingle();
 
+  if (fetchErr) throw mapRpcError(fetchErr);
   if (!row) {
     throw new AppError("COMMENT_NOT_FOUND", "Không tìm thấy bình luận này.", 404);
   }
@@ -756,5 +1067,7 @@ export async function deleteRoomComment(
     .is("deleted_at", null);
   if (error) throw mapRpcError(error);
   await invalidatePublicCaches({ lobby: true });
+  runInBackground(() =>
+    broadcastRoomSyncEvent(groupId, { kind: "comment_deleted", commentId }),
+  );
 }
-

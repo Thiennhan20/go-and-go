@@ -244,8 +244,8 @@ export async function getRealtimeAccessToken(
   if (!isSupabaseConfigured()) {
     return { accessToken: null, expiresAt: null };
   }
-  const { supabase, user } = await ctx.readAuthContext();
-  if (!user || !user.email_confirmed_at) {
+  const { supabase, user, banStatus } = await ctx.readAuthContext();
+  if (!user || !user.email_confirmed_at || banStatus?.isBanned) {
     return { accessToken: null, expiresAt: null };
   }
   const {
@@ -259,8 +259,8 @@ export async function getRealtimeAccessToken(
 
 export async function getCurrentProfile(ctx: SupabaseRepoContext): Promise<Profile | null> {
   if (!isSupabaseConfigured()) return null;
-  const { supabase, user } = await ctx.readAuthContext();
-  if (!user || !user.email_confirmed_at) return null;
+  const { supabase, user, banStatus } = await ctx.readAuthContext();
+  if (!user || !user.email_confirmed_at || banStatus?.isBanned) return null;
 
   return ctx.loadAndSyncProfileForUser(supabase, user);
 }

@@ -1,9 +1,10 @@
 "use client";
 
 import { Loader2, MessageCircle, Send, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { formatVietnamTime } from "@/lib/domain/timezone";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
+import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { RoomComment } from "@/lib/domain/types";
 
 interface RoomCommentsSectionProps {
@@ -36,7 +37,21 @@ export function RoomCommentsSection({
   onLoadOlder,
 }: RoomCommentsSectionProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const nowMs = useMinuteClock();
+  const refNow = nowMs !== null ? new Date(nowMs) : undefined;
   const displayCount = totalCount ?? comments.length;
+  const pendingScrollRestoreRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const prevHeight = pendingScrollRestoreRef.current;
+    if (prevHeight !== null && !loadingOlder) {
+      pendingScrollRestoreRef.current = null;
+      const delta = document.documentElement.scrollHeight - prevHeight;
+      if (delta > 0) {
+        window.scrollBy(0, delta);
+      }
+    }
+  }, [comments.length, loadingOlder]);
 
   return (
     <section
@@ -61,7 +76,10 @@ export function RoomCommentsSection({
               <button
                 type="button"
                 disabled={loadingOlder}
-                onClick={() => onLoadOlder?.()}
+                onClick={() => {
+                  pendingScrollRestoreRef.current = document.documentElement.scrollHeight;
+                  onLoadOlder?.();
+                }}
                 className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
               >
                 {loadingOlder ? "Đang tải bình luận cũ…" : "Xem bình luận cũ hơn"}
@@ -88,8 +106,11 @@ export function RoomCommentsSection({
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-bold text-[var(--ink-primary)]">{c.authorName}</span>
-                        <span className="text-[var(--ink-muted)] tabular-nums">
-                          {formatVietnamTime(c.createdAt)}
+                        <span
+                          suppressHydrationWarning
+                          className="text-[var(--ink-muted)] tabular-nums"
+                        >
+                          {formatVietnamSmartTimestamp(c.createdAt, refNow)}
                         </span>
                       </div>
                       <p className="break-words text-sm text-[var(--ink-secondary)]">{c.content}</p>

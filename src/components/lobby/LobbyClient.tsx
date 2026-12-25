@@ -1,11 +1,9 @@
 "use client";
 
 import { AlertTriangle, Plus, Sparkles } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AuthModal } from "@/components/auth/AuthModal";
-import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
-import { PrivateRoomPasswordModal } from "@/components/rooms/PrivateRoomPasswordModal";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
 import { LobbyCardsSkeleton } from "@/components/shell/Skeletons";
 import { SeasonalBanner } from "@/components/theme/SeasonalBanner";
@@ -18,6 +16,24 @@ import {
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
 import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
+import { isRoomExpired } from "@/lib/domain/room-expiry";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
+const CreateRoomModal = dynamic(
+  () => import("@/components/rooms/CreateRoomModal").then((m) => m.CreateRoomModal),
+  { ssr: false },
+);
+const PrivateRoomPasswordModal = dynamic(
+  () =>
+    import("@/components/rooms/PrivateRoomPasswordModal").then(
+      (m) => m.PrivateRoomPasswordModal,
+    ),
+  { ssr: false },
+);
 import type {
   LobbyRoomCard as LobbyRoomCardData,
   RoomVisibility,
@@ -30,6 +46,7 @@ interface LobbyClientProps {
   initialRooms: LobbyRoomCardData[];
   initialNextCursor: string | null;
   initialHasMore: boolean;
+  initialError?: string | null;
   serviceReady: boolean;
   initialSeasonal?: ActiveSeasonalPayload | null;
   initialBannerDismissed?: boolean;
@@ -59,12 +76,14 @@ export function LobbyClient({
   initialRooms,
   initialNextCursor,
   initialHasMore,
+  initialError = null,
   serviceReady,
   initialSeasonal,
   initialBannerDismissed = false,
 }: LobbyClientProps) {
   const router = useRouter();
   const { profile, setProfile } = useMainProfile();
+  const nowMs = useMinuteClock();
 
   const [rooms, setRooms] = useState<LobbyRoomCardData[]>(initialRooms);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
@@ -77,6 +96,7 @@ export function LobbyClient({
   const [loadingFilters, setLoadingFilters] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(initialError);
 
   const [authOpen, setAuthOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<
@@ -97,6 +117,13 @@ export function LobbyClient({
   const resumedRef = useRef(false);
   const prevFilterSigRef = useRef(DEFAULT_FILTER_SIG);
   const filterAbortRef = useRef<AbortController | null>(null);
+  const lastFetchedAtRef = useRef<number>(Date.now());
+
+  const visibleRooms = useMemo(() => {
+    if (nowMs === null) return rooms;
+    const nowDate = new Date(nowMs);
+    return rooms.filter((r) => !isRoomExpired(r.group.expiresAt, nowDate));
+  }, [rooms, nowMs]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -118,6 +145,7 @@ export function LobbyClient({
 
       setLoadingFilters(true);
       setLoadMoreError(null);
+      setFetchError(null);
       try {
         const res = await fetch(
           buildLobbyUrl({
@@ -127,18 +155,24 @@ export function LobbyClient({
           }),
           { cache: "no-store", signal: controller.signal },
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          setFetchError(errJson.error?.message || "Không thể tải danh sách phòng. Vui lòng thử lại.");
+          return;
+        }
         const json = (await res.json()) as {
           items?: LobbyRoomCardData[];
           nextCursor?: string | null;
           hasMore?: boolean;
         };
         const nextItems = json.items ?? [];
+        lastFetchedAtRef.current = Date.now();
         setRooms(nextItems);
         setNextCursor(json.nextCursor ?? null);
         setHasMore(Boolean(json.hasMore));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        setFetchError("Mất kết nối khi tải danh sách phòng. Vui lòng thử lại.");
       } finally {
         if (filterAbortRef.current === controller) {
           setLoadingFilters(false);
@@ -153,8 +187,21 @@ export function LobbyClient({
       setRooms(initialRooms);
       setNextCursor(initialNextCursor);
       setHasMore(initialHasMore);
+      setFetchError(initialError);
+      lastFetchedAtRef.current = Date.now();
     }
-  }, [initialRooms, initialNextCursor, initialHasMore, filterSig]);
+  }, [initialRooms, initialNextCursor, initialHasMore, initialError, filterSig]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastFetchedAtRef.current > 60_000) {
+        void fetchFilteredFirstPage();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [fetchFilteredFirstPage]);
 
   useEffect(() => {
     if (filterSig === prevFilterSigRef.current) return;
@@ -238,6 +285,8 @@ export function LobbyClient({
         trackEvent("room_joined", { via: "public_lobby" });
         router.push(`/groups/${groupId}/today`);
         router.refresh();
+      } catch {
+        setErrorMessage("Mất kết nối khi tham gia phòng. Vui lòng thử lại.");
       } finally {
         setJoiningId(null);
       }
@@ -279,7 +328,10 @@ export function LobbyClient({
       return;
     }
     if (room.group.visibility === "private") {
-      if (room.isExpired) return;
+      if (isRoomExpired(room.group.expiresAt)) {
+        setErrorMessage("Phòng này đã đóng trên sảnh công khai. Bạn cần link mời từ chủ phòng.");
+        return;
+      }
       const target = {
         groupId: room.group.id,
         name: room.group.name,
@@ -368,6 +420,22 @@ export function LobbyClient({
           initialDismissed={initialBannerDismissed}
         />
 
+        {fetchError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+          >
+            <span>{fetchError}</span>
+            <button
+              type="button"
+              onClick={() => void fetchFilteredFirstPage()}
+              className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-[var(--status-danger)]/35 bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90"
+            >
+              Thử lại
+            </button>
+          </div>
+        )}
+
         {errorMessage && (
           <div
             role="alert"
@@ -379,7 +447,8 @@ export function LobbyClient({
 
         {loadingFilters ? (
           <LobbyCardsSkeleton count={4} />
-        ) : rooms.length === 0 ? (
+        ) : visibleRooms.length === 0 ? (
+          fetchError ? null : (
           <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
             <Sparkles className="mx-auto h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
             <h2 className="text-lg font-bold">Chưa có phòng nào phù hợp</h2>
@@ -395,10 +464,11 @@ export function LobbyClient({
               <span>Tạo phòng ngay</span>
             </button>
           </section>
+          )
         ) : (
           <div className="space-y-4">
             <ul className="grid gap-4 sm:grid-cols-2">
-              {rooms.map((room, idx) => (
+              {visibleRooms.map((room, idx) => (
                 <LobbyRoomCard
                   key={room.group.id}
                   room={room}
@@ -444,77 +514,83 @@ export function LobbyClient({
         )}
       </div>
 
-      <AuthModal
-        open={authOpen}
-        title={
-          pendingAction?.type === "create"
-            ? "Đăng nhập để tạo phòng mới"
-            : pendingAction?.type === "unlock"
-              ? "Đăng nhập để mở khóa phòng"
-              : "Đăng nhập để tham gia phòng"
-        }
-        onClose={() => {
-          setAuthOpen(false);
-          setPendingAction(null);
-        }}
-        onBeforeOAuth={() => {
-          if (pendingAction?.type === "join") {
-            savePendingAuthAction({
-              type: "join_room",
-              groupId: pendingAction.groupId,
-              source: "lobby",
-            });
-          } else if (pendingAction?.type === "unlock") {
-            savePendingAuthAction({
-              type: "unlock_private_room",
-              groupId: pendingAction.groupId,
-              groupName: pendingAction.groupName,
-              hasPassword: pendingAction.hasPassword,
-              source: "lobby",
-            });
-          } else if (pendingAction?.type === "create") {
-            savePendingAuthAction({ type: "create_room", source: "lobby" });
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          title={
+            pendingAction?.type === "create"
+              ? "Đăng nhập để tạo phòng mới"
+              : pendingAction?.type === "unlock"
+                ? "Đăng nhập để mở khóa phòng"
+                : "Đăng nhập để tham gia phòng"
           }
-        }}
-        onSuccess={async (loggedInProfile) => {
-          setProfile(loggedInProfile);
-          const action = pendingAction;
-          setPendingAction(null);
-          if (action?.type === "join") {
-            await executeJoin(action.groupId);
-          } else if (action?.type === "unlock") {
-            setUnlockModalRoom({
-              groupId: action.groupId,
-              name: action.groupName,
-              hasPassword: action.hasPassword,
-            });
-            await fetchFilteredFirstPage();
-          } else if (action?.type === "create") {
-            setCreateOpen(true);
-            await fetchFilteredFirstPage();
-          } else {
-            await fetchFilteredFirstPage();
-          }
-        }}
-      />
+          onClose={() => {
+            setAuthOpen(false);
+            setPendingAction(null);
+          }}
+          onBeforeOAuth={() => {
+            if (pendingAction?.type === "join") {
+              savePendingAuthAction({
+                type: "join_room",
+                groupId: pendingAction.groupId,
+                source: "lobby",
+              });
+            } else if (pendingAction?.type === "unlock") {
+              savePendingAuthAction({
+                type: "unlock_private_room",
+                groupId: pendingAction.groupId,
+                groupName: pendingAction.groupName,
+                hasPassword: pendingAction.hasPassword,
+                source: "lobby",
+              });
+            } else if (pendingAction?.type === "create") {
+              savePendingAuthAction({ type: "create_room", source: "lobby" });
+            }
+          }}
+          onSuccess={async (loggedInProfile) => {
+            setProfile(loggedInProfile);
+            const action = pendingAction;
+            setPendingAction(null);
+            if (action?.type === "join") {
+              await executeJoin(action.groupId);
+            } else if (action?.type === "unlock") {
+              setUnlockModalRoom({
+                groupId: action.groupId,
+                name: action.groupName,
+                hasPassword: action.hasPassword,
+              });
+              await fetchFilteredFirstPage();
+            } else if (action?.type === "create") {
+              setCreateOpen(true);
+              await fetchFilteredFirstPage();
+            } else {
+              await fetchFilteredFirstPage();
+            }
+          }}
+        />
+      )}
 
-      <PrivateRoomPasswordModal
-        room={unlockModalRoom}
-        onClose={() => setUnlockModalRoom(null)}
-        onUnlocked={(groupId) => {
-          setUnlockModalRoom(null);
-          router.push(`/groups/${groupId}/today`);
-          router.refresh();
-        }}
-      />
+      {unlockModalRoom && (
+        <PrivateRoomPasswordModal
+          room={unlockModalRoom}
+          onClose={() => setUnlockModalRoom(null)}
+          onUnlocked={(groupId) => {
+            setUnlockModalRoom(null);
+            router.push(`/groups/${groupId}/today`);
+            router.refresh();
+          }}
+        />
+      )}
 
-      <CreateRoomModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={(group) => {
-          router.push(`/groups/${group.id}/today`);
-        }}
-      />
+      {createOpen && (
+        <CreateRoomModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(group) => {
+            router.push(`/groups/${group.id}/today`);
+          }}
+        />
+      )}
     </>
   );
 }

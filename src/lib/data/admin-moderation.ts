@@ -12,9 +12,11 @@ import { invalidatePublicCaches } from "@/lib/redis/app-cache";
 import { type AdminSession, recordAdminAuditLog } from "@/lib/security/admin-auth";
 import { runInBackground } from "@/lib/server/background";
 import {
-  createPresignedR2Url,
-  deleteObjectsFromR2InBatches,
-} from "@/lib/storage/r2";
+  enqueueR2CleanupKeys,
+  processR2CleanupQueue,
+} from "@/lib/storage/r2-cleanup-queue";
+import { createPresignedR2Url } from "@/lib/storage/r2";
+import { broadcastRoomSyncEvent } from "@/lib/supabase/realtime-broadcast";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
@@ -89,7 +91,7 @@ export async function listAdminPhotos(
   let query = adminClient
     .from("lunch_photos")
     .select(
-      "id, group_id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(user_id)",
+      "id, group_id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
     );
 
   if (status === "active") {
@@ -136,7 +138,7 @@ export async function listAdminPhotos(
     deleted_at: string | null;
     deleted_by: string | null;
     created_at: string;
-    photo_likes?: Array<{ user_id: string }> | null;
+    photo_likes?: Array<{ count?: number | string; user_id?: string }> | null;
   }>;
 
   const hasMore = rawRows.length > limit;
@@ -202,7 +204,9 @@ export async function listAdminPhotos(
       caption: p.caption,
       locationLabel: p.location_label,
       sizeBytes: p.size_bytes,
-      likeCount: Array.isArray(p.photo_likes) ? p.photo_likes.length : 0,
+      likeCount: Array.isArray(p.photo_likes)
+        ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)
+        : 0,
       signedUrl: urls[idx]?.signedUrl ?? "",
       thumbnailUrl: urls[idx]?.thumbnailUrl ?? "",
       deletedAt: p.deleted_at ?? null,
@@ -233,15 +237,26 @@ export async function softDeleteAdminPhotos(
     .update({ deleted_at: nowIso, deleted_by: actor.userId })
     .in("id", uniqueIds)
     .is("deleted_at", null)
-    .select("id");
+    .select("id, group_id");
 
   if (error) {
     throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể đưa ảnh vào thùng rác.", 500);
   }
 
-  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  const affected = (updatedRows ?? []) as Array<{ id: string; group_id: string }>;
+  const affectedIds = affected.map((r) => r.id);
   if (affectedIds.length === 0) {
     return { deletedCount: 0 };
+  }
+
+  const byGroup = new Map<string, string[]>();
+  for (const r of affected) {
+    const list = byGroup.get(r.group_id) ?? [];
+    list.push(r.id);
+    byGroup.set(r.group_id, list);
+  }
+  for (const [gid, pids] of byGroup.entries()) {
+    runInBackground(() => broadcastRoomSyncEvent(gid, { kind: "photos_deleted", photoIds: pids }));
   }
 
   await Promise.all([
@@ -317,8 +332,9 @@ export async function hardDeleteAdminPhotos(
 
   const { data: rows, error: findErr } = await adminClient
     .from("lunch_photos")
-    .select("id, storage_path, thumbnail_storage_path")
-    .in("id", uniqueIds);
+    .select("id, group_id, storage_path, thumbnail_storage_path")
+    .in("id", uniqueIds)
+    .not("deleted_at", "is", null);
 
   if (findErr) {
     throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể truy vấn ảnh cần xóa.", 500);
@@ -326,6 +342,7 @@ export async function hardDeleteAdminPhotos(
 
   const found = (rows ?? []) as Array<{
     id: string;
+    group_id: string;
     storage_path: string | null;
     thumbnail_storage_path: string | null;
   }>;
@@ -334,18 +351,52 @@ export async function hardDeleteAdminPhotos(
   }
 
   const foundIds = found.map((r) => r.id);
-  const { error: delErr } = await adminClient.from("lunch_photos").delete().in("id", foundIds);
+  const { data: deletedRows, error: delErr } = await adminClient
+    .from("lunch_photos")
+    .delete()
+    .in("id", foundIds)
+    .not("deleted_at", "is", null)
+    .select("id, group_id, storage_path, thumbnail_storage_path");
   if (delErr) {
     throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể xóa vĩnh viễn ảnh.", 500);
   }
 
+  const deleted = (deletedRows ?? []) as Array<{
+    id: string;
+    group_id: string;
+    storage_path: string | null;
+    thumbnail_storage_path: string | null;
+  }>;
+  if (deleted.length === 0) {
+    return { deletedCount: 0, mediaCount: 0 };
+  }
+  const deletedIds = deleted.map((r) => r.id);
+
   const keys: string[] = [];
-  for (const r of found) {
+  const byGroup = new Map<string, string[]>();
+  for (const r of deleted) {
     if (r.storage_path) keys.push(r.storage_path);
     if (r.thumbnail_storage_path) keys.push(r.thumbnail_storage_path);
+    const list = byGroup.get(r.group_id) ?? [];
+    list.push(r.id);
+    byGroup.set(r.group_id, list);
   }
+  let r2KeysQueued = 0;
   if (keys.length > 0) {
-    runInBackground(() => deleteObjectsFromR2InBatches(keys, 10));
+    try {
+      const enq = await enqueueR2CleanupKeys(adminClient, keys, "photo_hard_delete");
+      r2KeysQueued = enq.queuedCount;
+      if (enq.mode === "queue" && enq.queuedCount > 0) {
+        runInBackground(() =>
+          processR2CleanupQueue(adminClient, {
+            batchSize: Math.min(40, enq.queuedCount),
+            maxDurationMs: 15_000,
+          }),
+        );
+      }
+    } catch (err) {
+      console.error("[ADMIN_PHOTO_ENQUEUE_ERROR]", err);
+    }
   }
 
   await Promise.all([
@@ -353,15 +404,18 @@ export async function hardDeleteAdminPhotos(
     recordAdminAuditLog(adminClient, {
       actorUserId: actor.userId,
       actorEmail: actor.email,
-      action: foundIds.length === 1 ? "photo.hard_delete" : "photo.bulk_hard_delete",
+      action: deletedIds.length === 1 ? "photo.hard_delete" : "photo.bulk_hard_delete",
       targetType: "photo",
-      targetId: foundIds.length === 1 ? foundIds[0] : null,
-      metadata: { deletedCount: foundIds.length, photoIds: foundIds, r2KeysQueued: keys.length },
+      targetId: deletedIds.length === 1 ? deletedIds[0] : null,
+      metadata: { deletedCount: deletedIds.length, photoIds: deletedIds, r2KeysQueued },
       req,
     }),
   ]);
+  for (const [gid, pids] of byGroup.entries()) {
+    runInBackground(() => broadcastRoomSyncEvent(gid, { kind: "photos_deleted", photoIds: pids }));
+  }
 
-  return { deletedCount: foundIds.length, mediaCount: keys.length };
+  return { deletedCount: deletedIds.length, mediaCount: keys.length };
 }
 
 export async function listAdminComments(
@@ -502,15 +556,28 @@ export async function softDeleteAdminComments(
     .update({ deleted_at: nowIso, deleted_by: actor.userId })
     .in("id", uniqueIds)
     .is("deleted_at", null)
-    .select("id");
+    .select("id, group_id");
 
   if (error) {
     throw new AppError("ADMIN_COMMENT_DELETE_FAILED", "Không thể đưa bình luận vào thùng rác.", 500);
   }
 
-  const affectedIds = ((updatedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  const affected = (updatedRows ?? []) as Array<{ id: string; group_id: string }>;
+  const affectedIds = affected.map((r) => r.id);
   if (affectedIds.length === 0) {
     return { deletedCount: 0 };
+  }
+
+  const byGroup = new Map<string, string[]>();
+  for (const r of affected) {
+    const list = byGroup.get(r.group_id) ?? [];
+    list.push(r.id);
+    byGroup.set(r.group_id, list);
+  }
+  for (const [gid, cids] of byGroup.entries()) {
+    runInBackground(() =>
+      broadcastRoomSyncEvent(gid, { kind: "comments_deleted", commentIds: cids }),
+    );
   }
 
   await Promise.all([
@@ -588,15 +655,29 @@ export async function hardDeleteAdminComments(
     .from("room_comments")
     .delete()
     .in("id", uniqueIds)
-    .select("id");
+    .not("deleted_at", "is", null)
+    .select("id, group_id");
 
   if (error) {
     throw new AppError("ADMIN_COMMENT_DELETE_FAILED", "Không thể xóa vĩnh viễn bình luận.", 500);
   }
 
-  const deletedIds = ((deletedRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+  const deleted = (deletedRows ?? []) as Array<{ id: string; group_id: string }>;
+  const deletedIds = deleted.map((r) => r.id);
   if (deletedIds.length === 0) {
     return { deletedCount: 0 };
+  }
+
+  const byGroup = new Map<string, string[]>();
+  for (const r of deleted) {
+    const list = byGroup.get(r.group_id) ?? [];
+    list.push(r.id);
+    byGroup.set(r.group_id, list);
+  }
+  for (const [gid, cids] of byGroup.entries()) {
+    runInBackground(() =>
+      broadcastRoomSyncEvent(gid, { kind: "comments_deleted", commentIds: cids }),
+    );
   }
 
   await Promise.all([

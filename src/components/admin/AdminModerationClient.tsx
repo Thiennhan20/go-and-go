@@ -14,6 +14,8 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+import { mergeUniqueById } from "@/lib/client/pagination";
+import { useAbortableRequest } from "@/lib/client/use-abortable-request";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type {
   AdminModerationCommentItem,
@@ -77,11 +79,16 @@ export function AdminModerationClient({
     permanent: boolean;
   } | null>(null);
 
-  const [loading, setLoading] = useState(false);
+  const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const loading = loadingPhotos || loadingComments;
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const photosReq = useAbortableRequest();
+  const commentsReq = useAbortableRequest();
   useBodyScrollLock(Boolean(previewPhoto) || Boolean(confirmDelete));
 
   async function fetchPhotos(
@@ -90,7 +97,8 @@ export function AdminModerationClient({
     append = false,
     overrides?: { groupId?: string; userId?: string; status?: AdminModerationStatusFilter },
   ) {
-    setLoading(true);
+    const reqState = photosReq.begin();
+    setLoadingPhotos(true);
     setError(null);
     try {
       const sp = new URLSearchParams();
@@ -104,23 +112,27 @@ export function AdminModerationClient({
       if (cursor) sp.set("cursor", cursor);
       const res = await fetch(`/api/admin/moderation/photos?${sp.toString()}`, {
         cache: "no-store",
+        signal: reqState.signal,
       });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminModerationPhotoItem>
       > & { error?: { message?: string } };
+      if (!reqState.isLatest()) return;
       if (!res.ok) {
         setError(data.error?.message || "Không thể tải danh sách ảnh.");
         return;
       }
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setPhotos((prev) => (append ? [...prev, ...incoming] : incoming));
+      setPhotos((prev) => (append ? mergeUniqueById(prev, incoming, (p) => p.id) : incoming));
       if (!append) setSelectedPhotoIds([]);
       setPhotosCursor(data.nextCursor ?? null);
       setPhotosHasMore(Boolean(data.hasMore));
-    } catch {
-      setError("Mất kết nối khi tải ảnh.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqState.isLatest()) setError("Mất kết nối khi tải ảnh.");
     } finally {
-      setLoading(false);
+      reqState.finish();
+      if (reqState.isLatest()) setLoadingPhotos(false);
     }
   }
 
@@ -130,7 +142,8 @@ export function AdminModerationClient({
     append = false,
     overrides?: { groupId?: string; userId?: string; status?: AdminModerationStatusFilter },
   ) {
-    setLoading(true);
+    const reqState = commentsReq.begin();
+    setLoadingComments(true);
     setError(null);
     try {
       const sp = new URLSearchParams();
@@ -144,23 +157,27 @@ export function AdminModerationClient({
       if (cursor) sp.set("cursor", cursor);
       const res = await fetch(`/api/admin/moderation/comments?${sp.toString()}`, {
         cache: "no-store",
+        signal: reqState.signal,
       });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminModerationCommentItem>
       > & { error?: { message?: string } };
+      if (!reqState.isLatest()) return;
       if (!res.ok) {
         setError(data.error?.message || "Không thể tải danh sách bình luận.");
         return;
       }
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setComments((prev) => (append ? [...prev, ...incoming] : incoming));
+      setComments((prev) => (append ? mergeUniqueById(prev, incoming, (c) => c.id) : incoming));
       if (!append) setSelectedCommentIds([]);
       setCommentsCursor(data.nextCursor ?? null);
       setCommentsHasMore(Boolean(data.hasMore));
-    } catch {
-      setError("Mất kết nối khi tải bình luận.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqState.isLatest()) setError("Mất kết nối khi tải bình luận.");
     } finally {
-      setLoading(false);
+      reqState.finish();
+      if (reqState.isLatest()) setLoadingComments(false);
     }
   }
 
@@ -185,6 +202,7 @@ export function AdminModerationClient({
     if (ids.length === 0) return;
     setDeleting(true);
     setError(null);
+    setModalError(null);
     setNotice(null);
     try {
       const res = await fetch("/api/admin/moderation/photos", {
@@ -197,7 +215,9 @@ export function AdminModerationClient({
         error?: { message?: string };
       };
       if (!res.ok) {
-        setError(data.error?.message || "Không thể xóa ảnh.");
+        const msg = data.error?.message || "Không thể xóa ảnh.";
+        setError(msg);
+        setModalError(msg);
         return;
       }
       const removed = new Set(ids);
@@ -217,6 +237,10 @@ export function AdminModerationClient({
           ? `Đã xóa vĩnh viễn ${data.deletedCount ?? ids.length} ảnh và dọn file R2.`
           : `Đã đưa ${data.deletedCount ?? ids.length} ảnh vào thùng rác.`,
       );
+    } catch {
+      const msg = "Mất kết nối khi xóa ảnh. Vui lòng thử lại.";
+      setError(msg);
+      setModalError(msg);
     } finally {
       setDeleting(false);
     }
@@ -254,6 +278,8 @@ export function AdminModerationClient({
       setSelectedPhotoIds((prev) => prev.filter((id) => !restored.has(id)));
       if (previewPhoto && restored.has(previewPhoto.id)) setPreviewPhoto(null);
       setNotice(`Đã khôi phục ${data.restoredCount ?? ids.length} ảnh.`);
+    } catch {
+      setError("Mất kết nối khi khôi phục ảnh. Vui lòng thử lại.");
     } finally {
       setDeleting(false);
     }
@@ -263,6 +289,7 @@ export function AdminModerationClient({
     if (ids.length === 0) return;
     setDeleting(true);
     setError(null);
+    setModalError(null);
     setNotice(null);
     try {
       const res = await fetch("/api/admin/moderation/comments", {
@@ -275,7 +302,9 @@ export function AdminModerationClient({
         error?: { message?: string };
       };
       if (!res.ok) {
-        setError(data.error?.message || "Không thể xóa bình luận.");
+        const msg = data.error?.message || "Không thể xóa bình luận.";
+        setError(msg);
+        setModalError(msg);
         return;
       }
       const removed = new Set(ids);
@@ -294,6 +323,10 @@ export function AdminModerationClient({
           ? `Đã xóa vĩnh viễn ${data.deletedCount ?? ids.length} bình luận.`
           : `Đã đưa ${data.deletedCount ?? ids.length} bình luận vào thùng rác.`,
       );
+    } catch {
+      const msg = "Mất kết nối khi xóa bình luận. Vui lòng thử lại.";
+      setError(msg);
+      setModalError(msg);
     } finally {
       setDeleting(false);
     }
@@ -330,6 +363,8 @@ export function AdminModerationClient({
       }
       setSelectedCommentIds((prev) => prev.filter((id) => !restored.has(id)));
       setNotice(`Đã khôi phục ${data.restoredCount ?? ids.length} bình luận.`);
+    } catch {
+      setError("Mất kết nối khi khôi phục bình luận. Vui lòng thử lại.");
     } finally {
       setDeleting(false);
     }
@@ -580,9 +615,14 @@ export function AdminModerationClient({
                         aria-label="Chọn ảnh"
                         checked={selected}
                         onChange={() =>
-                          setSelectedPhotoIds((prev) =>
-                            prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id],
-                          )
+                          setSelectedPhotoIds((prev) => {
+                            if (prev.includes(p.id)) return prev.filter((x) => x !== p.id);
+                            if (prev.length >= 60) {
+                              setError("Chỉ có thể chọn tối đa 60 ảnh mỗi lượt.");
+                              return prev;
+                            }
+                            return [...prev, p.id];
+                          })
                         }
                         className="absolute left-2.5 top-2.5 h-5 w-5 accent-[var(--accent-brick)]"
                       />
@@ -780,9 +820,14 @@ export function AdminModerationClient({
                       aria-label="Chọn bình luận"
                       checked={selected}
                       onChange={() =>
-                        setSelectedCommentIds((prev) =>
-                          prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id],
-                        )
+                        setSelectedCommentIds((prev) => {
+                          if (prev.includes(c.id)) return prev.filter((x) => x !== c.id);
+                          if (prev.length >= 80) {
+                            setError("Chỉ có thể chọn tối đa 80 bình luận mỗi lượt.");
+                            return prev;
+                          }
+                          return [...prev, c.id];
+                        })
                       }
                       className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent-brick)]"
                     />
@@ -1012,11 +1057,19 @@ export function AdminModerationClient({
                     : `${confirmDelete.ids.length} bình luận sẽ ẩn khỏi toàn bộ người dùng và có thể khôi phục sau.`}
               </p>
             </div>
+            {modalError && (
+              <p role="alert" className="text-xs font-medium text-[var(--status-danger)]">
+                {modalError}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setConfirmDelete(null)}
+                onClick={() => {
+                  setModalError(null);
+                  setConfirmDelete(null);
+                }}
                 className="min-h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-4 text-xs font-semibold"
               >
                 Hủy

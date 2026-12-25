@@ -1,12 +1,20 @@
 "use client";
 
 import { ArrowRight, LogIn, Plus, Users } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { AuthModal } from "@/components/auth/AuthModal";
-import { CreateRoomModal } from "@/components/rooms/CreateRoomModal";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
+const CreateRoomModal = dynamic(
+  () => import("@/components/rooms/CreateRoomModal").then((m) => m.CreateRoomModal),
+  { ssr: false },
+);
 import { MyRoomsCardsSkeleton } from "@/components/shell/Skeletons";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { mergeUniqueById } from "@/lib/client/pagination";
@@ -18,6 +26,7 @@ interface MyRoomsClientProps {
   initialGroups: GroupSummary[];
   initialNextCursor: string | null;
   initialHasMore: boolean;
+  initialError?: string | null;
 }
 
 export function MyRoomsClient({
@@ -25,6 +34,7 @@ export function MyRoomsClient({
   initialGroups,
   initialNextCursor,
   initialHasMore,
+  initialError = null,
 }: MyRoomsClientProps) {
   const router = useRouter();
   const { profile: ctxProfile, setProfile: setCtxProfile, hydrated } = useMainProfile();
@@ -33,6 +43,8 @@ export function MyRoomsClient({
   const [groups, setGroups] = useState<GroupSummary[]>(initialGroups);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(initialError);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
@@ -43,7 +55,8 @@ export function MyRoomsClient({
     setGroups(initialGroups);
     setNextCursor(initialNextCursor);
     setHasMore(initialHasMore);
-  }, [initialGroups, initialNextCursor, initialHasMore]);
+    setRefreshError(initialError);
+  }, [initialGroups, initialNextCursor, initialHasMore, initialError]);
 
   useEffect(() => {
     if (hydrated && !ctxProfile) {
@@ -54,17 +67,27 @@ export function MyRoomsClient({
   }, [hydrated, ctxProfile]);
 
   async function refreshMyGroups() {
-    const res = await fetch("/api/groups?limit=12", { cache: "no-store" });
-    if (res.ok) {
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const res = await fetch("/api/groups?limit=12", { cache: "no-store" });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        setRefreshError(errJson.error?.message || "Không thể tải danh sách phòng của bạn.");
+        return;
+      }
       const json = (await res.json()) as {
         items?: GroupSummary[];
         nextCursor?: string | null;
         hasMore?: boolean;
       };
-      const items = json.items ?? [];
-      setGroups(items);
+      setGroups(json.items ?? []);
       setNextCursor(json.nextCursor ?? null);
       setHasMore(Boolean(json.hasMore));
+    } catch {
+      setRefreshError("Mất kết nối khi tải danh sách phòng. Vui lòng thử lại.");
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -108,7 +131,25 @@ export function MyRoomsClient({
   return (
     <>
       <div className="space-y-4">
+        {refreshError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+          >
+            <span>{refreshError}</span>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void refreshMyGroups()}
+              className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-[var(--status-danger)]/35 bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90 disabled:opacity-60"
+            >
+              {refreshing ? "Đang tải..." : "Thử lại"}
+            </button>
+          </div>
+        )}
+
         {!profile ? (
+          refreshError ? null : (
           <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
             <h1 className="text-lg font-bold">Bạn chưa đăng nhập</h1>
             <p className="mx-auto max-w-md text-sm text-[var(--ink-secondary)]">
@@ -131,7 +172,9 @@ export function MyRoomsClient({
               </Link>
             </div>
           </div>
+          )
         ) : groups.length === 0 ? (
+          refreshError ? null : (
           <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
             <h1 className="text-base font-bold">Bạn chưa tham gia phòng nào</h1>
             <p className="text-sm text-[var(--ink-secondary)]">
@@ -154,6 +197,7 @@ export function MyRoomsClient({
               </button>
             </div>
           </div>
+          )
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -243,24 +287,28 @@ export function MyRoomsClient({
         )}
       </div>
 
-      <AuthModal
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={async (p) => {
-          setCtxProfile(p);
-          await refreshMyGroups();
-          router.refresh();
-        }}
-      />
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={async (p) => {
+            setCtxProfile(p);
+            await refreshMyGroups();
+            router.refresh();
+          }}
+        />
+      )}
 
-      <CreateRoomModal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={(group) => {
-          router.push(`/groups/${group.id}/today`);
-          router.refresh();
-        }}
-      />
+      {createOpen && (
+        <CreateRoomModal
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(group) => {
+            router.push(`/groups/${group.id}/today`);
+            router.refresh();
+          }}
+        />
+      )}
     </>
   );
 }

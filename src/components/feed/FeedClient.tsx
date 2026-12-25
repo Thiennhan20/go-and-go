@@ -1,10 +1,16 @@
 "use client";
 
 import { ArrowRight, Camera, ExternalLink, Heart, MapPin } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { PhotoLightbox } from "@/components/photos/PhotoLightbox";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
+
+const PhotoLightbox = dynamic(
+  () => import("@/components/photos/PhotoLightbox").then((m) => m.PhotoLightbox),
+  { ssr: false },
+);
 import { FeedGridSkeleton } from "@/components/shell/Skeletons";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { mergeUniqueById } from "@/lib/client/pagination";
@@ -16,19 +22,23 @@ interface FeedClientProps {
   initialItems: PublicPhotoFeedItem[];
   initialNextCursor: string | null;
   initialHasMore: boolean;
+  initialError?: string | null;
 }
 
 export function FeedClient({
   initialItems,
   initialNextCursor,
   initialHasMore,
+  initialError = null,
 }: FeedClientProps) {
+  const router = useRouter();
   const [items, setItems] = useState<PublicPhotoFeedItem[]>(initialItems);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
   const [likingPhotoIds, setLikingPhotoIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -138,6 +148,8 @@ export function FeedClient({
               : it,
           ),
         );
+        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+        setActionError(errJson.error?.message || "Không thể thả tim lúc này. Vui lòng thử lại.");
       }
     } catch {
       setItems((prev) =>
@@ -147,6 +159,7 @@ export function FeedClient({
             : it,
         ),
       );
+      setActionError("Mất kết nối khi thả tim. Vui lòng thử lại.");
     } finally {
       setLikingPhotoIds((prev) => {
         const copy = { ...prev };
@@ -158,7 +171,40 @@ export function FeedClient({
 
   return (
     <>
+      {initialError && (
+        <div
+          role="alert"
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)]"
+        >
+          <span>{initialError}</span>
+          <button
+            type="button"
+            onClick={() => router.refresh()}
+            className="inline-flex min-h-9 shrink-0 items-center rounded-lg border border-[var(--status-danger)]/35 bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--status-danger)] hover:opacity-90"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[var(--status-danger)]/30 bg-[var(--status-danger-soft)] px-4 py-2.5 text-xs text-[var(--status-danger)]"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="shrink-0 font-semibold underline"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
       {items.length === 0 ? (
+        initialError ? null : (
         <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
           <Camera className="mx-auto h-8 w-8 text-[var(--ink-muted)]" aria-hidden="true" />
           <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng bạn tham gia</h2>
@@ -172,10 +218,11 @@ export function FeedClient({
             <span>Xem sảnh phòng chờ</span>
           </Link>
         </div>
+        )
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {items.map((item, idx) => (
+            {items.map((item) => (
               <article
                 key={item.photo.id}
                 className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)]"
@@ -187,7 +234,7 @@ export function FeedClient({
                   fallbackUrl={item.photo.signedUrl}
                   alt={item.photo.caption || `Ảnh từ ${item.groupName}`}
                   openLabel={`Xem ảnh của ${item.photo.uploadedByName}`}
-                  onOpen={() => setLightboxIndex(idx)}
+                  onOpen={() => setActivePhotoId(item.photo.id)}
                   className="h-52 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                 />
 
@@ -299,14 +346,18 @@ export function FeedClient({
         </div>
       )}
 
-      <PhotoLightbox
-        photos={allPhotos}
-        activeIndex={lightboxIndex}
-        onClose={() => setLightboxIndex(null)}
-        onChangeIndex={setLightboxIndex}
-        onDelete={handleDeletePhoto}
-        onToggleLike={handleToggleLike}
-      />
+      {activePhotoId !== null && (
+        <PhotoLightbox
+          photos={allPhotos}
+          activeIndex={null}
+          activePhotoId={activePhotoId}
+          onClose={() => setActivePhotoId(null)}
+          onChangeIndex={() => {}}
+          onChangePhotoId={setActivePhotoId}
+          onDelete={handleDeletePhoto}
+          onToggleLike={handleToggleLike}
+        />
+      )}
     </>
   );
 }

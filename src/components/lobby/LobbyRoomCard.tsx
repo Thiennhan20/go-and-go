@@ -14,6 +14,7 @@ import {
 import Link from "next/link";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
 import { formatRemaining24h } from "@/lib/domain/room-expiry";
 import type { LobbyRoomCard as LobbyRoomCardData } from "@/lib/domain/types";
 
@@ -30,7 +31,8 @@ export function LobbyRoomCard({
   joiningId,
   onJoinClick,
 }: LobbyRoomCardProps) {
-  const remaining = formatRemaining24h(room.group.expiresAt);
+  const nowMs = useMinuteClock();
+  const remaining = nowMs !== null ? formatRemaining24h(room.group.expiresAt, new Date(nowMs)) : null;
   const isPrivate = room.group.visibility === "private";
 
   return (
@@ -79,14 +81,17 @@ export function LobbyRoomCard({
               visibility={room.group.visibility}
             />
 
-            <span
-              className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${
-                remaining.expired ? "text-[var(--ink-muted)]" : "text-[var(--accent-brick)]"
-              }`}
-            >
-              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{remaining.label}</span>
-            </span>
+            {remaining && (
+              <span
+                suppressHydrationWarning
+                className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${
+                  remaining.expired ? "text-[var(--ink-muted)]" : "text-[var(--accent-brick)]"
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{remaining.label}</span>
+              </span>
+            )}
           </div>
 
           <h2 className="text-lg font-bold leading-snug text-[var(--ink-primary)]">

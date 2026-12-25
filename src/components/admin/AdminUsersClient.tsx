@@ -23,6 +23,8 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+import { mergeUniqueById } from "@/lib/client/pagination";
+import { useAbortableRequest } from "@/lib/client/use-abortable-request";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
@@ -98,6 +100,7 @@ export function AdminUsersClient({
   const [restoreOwnedRooms, setRestoreOwnedRooms] = useState(false);
 
   const isSuperAdmin = adminRole === "super_admin";
+  const usersReq = useAbortableRequest();
   useBodyScrollLock(Boolean(selectedDetail) || loadingDetail);
 
   async function fetchUsers(params: {
@@ -107,6 +110,7 @@ export function AdminUsersClient({
     cursor?: string | null;
     append?: boolean;
   }) {
+    const reqState = usersReq.begin();
     if (params.append) setLoadingMore(true);
     else setLoading(true);
     setError(null);
@@ -117,24 +121,36 @@ export function AdminUsersClient({
       if (params.status !== "all") sp.set("status", params.status);
       if (params.cursor) sp.set("cursor", params.cursor);
 
-      const res = await fetch(`/api/admin/users?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/users?${sp.toString()}`, {
+        cache: "no-store",
+        signal: reqState.signal,
+      });
       const data = (await res.json().catch(() => ({}))) as Partial<AdminUsersPageResult> & {
         error?: { message?: string };
       };
+      if (!reqState.isLatest()) return;
       if (!res.ok) {
         setError(data.error?.message || "Không thể tải danh sách người dùng.");
         return;
       }
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setItems((prev) => (params.append ? [...prev, ...incoming] : incoming));
+      setItems((prev) =>
+        params.append ? mergeUniqueById(prev, incoming, (u) => u.id) : incoming,
+      );
       setNextCursor(data.nextCursor ?? null);
       setHasMore(Boolean(data.hasMore));
       if (typeof data.banColumnsReady === "boolean") setBanColumnsReady(data.banColumnsReady);
-    } catch {
-      setError("Mất kết nối khi tải danh sách người dùng.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqState.isLatest()) {
+        setError("Mất kết nối khi tải danh sách người dùng.");
+      }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      reqState.finish();
+      if (reqState.isLatest()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -680,8 +696,10 @@ export function AdminUsersClient({
               </form>
             </section>
 
-            {/* Ban / Unban */}
-            {selectedDetail.user.id !== currentAdminId && !selectedDetail.user.isAdmin && (
+            {/* Ban / Unban (ẩn với tài khoản đang trong thùng rác để tránh nhầm lẫn với Khôi phục) */}
+            {selectedDetail.user.id !== currentAdminId &&
+              !selectedDetail.user.isAdmin &&
+              !selectedDetail.user.isDeleted && (
               <section className="space-y-2.5 rounded-xl border border-[var(--border-paper)] p-3.5">
                 <h3 className="text-xs font-bold text-[var(--ink-secondary)]">
                   Khóa / Mở khóa tài khoản
@@ -859,7 +877,8 @@ export function AdminUsersClient({
                         .
                       </p>
                     </div>
-                    {selectedDetail.ownedRooms.some((r) => r.isDeleted) && (
+                    {((selectedDetail.user.trashedRoomsCreatedCount ?? 0) > 0 ||
+                      selectedDetail.ownedRooms.some((r) => r.isDeleted)) && (
                       <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--ink-primary)]">
                         <input
                           type="checkbox"
@@ -867,7 +886,12 @@ export function AdminUsersClient({
                           onChange={(e) => setRestoreOwnedRooms(e.target.checked)}
                           className="h-4 w-4 accent-[var(--status-finalized-solid)]"
                         />
-                        <span>Khôi phục kèm các phòng đã xóa mềm của người này</span>
+                        <span>
+                          Khôi phục kèm các phòng bị xóa cùng tài khoản (hiện có{" "}
+                          {selectedDetail.user.trashedRoomsCreatedCount ??
+                            selectedDetail.ownedRooms.filter((r) => r.isDeleted).length}{" "}
+                          phòng trong thùng rác)
+                        </span>
                       </label>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -918,9 +942,15 @@ export function AdminUsersClient({
                   </div>
                 )}
 
-                {deleteConfirmMode && (
+                {deleteConfirmMode && (() => {
+                  const activeOwnedCount = selectedDetail.user.roomsCreatedCount;
+                  const totalOwnedCount =
+                    activeOwnedCount + (selectedDetail.user.trashedRoomsCreatedCount ?? 0);
+                  const shownCount =
+                    deleteConfirmMode === "hard" ? totalOwnedCount : activeOwnedCount;
+                  return (
                   <div className="space-y-2.5 border-t border-[var(--status-danger)]/20 pt-2.5 text-xs">
-                    {selectedDetail.ownedRooms.length > 0 && (
+                    {shownCount > 0 && (
                       <label className="flex cursor-pointer items-center gap-2 font-semibold text-[var(--status-danger)]">
                         <input
                           type="checkbox"
@@ -930,8 +960,8 @@ export function AdminUsersClient({
                         />
                         <span>
                           {deleteConfirmMode === "hard"
-                            ? `Xóa vĩnh viễn kèm ${selectedDetail.ownedRooms.length} phòng do người này làm chủ`
-                            : `Đưa kèm ${selectedDetail.ownedRooms.length} phòng do người này làm chủ vào thùng rác`}
+                            ? `Xóa vĩnh viễn kèm ${shownCount} phòng do người này làm chủ`
+                            : `Đưa kèm ${shownCount} phòng đang hoạt động do người này làm chủ vào thùng rác`}
                         </span>
                       </label>
                     )}
@@ -961,7 +991,8 @@ export function AdminUsersClient({
                       </button>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </section>
             )}
           </div>

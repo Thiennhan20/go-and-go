@@ -1,9 +1,9 @@
 "use client";
 
 import { Eye, EyeOff, Globe, KeyRound, Lock, Trash2, UserPlus, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AuthModal } from "@/components/auth/AuthModal";
 import { LocationPickerField } from "@/components/location/LocationPickerField";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import {
@@ -11,7 +11,13 @@ import {
   type PendingAuthAction,
   savePendingAuthAction,
 } from "@/lib/client/pending-auth-action";
-import { formatRemaining24h } from "@/lib/domain/room-expiry";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
+import { isRoomExpired } from "@/lib/domain/room-expiry";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((m) => m.AuthModal),
+  { ssr: false },
+);
 import type { GroupOverviewPayload, Profile, RoomVisibility } from "@/lib/domain/types";
 import {
   ROOM_PASSWORD_MAX_LENGTH,
@@ -60,19 +66,35 @@ export function GroupClient({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [originBase, setOriginBase] = useState(siteUrl);
   const resumedRef = useRef(false);
+  const nowMs = useMinuteClock();
 
   const isOwner = overview.myRole === "owner";
   const isMember = overview.isMember;
-  const remaining = formatRemaining24h(overview.group.expiresAt);
-  const originBase = typeof window !== "undefined" ? window.location.origin : siteUrl;
+  const expired = nowMs !== null ? isRoomExpired(overview.group.expiresAt, new Date(nowMs)) : false;
   const inviteUrl = overview.activeInvite
     ? `${originBase}/invite/${overview.activeInvite.token}`
     : null;
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOriginBase(window.location.origin);
+    }
+  }, []);
+
   const refreshOverview = useCallback(async () => {
-    const res = await fetch(`/api/groups/${groupId}`, { cache: "no-store" });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/groups/${groupId}`, { cache: "no-store" });
+      if (res.status === 404 || res.status === 403) {
+        setError(
+          res.status === 404
+            ? "Phòng này đã bị xóa hoặc không còn tồn tại."
+            : "Bạn không còn quyền truy cập thông tin phòng này.",
+        );
+        return;
+      }
+      if (!res.ok) return;
       const json = (await res.json()) as GroupOverviewPayload;
       setOverview(json);
       setGroupName(json.group.name);
@@ -82,6 +104,8 @@ export function GroupClient({
         lat: json.group.meetingLat ?? null,
         lng: json.group.meetingLng ?? null,
       });
+    } catch {
+      setError("Mất kết nối khi đồng bộ thông tin phòng.");
     }
   }, [groupId]);
 
@@ -92,7 +116,7 @@ export function GroupClient({
   }, []);
 
   useEffect(() => {
-    if (!profile || isMember || remaining.expired || resumedRef.current) return;
+    if (!profile || isMember || expired || resumedRef.current) return;
     const pending = consumePendingAuthAction(
       (a): a is Extract<PendingAuthAction, { type: "join_room" }> =>
         a.type === "join_room" && a.source === "group" && a.groupId === groupId,
@@ -106,7 +130,7 @@ export function GroupClient({
         router.refresh();
       }
     })();
-  }, [profile, isMember, remaining.expired, groupId, refreshOverview, router]);
+  }, [profile, isMember, expired, groupId, refreshOverview, router]);
 
   async function handleJoinPublic() {
     if (!profile) {
@@ -398,7 +422,7 @@ export function GroupClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!isMember && !remaining.expired && overview.group.visibility === "public" && (
+            {!isMember && !expired && overview.group.visibility === "public" && (
               <button
                 type="button"
                 disabled={busy === "join"}
@@ -697,7 +721,7 @@ export function GroupClient({
               Danh sách thành viên chỉ hiển thị sau khi bạn tham gia phòng.
             </p>
           </div>
-          {!remaining.expired && overview.group.visibility === "public" && (
+          {!expired && overview.group.visibility === "public" && (
             <button
               type="button"
               disabled={busy === "join"}
@@ -711,20 +735,33 @@ export function GroupClient({
         </section>
       )}
 
-      <AuthModal
-        open={authOpen}
-        title="Đăng nhập để tham gia phòng"
-        onClose={() => setAuthOpen(false)}
-        onBeforeOAuth={() => {
-          savePendingAuthAction({ type: "join_room", groupId, source: "group" });
-        }}
-        onSuccess={async (loggedIn) => {
-          setProfile(loggedIn);
-          await fetch(`/api/groups/${groupId}/join`, { method: "POST" });
-          await refreshOverview();
-          router.refresh();
-        }}
-      />
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          title="Đăng nhập để tham gia phòng"
+          onClose={() => setAuthOpen(false)}
+          onBeforeOAuth={() => {
+            savePendingAuthAction({ type: "join_room", groupId, source: "group" });
+          }}
+          onSuccess={async (loggedIn) => {
+            setProfile(loggedIn);
+            try {
+              const res = await fetch(`/api/groups/${groupId}/join`, { method: "POST" });
+              if (!res.ok) {
+                const json = (await res.json().catch(() => ({}))) as {
+                  error?: { message?: string };
+                };
+                setError(json.error?.message || "Không thể tham gia phòng.");
+                return;
+              }
+              await refreshOverview();
+              router.refresh();
+            } catch {
+              setError("Mất kết nối khi tham gia phòng. Vui lòng thử lại.");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

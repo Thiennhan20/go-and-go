@@ -2,13 +2,16 @@
 
 import { LoaderCircle, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { clearPendingAuthAction } from "@/lib/client/pending-auth-action";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { Profile } from "@/lib/domain/types";
 import { AuthFormFlow } from "./AuthFormFlow";
+import { AuthProfileContext } from "./AuthProfileContext";
 import { useAuthFlow } from "./useAuthFlow";
+
+export { AuthProfileContext, useAuthProfileUpdater } from "./AuthProfileContext";
 
 interface AuthModalProps {
   open: boolean;
@@ -17,8 +20,6 @@ interface AuthModalProps {
   onSuccess: (profile: Profile) => void | Promise<void>;
   onBeforeOAuth?: () => void;
 }
-
-export const AuthProfileContext = createContext<((profile: Profile) => void) | null>(null);
 
 export function AuthModal({
   open,

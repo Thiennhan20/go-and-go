@@ -44,3 +44,15 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
         run: npm run build
 
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests (Desktop & Mobile)
+        env:
+          E2E_PORT: "3100"
+          E2E_SERVER_CMD: "npm run start -- -p 3100"
+          NEXT_PUBLIC_SITE_URL: https://thiennhan.cv
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+        run: npm run test:e2e
+

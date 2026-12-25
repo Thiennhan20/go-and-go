@@ -14,11 +14,15 @@ export const dynamic = "force-dynamic";
 
 async function LobbyDataLoader() {
   const repo = getPageRepository();
+  let initialError: string | null = null;
+
   const [page, initialSeasonal, cookieStore] = await Promise.all([
-    repo
-      .listLobbyRoomsPage({ limit: 8 })
-      .catch(() => ({ items: [], nextCursor: null, hasMore: false })),
-    getRequestActiveSeasonalPayload(),
+    repo.listLobbyRoomsPage({ limit: 8 }).catch((err) => {
+      console.error("[LOBBY_SSR_ERROR]", err);
+      initialError = "Không thể tải danh sách phòng lúc này. Vui lòng thử lại.";
+      return { items: [], nextCursor: null, hasMore: false };
+    }),
+    getRequestActiveSeasonalPayload().catch(() => null),
     cookies(),
   ]);
 
@@ -33,6 +37,7 @@ async function LobbyDataLoader() {
       initialRooms={page.items}
       initialNextCursor={page.nextCursor}
       initialHasMore={page.hasMore}
+      initialError={initialError}
       serviceReady={isSupabaseConfigured() && isR2Configured()}
       initialSeasonal={initialSeasonal}
       initialBannerDismissed={initialBannerDismissed}

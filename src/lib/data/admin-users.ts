@@ -23,10 +23,17 @@ import {
 import { runInBackground } from "@/lib/server/background";
 import {
   createPresignedR2Url,
-  deleteObjectFromR2,
   deleteObjectsFromR2InBatches,
 } from "@/lib/storage/r2";
+import { collectPaginatedQuery } from "@/lib/storage/r2-cleanup-queue";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  hardDeleteAdminUser,
+  restoreAdminUserLifecycle,
+  softDeleteAdminUser,
+} from "./admin-users-lifecycle";
+
+export { hardDeleteAdminUser, softDeleteAdminUser };
 
 type AdminClient = ReturnType<typeof createSupabaseAdminClient>;
 
@@ -49,6 +56,7 @@ export interface AdminUserListItem {
   deletedBy: string | null;
   isDeleted: boolean;
   roomsCreatedCount: number;
+  trashedRoomsCreatedCount?: number;
   roomsJoinedCount: number;
   photoCount: number;
   commentCount: number;
@@ -225,35 +233,118 @@ export async function listAdminUsers(
   }
 
   const userIds = pageRows.map((u) => u.id);
-  const [createdRoomsRes, joinedRoomsRes, photosRes, commentsRes, avatarUrls] =
-    await Promise.all([
-      adminClient.from("groups").select("created_by").in("created_by", userIds),
-      adminClient.from("group_members").select("user_id").in("user_id", userIds),
-      adminClient.from("lunch_photos").select("uploaded_by").in("uploaded_by", userIds),
-      adminClient.from("room_comments").select("user_id").in("user_id", userIds),
-      Promise.all(
-        pageRows.map((u) =>
-          u.avatar_key
-            ? createPresignedR2Url(u.avatar_key, AVATAR_URL_TTL).catch(() => "")
-            : Promise.resolve(""),
-        ),
+  const countsMap = new Map<
+    string,
+    {
+      roomsCreatedCount: number;
+      trashedRoomsCreatedCount: number;
+      roomsJoinedCount: number;
+      photoCount: number;
+      commentCount: number;
+    }
+  >();
+
+  const [rpcCountsRes, avatarUrls] = await Promise.all([
+    adminClient.rpc("rpc_admin_user_counts", { p_user_ids: userIds }),
+    Promise.all(
+      pageRows.map((u) =>
+        u.avatar_key
+          ? createPresignedR2Url(u.avatar_key, AVATAR_URL_TTL).catch(() => "")
+          : Promise.resolve(""),
       ),
+    ),
+  ]);
+
+  if (!rpcCountsRes.error && Array.isArray(rpcCountsRes.data)) {
+    for (const row of rpcCountsRes.data as Array<{
+      user_id: string;
+      rooms_created_count: number | string;
+      trashed_rooms_created_count: number | string;
+      rooms_joined_count: number | string;
+      photo_count: number | string;
+      comment_count: number | string;
+    }>) {
+      countsMap.set(row.user_id, {
+        roomsCreatedCount: Number(row.rooms_created_count ?? 0),
+        trashedRoomsCreatedCount: Number(row.trashed_rooms_created_count ?? 0),
+        roomsJoinedCount: Number(row.rooms_joined_count ?? 0),
+        photoCount: Number(row.photo_count ?? 0),
+        commentCount: Number(row.comment_count ?? 0),
+      });
+    }
+  } else {
+    const [createdRooms, trashedRooms, joinedRooms, photos, comments] = await Promise.all([
+      collectPaginatedQuery<{ created_by: string }>((from, to) =>
+        adminClient
+          .from("groups")
+          .select("created_by")
+          .in("created_by", userIds)
+          .is("deleted_at", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch(() => []),
+      collectPaginatedQuery<{ created_by: string }>((from, to) =>
+        adminClient
+          .from("groups")
+          .select("created_by")
+          .in("created_by", userIds)
+          .not("deleted_at", "is", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch(() => []),
+      collectPaginatedQuery<{ user_id: string }>((from, to) =>
+        adminClient
+          .from("group_members")
+          .select("user_id")
+          .in("user_id", userIds)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch(() => []),
+      collectPaginatedQuery<{ uploaded_by: string }>((from, to) =>
+        adminClient
+          .from("lunch_photos")
+          .select("uploaded_by")
+          .in("uploaded_by", userIds)
+          .is("deleted_at", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch(() => []),
+      collectPaginatedQuery<{ user_id: string }>((from, to) =>
+        adminClient
+          .from("room_comments")
+          .select("user_id")
+          .in("user_id", userIds)
+          .is("deleted_at", null)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ).catch(() => []),
     ]);
 
-  const countBy = (rows: Array<Record<string, unknown>> | null, key: string) => {
-    const map = new Map<string, number>();
-    for (const r of rows ?? []) {
-      const id = String(r[key] ?? "");
-      if (!id) continue;
-      map.set(id, (map.get(id) ?? 0) + 1);
-    }
-    return map;
-  };
+    const ensure = (id: string) => {
+      let cur = countsMap.get(id);
+      if (!cur) {
+        cur = {
+          roomsCreatedCount: 0,
+          trashedRoomsCreatedCount: 0,
+          roomsJoinedCount: 0,
+          photoCount: 0,
+          commentCount: 0,
+        };
+        countsMap.set(id, cur);
+      }
+      return cur;
+    };
+    for (const r of createdRooms) ensure(r.created_by).roomsCreatedCount += 1;
+    for (const r of trashedRooms) ensure(r.created_by).trashedRoomsCreatedCount += 1;
+    for (const r of joinedRooms) ensure(r.user_id).roomsJoinedCount += 1;
+    for (const r of photos) ensure(r.uploaded_by).photoCount += 1;
+    for (const r of comments) ensure(r.user_id).commentCount += 1;
+  }
 
-  const createdMap = countBy(createdRoomsRes.data as Array<Record<string, unknown>> | null, "created_by");
-  const joinedMap = countBy(joinedRoomsRes.data as Array<Record<string, unknown>> | null, "user_id");
-  const photoMap = countBy(photosRes.data as Array<Record<string, unknown>> | null, "uploaded_by");
-  const commentMap = countBy(commentsRes.data as Array<Record<string, unknown>> | null, "user_id");
+  const createdMap = new Map(Array.from(countsMap.entries()).map(([k, v]) => [k, v.roomsCreatedCount]));
+  const joinedMap = new Map(Array.from(countsMap.entries()).map(([k, v]) => [k, v.roomsJoinedCount]));
+  const photoMap = new Map(Array.from(countsMap.entries()).map(([k, v]) => [k, v.photoCount]));
+  const commentMap = new Map(Array.from(countsMap.entries()).map(([k, v]) => [k, v.commentCount]));
 
   const items: AdminUserListItem[] = pageRows.map((u, idx) => {
     const adminRole = adminRoleMap.get(u.id) ?? null;
@@ -335,6 +426,7 @@ export async function getAdminUserDetail(
     joinedRoomsRes,
     photosRes,
     commentsRes,
+    exactCountsRes,
     avatarUrl,
   ] = await Promise.all([
     adminClient.auth.admin.getUserById(userId).catch(() => ({ data: { user: null } })),
@@ -347,7 +439,7 @@ export async function getAdminUserDetail(
       .limit(20),
     adminClient
       .from("group_members")
-      .select("role, joined_at, groups(id, name)")
+      .select("role, joined_at, groups(id, name, deleted_at)")
       .eq("user_id", userId)
       .order("joined_at", { ascending: false })
       .limit(20),
@@ -355,18 +447,68 @@ export async function getAdminUserDetail(
       .from("lunch_photos")
       .select("id, group_id, caption, storage_path, thumbnail_storage_path, created_at")
       .eq("uploaded_by", userId)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(12),
     adminClient
       .from("room_comments")
       .select("id, group_id, content, created_at")
       .eq("user_id", userId)
+      .is("deleted_at", null)
       .order("created_at", { ascending: false })
       .limit(12),
+    adminClient.rpc("rpc_admin_user_counts", { p_user_ids: [userId] }),
     p.avatar_key
       ? createPresignedR2Url(p.avatar_key, AVATAR_URL_TTL).catch(() => "")
       : Promise.resolve(""),
   ]);
+
+  let exactCounts: {
+    rooms_created_count?: number | string;
+    trashed_rooms_created_count?: number | string;
+    rooms_joined_count?: number | string;
+    photo_count?: number | string;
+    comment_count?: number | string;
+  } | null =
+    !exactCountsRes.error && Array.isArray(exactCountsRes.data)
+      ? ((exactCountsRes.data[0] as typeof exactCounts) ?? null)
+      : null;
+
+  if (!exactCounts) {
+    const [activeOwnedC, trashedOwnedC, joinedC, photosC, commentsC] = await Promise.all([
+      adminClient
+        .from("groups")
+        .select("id", { count: "exact", head: true })
+        .eq("created_by", userId)
+        .is("deleted_at", null),
+      adminClient
+        .from("groups")
+        .select("id", { count: "exact", head: true })
+        .eq("created_by", userId)
+        .not("deleted_at", "is", null),
+      adminClient
+        .from("group_members")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId),
+      adminClient
+        .from("lunch_photos")
+        .select("id", { count: "exact", head: true })
+        .eq("uploaded_by", userId)
+        .is("deleted_at", null),
+      adminClient
+        .from("room_comments")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+    ]);
+    exactCounts = {
+      rooms_created_count: activeOwnedC.count ?? 0,
+      trashed_rooms_created_count: trashedOwnedC.count ?? 0,
+      rooms_joined_count: joinedC.count ?? 0,
+      photo_count: photosC.count ?? 0,
+      comment_count: commentsC.count ?? 0,
+    };
+  }
 
   const photoRows = (photosRes.data ?? []) as Array<{
     id: string;
@@ -411,10 +553,11 @@ export async function getAdminUserDetail(
       deletedAt: p.deleted_at ?? null,
       deletedBy: p.deleted_by ?? null,
       isDeleted: Boolean(p.deleted_at),
-      roomsCreatedCount: (ownedRoomsRes.data ?? []).length,
-      roomsJoinedCount: joinedRows.length,
-      photoCount: photoRows.length,
-      commentCount: (commentsRes.data ?? []).length,
+      roomsCreatedCount: Number(exactCounts.rooms_created_count ?? 0),
+      trashedRoomsCreatedCount: Number(exactCounts.trashed_rooms_created_count ?? 0),
+      roomsJoinedCount: Number(exactCounts.rooms_joined_count ?? 0),
+      photoCount: Number(exactCounts.photo_count ?? 0),
+      commentCount: Number(exactCounts.comment_count ?? 0),
       createdAt: p.created_at,
       emailConfirmedAt: authUser?.email_confirmed_at ?? null,
       lastSignInAt: authUser?.last_sign_in_at ?? null,
@@ -557,6 +700,25 @@ export async function unbanAdminUser(
 ): Promise<AdminUserDetailDto> {
   if (!UUID_RE.test(targetUserId)) {
     throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
+  }
+
+  const { data: existingProfile, error: findErr } = await adminClient
+    .from("profiles")
+    .select("deleted_at")
+    .eq("id", targetUserId)
+    .maybeSingle();
+  if (findErr) {
+    throw new AppError("USER_UNBAN_FAILED", "Không thể kiểm tra trạng thái tài khoản.", 500);
+  }
+  if (!existingProfile) {
+    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng.", 404);
+  }
+  if ((existingProfile as { deleted_at?: string | null }).deleted_at) {
+    throw new AppError(
+      "USER_IN_TRASH",
+      "Tài khoản đang nằm trong thùng rác. Hãy dùng thao tác Khôi phục thay vì Mở khóa.",
+      409,
+    );
   }
 
   const { error: authErr } = await adminClient.auth.admin.updateUserById(targetUserId, {
@@ -743,13 +905,30 @@ export async function runAdminUserAuthAction(
     };
   }
 
-  // signout_all: xóa cache profile/ban và vô hiệu hóa ngắn hạn trên Auth để buộc làm mới phiên
+  // signout_all: xóa cache profile/ban; chỉ tạm khóa 1s nếu user KHÔNG đang bị khóa
   await assertNotSelfOrActiveAdmin(adminClient, actor, targetUserId, "ép đăng xuất");
+  const { data: curProfile } = await adminClient
+    .from("profiles")
+    .select("banned_until, deleted_at")
+    .eq("id", targetUserId)
+    .maybeSingle();
+  const curRow = curProfile as { banned_until?: string | null; deleted_at?: string | null } | null;
+  const hasActiveBan =
+    Boolean(curRow?.deleted_at) ||
+    Boolean(curRow?.banned_until && new Date(curRow.banned_until).getTime() > Date.now());
+
   await Promise.all([
     invalidateUserProfileCache(targetUserId),
     invalidateUserBanCache(targetUserId),
   ]);
-  await adminClient.auth.admin.updateUserById(targetUserId, { ban_duration: "1s" }).catch(() => {});
+  if (!hasActiveBan) {
+    const { error: signoutErr } = await adminClient.auth.admin.updateUserById(targetUserId, {
+      ban_duration: "1s",
+    });
+    if (signoutErr) {
+      throw new AppError("USER_SIGNOUT_FAILED", "Không thể gửi tín hiệu vô hiệu phiên trên Supabase Auth.", 500);
+    }
+  }
 
   await recordAdminAuditLog(adminClient, {
     actorUserId: actor.userId,
@@ -765,111 +944,6 @@ export async function runAdminUserAuthAction(
   };
 }
 
-export async function softDeleteAdminUser(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  targetUserId: string,
-  options: { deleteOwnedRooms?: boolean } = {},
-  req?: Request,
-): Promise<{ deletedUserId: string; deletedRoomsCount: number }> {
-  if (!UUID_RE.test(targetUserId)) {
-    throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
-  }
-  await assertNotSelfOrActiveAdmin(adminClient, actor, targetUserId, "xóa");
-
-  const [{ data: profileRow }, { data: ownedGroups }] = await Promise.all([
-    adminClient
-      .from("profiles")
-      .select("email, display_name, deleted_at")
-      .eq("id", targetUserId)
-      .maybeSingle(),
-    adminClient
-      .from("groups")
-      .select("id")
-      .eq("created_by", targetUserId)
-      .is("deleted_at", null),
-  ]);
-
-  if (!profileRow) {
-    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng cần xóa.", 404);
-  }
-
-  const ownedList = (ownedGroups ?? []) as Array<{ id: string }>;
-  if (ownedList.length > 0 && !options.deleteOwnedRooms) {
-    throw new AppError(
-      "USER_OWNS_ROOMS",
-      `Người dùng này đang làm chủ ${ownedList.length} phòng hoạt động. Hãy bật tùy chọn "Đưa kèm các phòng đang sở hữu vào thùng rác" để xác nhận.`,
-      409,
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  const permanentIso = new Date(Date.now() + PERMANENT_BAN_MS).toISOString();
-  const p = profileRow as { email?: string | null; display_name?: string | null };
-
-  if (ownedList.length > 0) {
-    const ownedIds = ownedList.map((g) => g.id);
-    const { error: delGroupsErr } = await adminClient
-      .from("groups")
-      .update({ deleted_at: nowIso, deleted_by: actor.userId, updated_at: nowIso })
-      .in("id", ownedIds)
-      .is("deleted_at", null);
-    if (delGroupsErr) {
-      throw new AppError("USER_ROOMS_DELETE_FAILED", "Không thể đưa các phòng của người dùng vào thùng rác.", 500);
-    }
-  }
-
-  const { error: updateErr } = await adminClient
-    .from("profiles")
-    .update({
-      deleted_at: nowIso,
-      deleted_by: actor.userId,
-      banned_until: permanentIso,
-      ban_reason: "Tài khoản đã bị xóa",
-      banned_by: actor.userId,
-      updated_at: nowIso,
-    })
-    .eq("id", targetUserId);
-
-  if (updateErr) {
-    throw new AppError(
-      "USER_DELETE_FAILED",
-      "Không thể xóa mềm tài khoản. Hãy chắc chắn đã chạy migration 0019 trên Supabase.",
-      500,
-    );
-  }
-
-  await adminClient.auth.admin
-    .updateUserById(targetUserId, { ban_duration: "876000h" })
-    .catch(() => {});
-  await adminClient.auth.admin.signOut(targetUserId, "global").catch(() => {});
-
-  await Promise.all([
-    setCachedUserBanState(targetUserId, {
-      bannedUntil: permanentIso,
-      reason: "Tài khoản đã bị xóa",
-      deletedAt: nowIso,
-    }),
-    invalidateUserProfileCache(targetUserId),
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "user.soft_delete",
-      targetType: "user",
-      targetId: targetUserId,
-      metadata: {
-        email: p.email ?? null,
-        displayName: p.display_name ?? null,
-        deletedRoomsCount: ownedList.length,
-      },
-      req,
-    }),
-  ]);
-
-  return { deletedUserId: targetUserId, deletedRoomsCount: ownedList.length };
-}
-
 export async function restoreAdminUser(
   adminClient: AdminClient,
   actor: AdminSession,
@@ -877,202 +951,6 @@ export async function restoreAdminUser(
   options: { restoreOwnedRooms?: boolean } = {},
   req?: Request,
 ): Promise<AdminUserDetailDto> {
-  if (!UUID_RE.test(targetUserId)) {
-    throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
-  }
-
-  const { data: profileRow } = await adminClient
-    .from("profiles")
-    .select("email, display_name, deleted_at")
-    .eq("id", targetUserId)
-    .maybeSingle();
-
-  if (!profileRow) {
-    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng cần khôi phục.", 404);
-  }
-
-  const nowIso = new Date().toISOString();
-  const { error: updateErr } = await adminClient
-    .from("profiles")
-    .update({
-      deleted_at: null,
-      deleted_by: null,
-      banned_until: null,
-      ban_reason: null,
-      banned_by: null,
-      updated_at: nowIso,
-    })
-    .eq("id", targetUserId);
-
-  if (updateErr) {
-    throw new AppError("USER_RESTORE_FAILED", "Không thể khôi phục tài khoản.", 500);
-  }
-
-  await adminClient.auth.admin
-    .updateUserById(targetUserId, { ban_duration: "none" })
-    .catch(() => {});
-
-  let restoredRoomsCount = 0;
-  if (options.restoreOwnedRooms) {
-    const { data: restoredRooms } = await adminClient
-      .from("groups")
-      .update({ deleted_at: null, deleted_by: null, updated_at: nowIso })
-      .eq("created_by", targetUserId)
-      .not("deleted_at", "is", null)
-      .select("id");
-    restoredRoomsCount = (restoredRooms ?? []).length;
-  }
-
-  const p = profileRow as { email?: string | null; display_name?: string | null };
-  await Promise.all([
-    invalidateUserBanCache(targetUserId),
-    invalidateUserProfileCache(targetUserId),
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "user.restore",
-      targetType: "user",
-      targetId: targetUserId,
-      metadata: {
-        email: p.email ?? null,
-        displayName: p.display_name ?? null,
-        restoredRoomsCount,
-      },
-      req,
-    }),
-  ]);
-
+  await restoreAdminUserLifecycle(adminClient, actor, targetUserId, options, req);
   return getAdminUserDetail(adminClient, targetUserId);
 }
-
-export async function hardDeleteAdminUser(
-  adminClient: AdminClient,
-  actor: AdminSession,
-  targetUserId: string,
-  options: { deleteOwnedRooms?: boolean } = {},
-  req?: Request,
-): Promise<{ deletedUserId: string; deletedRoomsCount: number }> {
-  if (actor.role !== "super_admin") {
-    throw new AppError(
-      "FORBIDDEN_SUPER_ADMIN_ONLY",
-      "Chỉ Super Admin mới có quyền xóa vĩnh viễn tài khoản người dùng.",
-      403,
-    );
-  }
-  if (!UUID_RE.test(targetUserId)) {
-    throw new AppError("INVALID_USER_ID", "Mã người dùng không hợp lệ.", 400);
-  }
-  await assertNotSelfOrActiveAdmin(adminClient, actor, targetUserId, "xóa");
-
-  const [{ data: profileRow }, { data: ownedGroups }, { data: userPhotos }] = await Promise.all([
-    adminClient
-      .from("profiles")
-      .select("email, display_name, avatar_key, default_avatar_key")
-      .eq("id", targetUserId)
-      .maybeSingle(),
-    adminClient
-      .from("groups")
-      .select("id, cover_storage_path")
-      .eq("created_by", targetUserId),
-    adminClient
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .eq("uploaded_by", targetUserId),
-  ]);
-
-  if (!profileRow) {
-    throw new AppError("USER_NOT_FOUND", "Không tìm thấy người dùng cần xóa.", 404);
-  }
-
-  const ownedList = (ownedGroups ?? []) as Array<{ id: string; cover_storage_path: string | null }>;
-  if (ownedList.length > 0 && !options.deleteOwnedRooms) {
-    throw new AppError(
-      "USER_OWNS_ROOMS",
-      `Người dùng này đang làm chủ ${ownedList.length} phòng. Hãy bật tùy chọn "Xóa kèm các phòng đang sở hữu" để xác nhận.`,
-      409,
-    );
-  }
-
-  const r2Keys = new Set<string>();
-  const p = profileRow as {
-    email?: string | null;
-    display_name?: string | null;
-    avatar_key?: string | null;
-    default_avatar_key?: string | null;
-  };
-  if (p.avatar_key) r2Keys.add(p.avatar_key);
-  if (p.default_avatar_key) r2Keys.add(p.default_avatar_key);
-
-  for (const ph of (userPhotos ?? []) as Array<{
-    storage_path?: string | null;
-    thumbnail_storage_path?: string | null;
-  }>) {
-    if (ph.storage_path) r2Keys.add(ph.storage_path);
-    if (ph.thumbnail_storage_path) r2Keys.add(ph.thumbnail_storage_path);
-  }
-
-  if (ownedList.length > 0) {
-    const ownedIds = ownedList.map((g) => g.id);
-    for (const g of ownedList) {
-      if (g.cover_storage_path) r2Keys.add(g.cover_storage_path);
-    }
-    const { data: roomPhotos } = await adminClient
-      .from("lunch_photos")
-      .select("storage_path, thumbnail_storage_path")
-      .in("group_id", ownedIds);
-    for (const ph of (roomPhotos ?? []) as Array<{
-      storage_path?: string | null;
-      thumbnail_storage_path?: string | null;
-    }>) {
-      if (ph.storage_path) r2Keys.add(ph.storage_path);
-      if (ph.thumbnail_storage_path) r2Keys.add(ph.thumbnail_storage_path);
-    }
-
-    const { error: delGroupsErr } = await adminClient.from("groups").delete().in("id", ownedIds);
-    if (delGroupsErr) {
-      throw new AppError("USER_ROOMS_DELETE_FAILED", "Không thể xóa các phòng của người dùng.", 500);
-    }
-  }
-
-  const { error: delAuthErr } = await adminClient.auth.admin.deleteUser(targetUserId);
-  if (delAuthErr) {
-    throw new AppError(
-      "USER_DELETE_FAILED",
-      "Không thể xóa vĩnh viễn tài khoản. Nếu chưa chạy migration 0017, một số khóa ngoại cũ có thể đang chặn thao tác này.",
-      500,
-    );
-  }
-
-  if (r2Keys.size > 0) {
-    const keys = Array.from(r2Keys);
-    runInBackground(() => deleteObjectsFromR2InBatches(keys, 10));
-  }
-
-  if (p.avatar_key && r2Keys.size === 0) {
-    runInBackground(() => deleteObjectFromR2(p.avatar_key!).catch(() => {}));
-  }
-
-  await Promise.all([
-    invalidateUserProfileCache(targetUserId),
-    invalidateUserBanCache(targetUserId),
-    invalidatePublicCaches({ lobby: true, feed: true }),
-    recordAdminAuditLog(adminClient, {
-      actorUserId: actor.userId,
-      actorEmail: actor.email,
-      action: "user.hard_delete",
-      targetType: "user",
-      targetId: targetUserId,
-      metadata: {
-        email: p.email ?? null,
-        displayName: p.display_name ?? null,
-        deletedRoomsCount: ownedList.length,
-        r2KeysQueued: r2Keys.size,
-      },
-      req,
-    }),
-  ]);
-
-  return { deletedUserId: targetUserId, deletedRoomsCount: ownedList.length };
-}
-

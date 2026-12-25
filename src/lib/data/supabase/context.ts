@@ -163,8 +163,11 @@ export class SupabaseRepoContext {
     ]);
 
     if (!hasAuthCookie) {
-      return { supabase, user: null, error: null };
+      return { supabase, user: null, error: null, banStatus: null };
     }
+
+    let resolvedUser: User | null = null;
+    let resolvedError: unknown = null;
 
     try {
       const jwks = await getCachedSupabaseJwks();
@@ -174,7 +177,7 @@ export class SupabaseRepoContext {
       );
 
       if (!error && !data?.claims) {
-        return { supabase, user: null, error: null };
+        return { supabase, user: null, error: null, banStatus: null };
       }
 
       const claims = data?.claims;
@@ -184,7 +187,7 @@ export class SupabaseRepoContext {
         !claims.is_anonymous &&
         claims.user_metadata?.email_verified === true
       ) {
-        const verifiedUser: User = {
+        resolvedUser = {
           id: claims.sub,
           app_metadata: (claims.app_metadata as User["app_metadata"]) ?? {},
           user_metadata: (claims.user_metadata as User["user_metadata"]) ?? {},
@@ -196,22 +199,31 @@ export class SupabaseRepoContext {
           is_anonymous: false,
           created_at: "",
         };
-        return { supabase, user: verifiedUser, error: null };
       }
     } catch {
       // Fall back to GoTrue network verification if local JWKS claim verification cannot complete
     }
 
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    return { supabase, user, error };
+    if (!resolvedUser) {
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+      resolvedUser = user;
+      resolvedError = error;
+    }
+
+    if (!resolvedUser) {
+      return { supabase, user: null, error: resolvedError, banStatus: null };
+    }
+
+    const banStatus = await getUserBanState(resolvedUser.id);
+    return { supabase, user: resolvedUser, error: resolvedError, banStatus };
   });
 
   async requireUser() {
     this.ensureConfigured();
-    const { supabase, user, error } = await this.readAuthContext();
+    const { supabase, user, error, banStatus } = await this.readAuthContext();
     if (error || !user) {
       throw new AppError("UNAUTHORIZED", "Vui lòng đăng nhập để tiếp tục.", 401);
     }
@@ -222,8 +234,7 @@ export class SupabaseRepoContext {
         403,
       );
     }
-    const banStatus = await getUserBanState(user.id);
-    if (banStatus.isBanned) {
+    if (banStatus?.isBanned) {
       throw new AppError("ACCOUNT_BANNED", formatBanMessage(banStatus), 403);
     }
     const appSettings = await getRequestAppSettings();
@@ -270,9 +281,12 @@ export class SupabaseRepoContext {
       };
     }
 
+    const PROFILE_COLUMNS =
+      "id, email, display_name, avatar_key, default_avatar_key, auth_provider, created_at";
+
     const { data: profileRow } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("id", user.id)
       .maybeSingle();
 
@@ -298,7 +312,7 @@ export class SupabaseRepoContext {
               updated_at: new Date().toISOString(),
             })
             .eq("id", user.id)
-            .select("*")
+            .select(PROFILE_COLUMNS)
             .maybeSingle()
         : await supabase
             .from("profiles")
@@ -308,7 +322,7 @@ export class SupabaseRepoContext {
               display_name: trimmedMetaName,
               updated_at: new Date().toISOString(),
             })
-            .select("*")
+            .select(PROFILE_COLUMNS)
             .maybeSingle();
       if (synced?.display_name) {
         displayName = synced.display_name;
@@ -405,11 +419,12 @@ export class SupabaseRepoContext {
 
   readonly getReadableGroupContext = cache(async (groupId: string) => {
     this.ensureConfigured();
-    const { supabase, user } = await this.readAuthContext();
+    const { supabase, user, banStatus } = await this.readAuthContext();
+    const activeUserId = user && !banStatus?.isBanned ? user.id : null;
     const { groupRow, grpErr, membership } = await this.fetchGroupAndMembership(
       supabase,
       groupId,
-      user?.id ?? null,
+      activeUserId,
     );
 
     if (grpErr) throw mapRpcError(grpErr);
@@ -436,7 +451,7 @@ export class SupabaseRepoContext {
       );
     }
 
-    return { supabase, groupRow, group, userId: user?.id ?? null, role, isMember };
+    return { supabase, groupRow, group, userId: activeUserId, role, isMember };
   });
 
   readonly getGroupAccessPreview = cache(

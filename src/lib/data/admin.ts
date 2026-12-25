@@ -1,5 +1,5 @@
 import { isCloudflareAiAvailable } from "@/lib/ai/cloudflare-ai";
-import { type AppSettingsDto, getAppSettings } from "@/lib/data/app-settings";
+import { type AppSettingsDto, getRequestAppSettings } from "@/lib/data/app-settings";
 import { AppError } from "@/lib/data/repository";
 import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 import {
@@ -11,8 +11,13 @@ import {
 } from "@/lib/domain/pagination";
 import type { PaginatedResult } from "@/lib/domain/types";
 import { getAdminUserIds, isGeminiConfigured, isR2Configured } from "@/lib/env";
+import {
+  getCachedAdminDashboardStats,
+  setCachedAdminDashboardStats,
+} from "@/lib/redis/app-cache";
 import { getRedisClient } from "@/lib/redis/client";
 import type { AdminRole, AdminSession } from "@/lib/security/admin-auth";
+import { runInBackground } from "@/lib/server/background";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { AdminDirectoryEntry } from "./admin-team";
 
@@ -114,6 +119,10 @@ export interface AdminDashboardStats {
     database: "ok" | "error";
     cache: "ok" | "unconfigured" | "degraded";
     storage: "ok" | "unconfigured";
+    r2CleanupQueue?: {
+      queued: number;
+      failed: number;
+    };
     dualKeyEnabled: boolean;
     allowlistCount: number;
     seasonal: {
@@ -166,15 +175,39 @@ function mapAuditRow(row: {
   };
 }
 
-export async function getAdminDashboardStats(
-  adminClient: AdminClient,
-  currentAdmin?: Pick<AdminSession, "userId" | "displayName" | "email">,
-): Promise<AdminDashboardStats> {
+interface DashboardStatsRpcPayload {
+  total_users?: number | string;
+  banned_users?: number | string;
+  total_rooms?: number | string;
+  active_rooms?: number | string;
+  total_photos?: number | string;
+  total_comments?: number | string;
+  total_photo_bytes?: number | string;
+  new_users_24h?: number | string;
+  new_users_7d?: number | string;
+  new_rooms_24h?: number | string;
+  new_rooms_7d?: number | string;
+  new_photos_24h?: number | string;
+  new_photos_7d?: number | string;
+  trash_users?: number | string;
+  trash_rooms?: number | string;
+  trash_photos?: number | string;
+  trash_comments?: number | string;
+  trash_photo_bytes?: number | string;
+  r2_cleanup_queued?: number | string;
+  r2_cleanup_failed?: number | string;
+}
+
+function toSafeCount(val: unknown): number {
+  const n = Number(val ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+async function fetchDashboardCountsFallback(adminClient: AdminClient) {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const since24hIso = new Date(nowMs - 24 * 3600_000).toISOString();
   const since7dIso = new Date(nowMs - 7 * 24 * 3600_000).toISOString();
-  const allowlist = getAdminUserIds();
 
   const [
     usersCountRes,
@@ -195,13 +228,8 @@ export async function getAdminDashboardStats(
     trashPhotosRes,
     trashCommentsRes,
     trashPhotoBytes,
-    recentRoomsRes,
-    recentUsersRes,
-    adminRowsRes,
-    recentLogsRes,
-    redisStatus,
-    seasonalStatus,
-    appSettings,
+    r2QueuedRes,
+    r2FailedRes,
   ] = await Promise.all([
     adminClient.from("profiles").select("id", { count: "exact", head: true }).is("deleted_at", null),
     adminClient
@@ -232,6 +260,7 @@ export async function getAdminDashboardStats(
       const fallbackRes = await adminClient
         .from("lunch_photos")
         .select("size_bytes")
+        .is("deleted_at", null)
         .limit(2000);
       let sum = 0;
       for (const row of (fallbackRes.data ?? []) as Array<{ size_bytes?: number | null }>) {
@@ -249,6 +278,120 @@ export async function getAdminDashboardStats(
         return Math.max(0, Number(rpcRes.data) || 0);
       }
       return 0;
+    })(),
+    adminClient
+      .from("r2_cleanup_queue")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["queued", "processing"])
+      .then((r) => r, () => ({ count: 0, error: null })),
+    adminClient
+      .from("r2_cleanup_queue")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "failed")
+      .then((r) => r, () => ({ count: 0, error: null })),
+  ]);
+
+  const totalRooms = totalRoomsRes.count ?? 0;
+  const activeRooms = activeRoomsRes.count ?? 0;
+
+  return {
+    dbError: Boolean(usersCountRes.error || totalRoomsRes.error),
+    counts: {
+      totalUsers: usersCountRes.count ?? 0,
+      bannedUsers: bannedUsersRes.error ? 0 : (bannedUsersRes.count ?? 0),
+      totalRooms,
+      activeRooms,
+      expiredRooms: Math.max(0, totalRooms - activeRooms),
+      totalPhotos: photosCountRes.count ?? 0,
+      totalComments: commentsCountRes.count ?? 0,
+      totalPhotoBytes,
+    },
+    growth: {
+      newUsers24h: newUsers24hRes.count ?? 0,
+      newUsers7d: newUsers7dRes.count ?? 0,
+      newRooms24h: newRooms24hRes.count ?? 0,
+      newRooms7d: newRooms7dRes.count ?? 0,
+      newPhotos24h: newPhotos24hRes.count ?? 0,
+      newPhotos7d: newPhotos7dRes.count ?? 0,
+    },
+    trash: {
+      users: trashUsersRes.error ? 0 : (trashUsersRes.count ?? 0),
+      rooms: trashRoomsRes.error ? 0 : (trashRoomsRes.count ?? 0),
+      photos: trashPhotosRes.error ? 0 : (trashPhotosRes.count ?? 0),
+      comments: trashCommentsRes.error ? 0 : (trashCommentsRes.count ?? 0),
+      photoBytes: trashPhotoBytes,
+    },
+    r2CleanupQueue: {
+      queued: r2QueuedRes.error ? 0 : (r2QueuedRes.count ?? 0),
+      failed: r2FailedRes.error ? 0 : (r2FailedRes.count ?? 0),
+    },
+  };
+}
+
+export async function getAdminDashboardStats(
+  adminClient: AdminClient,
+  currentAdmin?: Pick<AdminSession, "userId" | "displayName" | "email">,
+  options?: { bypassCache?: boolean },
+): Promise<AdminDashboardStats> {
+  if (!options?.bypassCache) {
+    const cached = await getCachedAdminDashboardStats<AdminDashboardStats>();
+    if (cached && cached.counts && cached.health) {
+      return cached;
+    }
+  }
+
+  const allowlist = getAdminUserIds();
+
+  const [
+    statsBundle,
+    recentRoomsRes,
+    recentUsersRes,
+    adminRowsRes,
+    recentLogsRes,
+    redisStatus,
+    seasonalStatus,
+    appSettings,
+  ] = await Promise.all([
+    (async () => {
+      const rpcRes = await adminClient.rpc("rpc_admin_dashboard_stats");
+      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+        const d = rpcRes.data as DashboardStatsRpcPayload;
+        const totalRooms = toSafeCount(d.total_rooms);
+        const activeRooms = toSafeCount(d.active_rooms);
+        return {
+          dbError: false,
+          counts: {
+            totalUsers: toSafeCount(d.total_users),
+            bannedUsers: toSafeCount(d.banned_users),
+            totalRooms,
+            activeRooms,
+            expiredRooms: Math.max(0, totalRooms - activeRooms),
+            totalPhotos: toSafeCount(d.total_photos),
+            totalComments: toSafeCount(d.total_comments),
+            totalPhotoBytes: toSafeCount(d.total_photo_bytes),
+          },
+          growth: {
+            newUsers24h: toSafeCount(d.new_users_24h),
+            newUsers7d: toSafeCount(d.new_users_7d),
+            newRooms24h: toSafeCount(d.new_rooms_24h),
+            newRooms7d: toSafeCount(d.new_rooms_7d),
+            newPhotos24h: toSafeCount(d.new_photos_24h),
+            newPhotos7d: toSafeCount(d.new_photos_7d),
+          },
+          trash: {
+            users: toSafeCount(d.trash_users),
+            rooms: toSafeCount(d.trash_rooms),
+            photos: toSafeCount(d.trash_photos),
+            comments: toSafeCount(d.trash_comments),
+            photoBytes: toSafeCount(d.trash_photo_bytes),
+          },
+          r2CleanupQueue: {
+            queued: toSafeCount(d.r2_cleanup_queued),
+            failed: toSafeCount(d.r2_cleanup_failed),
+          },
+        };
+      }
+      return fetchDashboardCountsFallback(adminClient);
     })(),
     adminClient
       .from("groups")
@@ -308,7 +451,7 @@ export async function getAdminDashboardStats(
         globalEnabled,
       };
     })(),
-    getAppSettings(adminClient),
+    getRequestAppSettings(),
   ]);
 
   const rawAdmins = (adminRowsRes.data ?? []) as Array<{
@@ -346,39 +489,15 @@ export async function getAdminDashboardStats(
     }
   }
 
-  const totalRooms = totalRoomsRes.count ?? 0;
-  const activeRooms = activeRoomsRes.count ?? 0;
-
-  return {
-    counts: {
-      totalUsers: usersCountRes.count ?? 0,
-      bannedUsers: bannedUsersRes.error ? 0 : (bannedUsersRes.count ?? 0),
-      totalRooms,
-      activeRooms,
-      expiredRooms: Math.max(0, totalRooms - activeRooms),
-      totalPhotos: photosCountRes.count ?? 0,
-      totalComments: commentsCountRes.count ?? 0,
-      totalPhotoBytes,
-    },
-    growth: {
-      newUsers24h: newUsers24hRes.count ?? 0,
-      newUsers7d: newUsers7dRes.count ?? 0,
-      newRooms24h: newRooms24hRes.count ?? 0,
-      newRooms7d: newRooms7dRes.count ?? 0,
-      newPhotos24h: newPhotos24hRes.count ?? 0,
-      newPhotos7d: newPhotos7dRes.count ?? 0,
-    },
-    trash: {
-      users: trashUsersRes.error ? 0 : (trashUsersRes.count ?? 0),
-      rooms: trashRoomsRes.error ? 0 : (trashRoomsRes.count ?? 0),
-      photos: trashPhotosRes.error ? 0 : (trashPhotosRes.count ?? 0),
-      comments: trashCommentsRes.error ? 0 : (trashCommentsRes.count ?? 0),
-      photoBytes: trashPhotoBytes,
-    },
+  const result: AdminDashboardStats = {
+    counts: statsBundle.counts,
+    growth: statsBundle.growth,
+    trash: statsBundle.trash,
     health: {
-      database: usersCountRes.error || totalRoomsRes.error ? "error" : "ok",
+      database: statsBundle.dbError ? "error" : "ok",
       cache: redisStatus,
       storage: isR2Configured() ? "ok" : "unconfigured",
+      r2CleanupQueue: statsBundle.r2CleanupQueue,
       dualKeyEnabled: allowlist.size > 0,
       allowlistCount: allowlist.size,
       seasonal: seasonalStatus,
@@ -426,6 +545,12 @@ export async function getAdminDashboardStats(
       mapAuditRow,
     ),
   };
+
+  if (!statsBundle.dbError) {
+    runInBackground(() => setCachedAdminDashboardStats(result));
+  }
+
+  return result;
 }
 
 export interface ListAdminAuditOptions {

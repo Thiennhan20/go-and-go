@@ -1,8 +1,8 @@
-import crypto from "node:crypto";
-import { runScheduledSeasonalPreparation } from "@/lib/data/seasonal";
+import { classifySeasonalCronOutcome, runScheduledSeasonalPreparation } from "@/lib/data/seasonal";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getCronSecret } from "@/lib/env";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
+import crypto from "node:crypto";
 
 function verifyBearerSecret(authHeader: string | null, expectedSecret: string): boolean {
   if (!authHeader || !expectedSecret) return false;
@@ -49,12 +49,22 @@ export async function POST(req: Request) {
 
   try {
     const result = await runScheduledSeasonalPreparation({ req });
-    return noStoreJson({ ok: true, ...result });
+    const outcome = classifySeasonalCronOutcome(result);
+    const httpStatus = outcome === "failed" ? 500 : outcome === "partial" ? 207 : 200;
+    return noStoreJson(
+      {
+        ok: outcome !== "failed",
+        status: outcome,
+        ...result,
+      },
+      { status: httpStatus },
+    );
   } catch (err) {
     console.error("[CRON_SEASONAL_PREPARE_ERROR]", err);
     return noStoreJson(
       {
         ok: false,
+        status: "failed",
         error: {
           code: "CRON_PREPARE_FAILED",
           message: "Không thể chạy tiến trình chuẩn bị hiệu ứng mùa lễ.",

@@ -19,7 +19,11 @@ import {
   type PreparedPhotoPair,
   preparePhotoPairInBrowser,
 } from "@/lib/client/image-compress";
-import { uploadPreparedPhoto } from "@/lib/client/photo-uploader";
+import {
+  type PendingCommitState,
+  UploadAbortedError,
+  uploadPreparedPhoto,
+} from "@/lib/client/photo-uploader";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -38,13 +42,22 @@ interface QueuedPhotoItem {
   id: string;
   file: File;
   previewUrl: string;
-  preparedPromise: Promise<PreparedPhotoPair>;
-  status: "pending" | "uploading" | "done" | "error";
+  prepared?: PreparedPhotoPair;
+  pendingCommit?: PendingCommitState | null;
+  progress: number;
+  status: "pending" | "compressing" | "uploading" | "done" | "error";
   error?: string;
 }
 
 const MAX_BATCH_FILES = 10;
-const UPLOAD_CONCURRENCY = 2;
+
+function getSafeUploadConcurrency(): number {
+  if (typeof window === "undefined") return 1;
+  const isSmallOrTouch =
+    window.innerWidth < 768 ||
+    (typeof navigator !== "undefined" && (navigator.hardwareConcurrency ?? 4) <= 4);
+  return isSmallOrTouch ? 1 : 2;
+}
 
 export function PhotoUploadSheet({
   open,
@@ -58,6 +71,9 @@ export function PhotoUploadSheet({
 }: PhotoUploadSheetProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const previewUrlsRef = useRef<Set<string>>(new Set());
+  const itemsRef = useRef<QueuedPhotoItem[]>([]);
 
   const [items, setItems] = useState<QueuedPhotoItem[]>([]);
   const [caption, setCaption] = useState("");
@@ -69,8 +85,24 @@ export function PhotoUploadSheet({
   const [locationExpanded, setLocationExpanded] = useState(false);
 
   const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  itemsRef.current = items;
+
+  const revokeAllPreviews = () => {
+    for (const url of previewUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    previewUrlsRef.current.clear();
+  };
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      revokeAllPreviews();
+    };
+  }, []);
 
   useEffect(() => {
     if (open) {
@@ -79,16 +111,14 @@ export function PhotoUploadSheet({
       setLocationExpanded(false);
       setErrorMessage(null);
       setUploading(false);
-      setProgress(0);
     } else {
-      setItems((prev) => {
-        for (const it of prev) URL.revokeObjectURL(it.previewUrl);
-        return [];
-      });
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      revokeAllPreviews();
+      setItems([]);
       setCaption("");
       setLocationExpanded(false);
       setUploading(false);
-      setProgress(0);
       setErrorMessage(null);
     }
   }, [open, defaultLocationLabel, defaultLat, defaultLng]);
@@ -106,11 +136,13 @@ export function PhotoUploadSheet({
 
     for (const file of incoming) {
       if (items.length + next.length >= MAX_BATCH_FILES) {
-        setErrorMessage(`Mỗi lượt chọn tối đa ${MAX_BATCH_FILES} ảnh (bạn có thể đăng nhiều lượt tùy thích).`);
+        setErrorMessage(
+          `Mỗi lượt chọn tối đa ${MAX_BATCH_FILES} ảnh (bạn có thể đăng nhiều lượt tùy thích).`,
+        );
         break;
       }
       if (!isLikelyImageFile(file)) {
-        setErrorMessage("Chỉ hỗ trợ ảnh JPEG, PNG, WebP hoặc HEIC.");
+        setErrorMessage("Chỉ hỗ trợ ảnh JPEG, PNG, WebP hoặc ảnh chụp trực tiếp.");
         continue;
       }
       if (file.size > 15 * 1024 * 1024) {
@@ -118,11 +150,15 @@ export function PhotoUploadSheet({
         continue;
       }
       const itemId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const previewUrl = URL.createObjectURL(file);
+      previewUrlsRef.current.add(previewUrl);
+      // Không nén đồng thời 10 ảnh ngay khi chọn để tránh tràn RAM/crash trên Safari iOS.
+      // Việc nén chạy lười (lazy) tuần tự bên trong worker pool khi bấm Đăng ảnh.
       next.push({
         id: itemId,
         file,
-        previewUrl: URL.createObjectURL(file),
-        preparedPromise: preparePhotoPairInBrowser(file, `photo-${itemId}`),
+        previewUrl,
+        progress: 0,
         status: "pending",
       });
     }
@@ -135,48 +171,66 @@ export function PhotoUploadSheet({
   function removeItem(id: string) {
     setItems((prev) => {
       const target = prev.find((x) => x.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl);
+        previewUrlsRef.current.delete(target.previewUrl);
+      }
       return prev.filter((x) => x.id !== id);
     });
   }
 
+  function handleCancelActiveUpload() {
+    abortControllerRef.current?.abort();
+  }
+
   async function startUpload() {
-    const targets = items.filter((it) => it.status === "pending" || it.status === "error");
+    const targets = itemsRef.current.filter(
+      (it) => it.status === "pending" || it.status === "error",
+    );
     if (targets.length === 0) return;
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setUploading(true);
     setErrorMessage(null);
-    setProgress(5);
-
-    const progressById = new Map<string, number>();
-    const updateOverallProgress = () => {
-      let sum = 0;
-      for (const t of targets) {
-        sum += progressById.get(t.id) ?? 0;
-      }
-      setProgress(Math.max(5, Math.min(100, Math.round((sum / targets.length) * 100))));
-    };
 
     const trimmedCaption = caption.trim();
     const trimmedLocation = locationLabel.trim();
+    const targetIds = targets.map((t) => t.id);
     let nextIdx = 0;
     let failedCount = 0;
+    let aborted = false;
+
+    const updateItem = (id: string, patch: Partial<QueuedPhotoItem>) => {
+      setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+    };
 
     async function runWorker() {
-      while (nextIdx < targets.length) {
-        const current = targets[nextIdx];
+      while (nextIdx < targetIds.length) {
+        if (controller.signal.aborted) {
+          aborted = true;
+          break;
+        }
+        const currentId = targetIds[nextIdx];
         nextIdx += 1;
 
-        setItems((prev) =>
-          prev.map((it) =>
-            it.id === current.id ? { ...it, status: "uploading", error: undefined } : it,
-          ),
-        );
+        const current = itemsRef.current.find((it) => it.id === currentId);
+        if (!current || current.status === "done") continue;
 
         try {
-          const prepared = await current.preparedPromise;
-          progressById.set(current.id, 0.1);
-          updateOverallProgress();
+          let prepared = current.prepared;
+          if (!prepared) {
+            updateItem(currentId, { status: "compressing", progress: 4, error: undefined });
+            prepared = await preparePhotoPairInBrowser(current.file, `photo-${currentId}`);
+            if (controller.signal.aborted) {
+              aborted = true;
+              updateItem(currentId, { prepared, status: "pending", progress: 0 });
+              break;
+            }
+            updateItem(currentId, { prepared, status: "uploading", progress: 10 });
+          } else {
+            updateItem(currentId, { status: "uploading", progress: 10, error: undefined });
+          }
 
           const uploaded = await uploadPreparedPhoto({
             groupId,
@@ -185,47 +239,69 @@ export function PhotoUploadSheet({
             locationLabel: trimmedLocation || undefined,
             locationLat: locationCoords.lat,
             locationLng: locationCoords.lng,
+            signal: controller.signal,
+            existingCommit: current.pendingCommit ?? null,
+            onPutCompleted: (commitState) => {
+              updateItem(currentId, { pendingCommit: commitState });
+            },
             onProgress: (ratio) => {
-              progressById.set(current.id, 0.1 + ratio * 0.9);
-              updateOverallProgress();
+              updateItem(currentId, {
+                progress: Math.max(10, Math.min(99, Math.round(10 + ratio * 90))),
+              });
             },
           });
 
-          progressById.set(current.id, 1);
-          updateOverallProgress();
-          setItems((prev) =>
-            prev.map((it) => (it.id === current.id ? { ...it, status: "done" } : it)),
-          );
+          updateItem(currentId, { status: "done", progress: 100, pendingCommit: null, error: undefined });
           trackEvent("photo_uploaded", {
             has_location: Boolean(trimmedLocation || locationCoords.lat != null),
           });
           onUploaded(uploaded);
         } catch (err) {
+          if (err instanceof UploadAbortedError || controller.signal.aborted) {
+            aborted = true;
+            updateItem(currentId, { status: "pending", progress: 0 });
+            break;
+          }
           failedCount += 1;
-          progressById.set(current.id, 1);
-          updateOverallProgress();
-          const msg = err instanceof Error ? err.message : "Tải ảnh thất bại.";
-          setItems((prev) =>
-            prev.map((it) =>
-              it.id === current.id ? { ...it, status: "error", error: msg } : it,
-            ),
-          );
+          const msg =
+            err instanceof TypeError
+              ? "Mất kết nối mạng khi tải ảnh."
+              : err instanceof Error
+                ? err.message
+                : "Tải ảnh thất bại.";
+          updateItem(currentId, { status: "error", error: msg });
         }
       }
     }
 
-    const workerCount = Math.min(UPLOAD_CONCURRENCY, targets.length);
+    const workerCount = Math.min(getSafeUploadConcurrency(), targets.length);
     await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
+    if (abortControllerRef.current === controller) {
+      abortControllerRef.current = null;
+    }
     setUploading(false);
-    if (failedCount === 0) {
+
+    if (aborted) {
+      setErrorMessage("Đã hủy tải lên. Các ảnh hoàn tất vẫn được giữ, bạn có thể bấm tiếp tục.");
+    } else if (failedCount === 0) {
       onClose();
     } else {
-      setErrorMessage(`${failedCount} ảnh chưa tải lên được. Bạn bấm "Thử lại" cho các ảnh lỗi nhé.`);
+      setErrorMessage(
+        `${failedCount} ảnh chưa tải lên được. Bạn bấm "Thử lại" cho các ảnh lỗi nhé.`,
+      );
     }
   }
 
   const remainingToUpload = items.filter((it) => it.status !== "done").length;
+  const doneCount = items.filter((it) => it.status === "done").length;
+  const overallProgress =
+    items.length === 0
+      ? 0
+      : Math.round(
+          items.reduce((sum, it) => sum + (it.status === "error" ? 0 : it.progress), 0) /
+            items.length,
+        );
 
   return (
     <ModalFrame
@@ -269,7 +345,7 @@ export function PhotoUploadSheet({
           ref={galleryInputRef}
           type="file"
           multiple
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
           className="sr-only"
           onChange={(e) => {
             handleFilesSelected(e.target.files);
@@ -277,7 +353,7 @@ export function PhotoUploadSheet({
           }}
         />
 
-        <div className="mt-4 grid grid-cols-2 gap-3">
+        <div className="mt-2 grid grid-cols-2 gap-3">
           <button
             type="button"
             disabled={uploading || items.length >= MAX_BATCH_FILES}
@@ -310,12 +386,15 @@ export function PhotoUploadSheet({
         {items.length > 0 && (
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
-              <span className="font-semibold">Đã chọn {items.length}/{MAX_BATCH_FILES} ảnh lượt này</span>
+              <span className="font-semibold">
+                Đã chọn {items.length}/{MAX_BATCH_FILES} ảnh
+                {doneCount > 0 ? ` · Đã xong ${doneCount}` : ""}
+              </span>
               {!uploading && (
                 <button
                   type="button"
                   onClick={() => {
-                    for (const it of items) URL.revokeObjectURL(it.previewUrl);
+                    revokeAllPreviews();
                     setItems([]);
                   }}
                   className="inline-flex min-h-9 items-center rounded-lg px-2 font-semibold text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)]"
@@ -336,9 +415,18 @@ export function PhotoUploadSheet({
                     alt="Xem trước ảnh"
                     className="h-24 w-full object-cover"
                   />
-                  {item.status === "uploading" && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/50 text-white">
-                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  {(item.status === "compressing" || item.status === "uploading") && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 px-1.5 text-white">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span className="text-[10px] font-semibold tabular-nums">
+                        {item.status === "compressing" ? "Đang nén..." : `${item.progress}%`}
+                      </span>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+                        <div
+                          className="h-full rounded-full bg-white transition-all duration-150"
+                          style={{ width: `${Math.max(5, item.progress)}%` }}
+                        />
+                      </div>
                     </div>
                   )}
                   {item.status === "done" && (
@@ -359,9 +447,9 @@ export function PhotoUploadSheet({
                       type="button"
                       onClick={() => removeItem(item.id)}
                       aria-label="Bỏ ảnh này"
-                      className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-black/75 text-white hover:bg-[#b92b32]"
+                      className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white hover:bg-[#b92b32]"
                     >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -437,44 +525,55 @@ export function PhotoUploadSheet({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
                   <span>Đang tối ưu &amp; tải ảnh lên...</span>
-                  <span className="tabular-nums font-semibold">{progress}%</span>
+                  <span className="tabular-nums font-semibold">{overallProgress}%</span>
                 </div>
                 <div
                   role="progressbar"
                   aria-label="Tiến trình tải ảnh"
-                  aria-valuenow={progress}
+                  aria-valuenow={overallProgress}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   className="h-2 overflow-hidden rounded-full bg-[var(--bg-subtle)]"
                 >
                   <div
                     className="h-full rounded-full bg-[var(--accent-brick-solid)] transition-all duration-200"
-                    style={{ width: `${progress}%` }}
+                    style={{ width: `${overallProgress}%` }}
                   />
                 </div>
               </div>
             )}
 
             <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={onClose}
-                className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-              >
-                Hủy
-              </button>
+              {uploading ? (
+                <button
+                  type="button"
+                  onClick={handleCancelActiveUpload}
+                  className="min-h-11 flex-1 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger-soft)] text-sm font-semibold text-[var(--status-danger)] hover:opacity-90"
+                >
+                  Hủy tải lên
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-11 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  Đóng
+                </button>
+              )}
               <button
                 type="button"
                 disabled={uploading || remainingToUpload === 0}
-                onClick={startUpload}
+                onClick={() => void startUpload()}
                 className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
-                {errorMessage && <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+                {!uploading && items.some((it) => it.status === "error") && (
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                )}
                 <span>
                   {uploading
-                    ? "Đang tải..."
-                    : errorMessage
+                    ? `Đang tải (${doneCount}/${items.length})...`
+                    : items.some((it) => it.status === "error")
                       ? `Thử lại (${remainingToUpload})`
                       : `Đăng ${remainingToUpload} ảnh`}
                 </span>

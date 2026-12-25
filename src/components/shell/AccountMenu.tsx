@@ -2,9 +2,14 @@
 
 import { LogIn, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useId, useRef, useState } from "react";
-import { ProfileModal } from "@/components/profile/ProfileModal";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+
+const ProfileModal = dynamic(
+  () => import("@/components/profile/ProfileModal").then((m) => m.ProfileModal),
+  { ssr: false },
+);
 import { identifyAnalyticsUser, resetAnalyticsUser } from "@/lib/analytics/client";
 import type { Profile } from "@/lib/domain/types";
 

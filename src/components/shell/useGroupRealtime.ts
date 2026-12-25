@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { RoomSyncBroadcastEvent } from "@/lib/supabase/realtime-broadcast";
 
 const REALTIME_DEBOUNCE_MS = 450;
 const VISIBILITY_REFRESH_COOLDOWN_MS = 5_000;
@@ -10,6 +11,7 @@ export interface GroupRealtimeHandlers {
   onMembersChange: () => void;
   onPhotosChange?: () => void;
   onCommentsChange?: () => void;
+  onRoomSyncEvent?: (event: RoomSyncBroadcastEvent) => void;
 }
 
 export function useGroupRealtime(
@@ -31,6 +33,7 @@ export function useGroupRealtime(
             refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onMembersChange,
           onCommentsChange:
             refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onMembersChange,
+          onRoomSyncEvent: refreshOrHandlers.onRoomSyncEvent,
         },
   );
   const anonKeyRef = useRef<string | null>(null);
@@ -193,6 +196,23 @@ export function useGroupRealtime(
           const state = createdChannel.presenceState();
           setOnlineCount(Object.keys(state).length);
         })
+        .on("broadcast", { event: "room_sync" }, (msg) => {
+          if (!active) return;
+          const payload = msg?.payload as RoomSyncBroadcastEvent | undefined;
+          if (payload && typeof payload.kind === "string") {
+            handlersRef.current.onRoomSyncEvent?.(payload);
+          }
+        })
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "groups",
+            filter: `id=eq.${groupId}`,
+          },
+          scheduleMembersRefresh,
+        )
         .on(
           "postgres_changes",
           {

@@ -1,81 +1,170 @@
 # Đi Đâu Đây
 
-Webapp tiếng Việt ưu tiên điện thoại dành cho mọi người và mọi buổi trong ngày (Sáng, Trưa, Chiều, Tối, Vui chơi · Tự do), kết nối **Supabase** (Postgres, Email Auth, Realtime) và **Cloudflare R2** (lưu trữ ảnh đại diện & ảnh bài đăng). Hỗ trợ chuyển đổi **Dark / Light Mode**, **giao diện Giáng Sinh tự động** từ 01/12 đến hết 28/12 theo giờ Việt Nam, hiệu ứng tuyết tôn trọng cài đặt Giảm chuyển động và **Splash Screen** chào mùa mới mỗi phiên mở trình duyệt. Có thể cấu hình lịch theo mùa bằng `NEXT_PUBLIC_SEASON_THEME`.
+Webapp tiếng Việt ưu tiên thiết bị di động giúp bạn bè tạo phòng hẹn 24 giờ, chia sẻ ảnh check-in, vị trí và trò chuyện theo thời gian thực.
 
-Tên miền triển khai dự kiến: **https://thiennhan.cv**.
+- **Stack chính:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS 4.
+- **Backend & Dữ liệu:** Supabase (PostgreSQL, Auth Email + Google OAuth, Realtime Postgres Changes + Broadcast, RLS).
+- **Hạ tầng:** Cloudflare Workers (qua `@opennextjs/cloudflare`), Cloudflare R2 (lưu trữ ảnh private), Upstash Redis (rate limiting + cache có version), Cloudflare Turnstile, PostHog Analytics.
+- **AI Seasonal Theme:** Gemini AI (thiết kế SVG & chat chỉnh sửa cho Admin) + Cloudflare Workers AI Flux (ảnh banner tự động), chạy Cron qua GitHub Actions.
+- **Giao diện:** Hỗ trợ Dark / Light Mode và hiệu ứng theo mùa lễ tự động theo giờ Việt Nam (`Asia/Ho_Chi_Minh`).
 
----
-
-## 1. Kiến trúc lưu trữ & đặt tên ảnh trên Cloudflare R2
-
-Toàn bộ ảnh được nén/cắt trên trình duyệt qua `<canvas>` rồi server kiểm tra magic bytes & bóc sạch EXIF/GPS bằng JavaScript thuần (chạy chuẩn trên Cloudflare Workers và Node.js), sau đó lưu trong **1 bucket R2 Private** duy nhất với 3 thư mục tách biệt (`aws4fetch`):
-
-- **Ảnh đại diện (Avatar):** `avatars/avatar_<userId>_<timestamp>.jpg` (cắt vuông tối đa 384×384, tự động xóa ảnh cũ khi đổi avatar mới).
-- **Ảnh bìa phòng (Cover):** `covers/<groupId>/cover_<timestamp>.jpg` (bắt buộc khi tạo phòng 24h, hiển thị công khai trên sảnh chờ).
-- **Ảnh mọi người đăng trong phòng:** `posts/<groupId>/post_<pollId>_<photoId>.jpg` (tối đa 2048px, kèm định vị tường minh lưu trong Postgres, chỉ thành viên đã tham gia mới xem được).
-
-Ảnh được cấp liên kết tạm thời (**Presigned GET URL**) từ Next.js Server sau khi đã kiểm tra quyền xem (khách chỉ xem trước ảnh bìa phòng công khai; địa điểm chi tiết, ảnh trong phòng và bình luận yêu cầu tham gia phòng).
+Tên miền triển khai dự kiến: `https://thiennhan.cv`.
 
 ---
 
-## 2. Hướng dẫn kết nối Supabase (`go-and-go`)
+## 1. Kiến trúc lưu trữ & luồng ảnh Cloudflare R2
 
-1. Vào **Supabase Dashboard → Project `go-and-go` → SQL Editor → New query**.
-2. Dán toàn bộ nội dung file [0001_init_supabase_r2.sql](file:///d:/Cursor/go-and-go/supabase/migrations/0001_init_supabase_r2.sql) và bấm **Run**.
-3. Tạo thêm 1 query mới, dán toàn bộ nội dung file [0002_room_cover_likes_comments.sql](file:///d:/Cursor/go-and-go/supabase/migrations/0002_room_cover_likes_comments.sql) và bấm **Run** (bổ sung cột ảnh bìa, bảng `photo_likes`, `room_comments` và chính sách bảo mật Way B).
-3. Vào **Project Settings → API Keys**, copy **Project URL** (`https://xwqwpshrldzhnwwadytb.supabase.co`) và **anon / publishable key**.
-4. Vào **Authentication → URL Configuration**:
-   - **Site URL:** `http://localhost:3000` (deploy đổi thành `https://thiennhan.cv`).
-   - **Redirect URLs:** thêm `http://localhost:3000/**` và `https://thiennhan.cv/**`.
-5. **Cơ chế xác thực & bảo mật phiên (`access_token` / `refresh_token` + Kích hoạt Email):**
-   - Đăng ký dùng Email + Mật khẩu (tối thiểu 8 ký tự gồm chữ & số) và bắt buộc bấm link xác nhận email (`Confirm signup`) mới được kích hoạt tài khoản.
-   - Hỗ trợ đăng nhập / đăng ký nhanh bằng **Google OAuth** khởi tạo từ server (`GET /api/auth/oauth/google`), giữ nguyên chuẩn cookie `HttpOnly` + tự đồng bộ tên hiển thị từ Google vào hồ sơ. Để bật trong thực tế: thêm Authorized Redirect URI `https://xwqwpshrldzhnwwadytb.supabase.co/auth/v1/callback` trong Google Cloud Console và bật Provider **Google** ở Supabase Dashboard → Authentication → Sign In / Providers.
-   - `access_token` và `refresh_token` được lưu hoàn toàn trong **cookie `HttpOnly`, `SameSite=Lax`** (tự bật `Secure` trên HTTPS production, tự làm mới qua middleware và `POST /api/auth/refresh`), bảo vệ CSRF Origin check và gắn giới hạn tần suất (rate limit) trên mọi endpoint `/api/auth/*`.
-   - Khi đưa lên Cloudflare tại `thiennhan.cv`, nên bật thêm 1 rule **WAF Rate Limiting** miễn phí cho đường dẫn `/api/auth/*` để bảo vệ đa tầng ở lớp CDN.
+Toàn bộ ảnh lưu trong **1 bucket R2 Private** (`aws4fetch`) và chỉ được cấp **Presigned GET URL** sau khi server kiểm tra quyền truy cập:
+
+- **Avatar:** `avatars/avatar_<userId>_<timestamp>.jpg` (cắt vuông tối đa 384×384).
+- **Ảnh bìa phòng (Cover):** `covers/<groupId>/cover_<timestamp>.jpg` (bắt buộc khi tạo phòng).
+- **Ảnh check-in trong phòng:** `posts/<groupId>/...` và thumbnail `thumbs/<groupId>/...`.
+- **Banner mùa lễ (Seasonal AI):** `seasonal/<eventId>/...`.
+
+Luồng upload ảnh check-in hỗ trợ **direct-to-R2 presigned PUT** kèm **multipart fallback**, nén ảnh giới hạn đồng thời trên mobile (1 ảnh trên di động, 2 trên desktop), giải phóng bitmap/canvas/object URL đúng vòng đời, bóc metadata EXIF/GPS, kiểm tra **magic bytes** thật trên R2 trước khi commit, đảm bảo commit **idempotent** (không xóa nhầm object khi retry hoặc lỗi `23505`), và quản lý upload dang dở bằng bảng `pending_photo_uploads` cùng hàng đợi xóa bền vững `r2_cleanup_queue`.
 
 ---
 
-## 3. Hướng dẫn kết nối Cloudflare R2
+## 2. Nghiệp vụ phòng & Soft Delete
 
-1. Vào **Cloudflare Dashboard → Storage & databases → R2 Object Storage → Create bucket**.
-2. Đặt tên bucket `go-and-go-media`, chọn khu vực **Asia-Pacific (APAC)**.
-3. Vào **R2 → Manage R2 API Tokens → Create API Token**:
-   - Permissions: **Object Read & Write**
-   - Specify bucket(s): chọn đúng `go-and-go-media`
-4. Copy **Access Key ID** và **Secret Access Key** (Account ID: `edec42259af3e7651dab57f3f9d2890d`).
+### Quy tắc phòng 24 giờ
+- Phòng hiển thị trên **Sảnh công khai** trong **24 giờ** kể từ lúc tạo.
+- Sau 24 giờ, phòng tự động ẩn khỏi sảnh công khai (**đã đóng sảnh**).
+- Thành viên đã tham gia vẫn xem ảnh, đăng ảnh, bình luận và thả tim bình thường.
+- Người ngoài vẫn có thể tham gia phòng đã đóng sảnh nếu có **link mời hợp lệ** (mặc định hết hạn sau **1 năm**).
+- Phòng **riêng tư** hỗ trợ mật khẩu (PBKDF2 có salt ngẫu nhiên) và link mời.
+- Tên phòng không bắt buộc; hệ thống tự sinh tên mặc định nếu để trống.
+- Chủ phòng quản lý thông tin phòng (trừ ảnh bìa) và thành viên; Admin có thể chuyển chủ phòng nguyên tử qua `rpc_transfer_room_owner`.
+
+### Soft Delete & Thùng rác (Trash)
+- Khi user hoặc admin xóa phòng, ảnh, bình luận hoặc tài khoản, bản ghi được đánh dấu `deleted_at` (**xóa mềm**) và ẩn khỏi toàn bộ người dùng.
+- **Phòng đã đóng sảnh** (`expires_at <= now()`) và **phòng đã xóa mềm** (`deleted_at IS NOT NULL`) là 2 trạng thái hoàn toàn khác nhau.
+- Khôi phục phòng **không** làm sống lại ảnh/bình luận đã bị xóa riêng từ trước.
+- Khôi phục tài khoản kèm phòng chỉ khôi phục những phòng bị xóa cùng tài khoản (`deleted_with_user_id`), không chạm vào phòng đã xóa trước đó; trạng thái khóa tài khoản còn hiệu lực vẫn được bảo toàn.
+- Chỉ **Super Admin** mới được xóa vĩnh viễn (`hard delete`) và dọn thùng rác (`purge_trash`, giới hạn 100 phòng/lần xử lý theo batch 50).
+- Mọi thao tác xóa vĩnh viễn đều đưa key R2 vào hàng đợi bền vững `r2_cleanup_queue` (có kiểm tra tham chiếu DB trước khi xóa và retry backoff tối đa 24h).
 
 ---
 
-## 4. Chạy local
+## 3. Biến môi trường cần thiết
+
+Sao chép `.env.example` thành `.env.local` (tuyệt đối không commit `.env.local`):
+
+| Nhóm | Biến | Ghi chú |
+| :--- | :--- | :--- |
+| **App** | `NEXT_PUBLIC_SITE_URL` | `http://localhost:3000` (local) / `https://thiennhan.cv` (prod) |
+| **Supabase** | `NEXT_PUBLIC_SUPABASE_URL` | `https://<your-project-ref>.supabase.co` |
+| | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public anon/publishable key |
+| | `SUPABASE_SERVICE_ROLE_KEY` | Server-only, không bao giờ lộ ra client |
+| **Cloudflare R2** | `R2_ACCOUNT_ID` | `<your-cloudflare-account-id>` |
+| | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Token quyền Object Read & Write cho bucket |
+| | `R2_BUCKET_NAME` | Tên bucket private (ví dụ `go-and-go-media`) |
+| **Upstash Redis** | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limit toàn cầu & cache có version (tự fallback nếu thiếu) |
+| **Google OAuth** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Tùy chọn cho `/api/auth/oauth/google` |
+| **Turnstile** | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Chống spam ở các API gửi email |
+| **Admin Dual-Key** | `ADMIN_USER_IDS` | Danh sách UUID được phép (phải khớp đồng thời bảng `public.admin_users`) |
+| **Seasonal AI & Cron** | `GEMINI_API_KEY`, `CRON_SECRET` | Gemini AI & token Bearer bảo vệ `/api/cron/seasonal-prepare` |
+| **PostHog** | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` | Tùy chọn phân tích hành vi ẩn danh |
+| **Khác** | `NEXT_PUBLIC_SEASON_THEME` | Ghi đè chủ đề theo mùa khi test |
+
+---
+
+## 4. Thứ tự chạy Database Migrations (Supabase SQL Editor)
+
+Chạy tuần tự từng file trong `supabase/migrations/` (không chỉnh sửa migration đã triển khai):
+
+1. `0001_init_supabase_r2.sql`
+2. `0002_room_cover_likes_comments.sql`
+3. `0003_fix_rpc_create_group.sql`
+4. `0004_photo_thumbnails.sql`
+5. `0005_separate_google_auth.sql`
+6. `0006_pagination_indexes.sql`
+7. `0007_private_room_password_and_rls.sql`
+8. `0008_replace_lobby_view_with_rpc.sql`
+9. `0009_harden_function_privileges.sql`
+10. `0010_rpc_service_role_prepare.sql`
+11. `0011_rpc_revoke_client_access.sql`
+12. `0012_optimize_fk_and_redundant_indexes.sql`
+13. `0013_default_avatar_key.sql`
+14. `0014_drop_session_type.sql`
+15. `0015_admin_security_and_profiles_hardening.sql`
+16. `0016_seasonal_ai_studio.sql`
+17. `0017_admin_full_control_and_system_settings.sql`
+18. `0018_admin_storage_stats_rpc.sql`
+19. `0019_soft_delete_and_trash.sql`
+20. `0020_simplify_rooms_and_open_member_interaction.sql`
+21. `0021_data_integrity_realtime_and_admin_rpcs.sql` *(mới: `deleted_with_user_id`, `pending_photo_uploads`, `r2_cleanup_queue`, ràng buộc 1 chủ phòng + `rpc_transfer_room_owner`, Realtime `REPLICA IDENTITY FULL` + `groups`, 5 index tối ưu, `rpc_admin_dashboard_stats`, `rpc_admin_list_rooms`, `rpc_admin_user_counts`)*
+
+*(Các bảng lịch sử cũ vẫn được giữ nguyên để không làm mất dữ liệu.)*
+
+---
+
+## 5. Cấu hình hạ tầng bên ngoài
+
+### Cloudflare R2 & CORS
+1. Tạo bucket R2 Private (khu vực APAC), tạo API Token quyền **Object Read & Write** chỉ định đúng bucket.
+2. Cấu hình **CORS Policy** cho phép trình duyệt upload trực tiếp bằng Presigned PUT từ `http://localhost:3000` và `https://thiennhan.cv`:
+   - `AllowedMethods`: `["GET", "PUT", "HEAD"]`
+   - `AllowedHeaders`: `["Content-Type", "Content-Length", "Cache-Control"]`
+   - `ExposeHeaders`: `["ETag"]`
+
+### Upstash Redis
+- Tạo Redis database trên Upstash, lấy REST URL và Token nạp vào `.env.local` và Cloudflare Worker Secrets.
+- Hệ thống dùng envelope versioned cho Lobby/Feed để tránh cache poisoning và stampede; nếu Redis tạm gián đoạn sẽ tự fallback về Supabase.
+
+### Google OAuth, Supabase Auth & Turnstile
+- Supabase **Authentication → URL Configuration**: đặt Site URL (`http://localhost:3000` hoặc `https://thiennhan.cv`), Redirect URLs gồm `http://localhost:3000/**` và `https://thiennhan.cv/**`.
+- Google Cloud Console: thêm Authorized Redirect URI `https://<your-project-ref>.supabase.co/auth/v1/callback` và bật provider **Google** (hoặc dùng server OAuth qua `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`).
+- Cloudflare Turnstile: tạo widget chế độ *Managed* cho domain production và nạp `NEXT_PUBLIC_TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`.
+
+### Hệ thống quản trị (Dual-Key)
+- Quyền truy cập `/admin` yêu cầu **đồng thời** UUID nằm trong `ADMIN_USER_IDS` (env/secret) **và** bản ghi hợp lệ trong bảng `public.admin_users`.
+- Tài khoản chưa xác thực khi truy cập `/admin` nhận **404** ẩn danh.
+- Bảng điều khiển gồm: Tổng quan (cache 30s + theo dõi `r2_cleanup_queue`), Quản lý phòng (sort/filter toàn DB), Người dùng (khóa/mở khóa, xóa mềm, khôi phục), Kiểm duyệt, Hiệu ứng lễ AI, Hệ thống (bảo trì & công tắc khẩn cấp), Nhật ký Audit bất biến.
+
+---
+
+## 6. Chạy local & Kiểm thử
 
 ```powershell
 cd d:\Cursor\go-and-go
 Copy-Item .env.example .env.local
-# Điền NEXT_PUBLIC_SUPABASE_ANON_KEY, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY vào .env.local
+# Điền biến môi trường thật vào .env.local
 npm install
 npm run dev
 ```
 
-Mở `http://localhost:3000`.
+Các lệnh kiểm thử & chất lượng:
+
+```powershell
+npm run typecheck    # TypeScript tsc --noEmit
+npm run lint         # ESLint
+npm test             # Node.js Test Runner (tests/*.test.mjs)
+npm run build        # Next.js production build
+npm run test:e2e     # Playwright Desktop Chrome + Mobile Pixel 7
+```
+
+*(Trên Windows trước khi chạy `npm run cf:build`, nên xóa thư mục `.open-next` và đặt `$env:NODE_ENV='production'`.)*
 
 ---
 
-## 5. Xem thử & Deploy lên Cloudflare Workers (`thiennhan.cv`)
+## 7. Triển khai & Rollback (Cloudflare Workers)
 
-Dự án đã tích hợp sẵn **OpenNext Cloudflare (`@opennextjs/cloudflare`)** và cấu hình tại [wrangler.jsonc](file:///d:/Cursor/go-and-go/wrangler.jsonc):
+### Deploy
+1. Chạy đủ migration `0001`→`0021` trên Supabase SQL Editor.
+2. Nạp secrets lên Worker: `npx wrangler secret put <TEN_BIEN>`.
+3. Đồng bộ `CRON_SECRET` và `SITE_URL` vào **GitHub Actions Secrets** cho `.github/workflows/seasonal-cron.yml`.
+4. Kiểm tra build: `npm run typecheck; npm run lint; npm test; npm run build`.
+5. Build & deploy OpenNext: `npm run cf:deploy`.
 
-1. **Test runtime Cloudflare Workers tại local (tùy chọn):**
-   - Tạo file `.dev.vars` từ `.env.local` (nếu muốn test qua Miniflare/Wrangler), rồi chạy `npm run cf:preview`.
-2. **Đưa tên miền `thiennhan.cv` về Cloudflare DNS:**
-   - Vào **Cloudflare Dashboard → Add a domain** → nhập `thiennhan.cv` → chọn gói Free → đổi Nameserver tại nơi đăng ký tên miền sang 2 Nameserver của Cloudflare.
-3. **Nạp biến môi trường bí mật lên Worker & Deploy (khi bạn sẵn sàng):**
-   ```powershell
-   npx wrangler secret put NEXT_PUBLIC_SUPABASE_ANON_KEY
-   npx wrangler secret put R2_ACCESS_KEY_ID
-   npx wrangler secret put R2_SECRET_ACCESS_KEY
-   npm run cf:deploy
-   ```
-   *(Nếu dùng Google Maps, thêm luôn `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` và `GOOGLE_PLACES_API_KEY`.)*
-4. **Gắn Custom Domain & cập nhật Supabase Auth:**
-   - Trong **Cloudflare Dashboard → Workers & Pages → `go-and-go` → Settings → Domains & Routes → Add → Custom domain**, nhập `thiennhan.cv`.
-   - Vào **Supabase → Authentication → URL Configuration**, đổi **Site URL** thành `https://thiennhan.cv` và giữ cả `https://thiennhan.cv/**` trong **Redirect URLs**.
+### Rollback nhanh
+- Cloudflare Dashboard → **Workers & Pages → `go-and-go` → Deployments** → chọn bản ổn định trước đó và **Rollback**.
+- Nếu có sự cố do migration mới, các thay đổi của `0021` đều tương thích ngược (thêm bảng/cột nullable/RPC mới) nên app vẫn có nhánh fallback an toàn.
+
+### Checklist sau khi triển khai
+- [ ] `GET https://thiennhan.cv/api/health` trả `200 OK` (`database: "ok"`, `cache: "ok"`, `storage: "ok"`).
+- [ ] Đăng nhập Email & Google hoạt động; tài khoản bị khóa bị chặn ngay tại `/login?auth_error=account_banned`.
+- [ ] Tạo phòng mới (ảnh bìa + GPS), upload nhiều ảnh trên điện thoại (trực tiếp R2 + nén ảnh + nút Hủy).
+- [ ] Mở 2 thiết bị trong cùng phòng: thêm ảnh, xóa mềm ảnh/bình luận, thả tim và rời/gỡ thành viên đồng bộ Realtime ngay.
+- [ ] Kiểm tra `/admin` (Dual-Key): tổng quan hiển thị `r2_cleanup_queue`, sắp xếp "Đông thành viên" / "Nhiều ảnh nhất" đúng toàn DB.
+- [ ] Chạy thử workflow GitHub Actions **Seasonal AI Prepare Cron** xác nhận nhận HTTP `200` / `207` và xử lý dọn upload dang dở.

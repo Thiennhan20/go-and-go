@@ -2,6 +2,7 @@
 
 import { Loader2, LocateFixed, Map as MapIcon, MapPin, Pencil, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   checkGeolocationPermission,
   formatCoordsFallback,
@@ -9,8 +10,15 @@ import {
   requestCurrentPosition,
   reverseGeocodeClient,
 } from "@/lib/client/geolocation";
-import { LocationMapPickerModal } from "./LocationMapPickerModal";
-import { ManualAddressModal } from "./ManualAddressModal";
+
+const LocationMapPickerModal = dynamic(
+  () => import("./LocationMapPickerModal").then((m) => m.LocationMapPickerModal),
+  { ssr: false },
+);
+const ManualAddressModal = dynamic(
+  () => import("./ManualAddressModal").then((m) => m.ManualAddressModal),
+  { ssr: false },
+);
 
 export interface LocationFieldValue {
   label: string;

@@ -1,7 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const externalBaseUrl = process.env.E2E_BASE_URL?.trim();
-const baseURL = externalBaseUrl || "http://127.0.0.1:3000";
+const port = Number(process.env.E2E_PORT || "3000");
+const baseURL = externalBaseUrl || `http://127.0.0.1:${port}`;
+const serverCmd = process.env.E2E_SERVER_CMD?.trim() || "npm run dev";
+const browserChannel = process.env.E2E_BROWSER_CHANNEL?.trim() || undefined;
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -17,18 +20,27 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: {
+        ...devices["Desktop Chrome"],
+        ...(browserChannel ? { channel: browserChannel } : {}),
+      },
+    },
+    {
+      name: "mobile-chrome",
+      use: {
+        ...devices["Pixel 7"],
+        ...(browserChannel ? { channel: browserChannel } : {}),
+      },
     },
   ],
   ...(externalBaseUrl
     ? {}
     : {
         webServer: {
-          command: "npm run dev",
-          url: "http://127.0.0.1:3000",
+          command: serverCmd,
+          url: baseURL,
           reuseExistingServer: !process.env.CI,
           timeout: 120_000,
         },
       }),
 });
-

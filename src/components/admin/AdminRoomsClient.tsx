@@ -19,6 +19,8 @@ import { useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { SelectMenu, type SelectMenuOption } from "@/components/ui/SelectMenu";
+import { mergeUniqueById } from "@/lib/client/pagination";
+import { useAbortableRequest } from "@/lib/client/use-abortable-request";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { AdminRoomListItem, AdminRoomsSort } from "@/lib/data/admin";
 import type { PaginatedResult } from "@/lib/domain/types";
@@ -84,6 +86,7 @@ export function AdminRoomsClient({
 
   const isSuperAdmin = adminRole === "super_admin";
   const inTrashView = status === "deleted";
+  const roomsReq = useAbortableRequest();
   useBodyScrollLock(Boolean(confirmTarget) || Boolean(bulkConfirmMode) || purgeTrashOpen);
 
   async function fetchRooms(params: {
@@ -94,6 +97,7 @@ export function AdminRoomsClient({
     cursor?: string | null;
     append?: boolean;
   }) {
+    const reqState = roomsReq.begin();
     if (params.append) setLoadingMore(true);
     else setLoading(true);
     setError(null);
@@ -106,36 +110,62 @@ export function AdminRoomsClient({
       if (params.sort !== "newest") sp.set("sort", params.sort);
       if (params.cursor) sp.set("cursor", params.cursor);
 
-      const res = await fetch(`/api/admin/rooms?${sp.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/admin/rooms?${sp.toString()}`, {
+        cache: "no-store",
+        signal: reqState.signal,
+      });
       const data = (await res.json().catch(() => ({}))) as Partial<
         PaginatedResult<AdminRoomListItem>
       > & { error?: { message?: string } };
 
+      if (!reqState.isLatest()) return;
       if (!res.ok) {
         setError(data.error?.message || "Không thể tải danh sách phòng.");
         return;
       }
 
       const incoming = Array.isArray(data.items) ? data.items : [];
-      setItems((prev) => (params.append ? [...prev, ...incoming] : incoming));
+      setItems((prev) =>
+        params.append ? mergeUniqueById(prev, incoming, (r) => r.id) : incoming,
+      );
       if (!params.append) setSelectedIds([]);
       setNextCursor(data.nextCursor ?? null);
       setHasMore(Boolean(data.hasMore));
-    } catch {
-      setError("Mất kết nối khi tải danh sách phòng.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqState.isLatest()) {
+        setError("Mất kết nối khi tải danh sách phòng.");
+      }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      reqState.finish();
+      if (reqState.isLatest()) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
   function handleToggleSelect(id: string) {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 50) {
+        setError("Chỉ có thể chọn tối đa 50 phòng mỗi lượt thao tác hàng loạt.");
+        return prev;
+      }
+      return [...prev, id];
+    });
   }
 
   function handleToggleSelectAll() {
-    if (selectedIds.length === items.length) setSelectedIds([]);
-    else setSelectedIds(items.map((i) => i.id));
+    const cap = Math.min(items.length, 50);
+    if (selectedIds.length === cap && cap > 0) {
+      setSelectedIds([]);
+      return;
+    }
+    if (items.length > 50) {
+      setNotice("Đã chọn 50 phòng đầu tiên (giới hạn tối đa mỗi lượt thao tác hàng loạt).");
+    }
+    setSelectedIds(items.slice(0, 50).map((i) => i.id));
   }
 
   async function handleRestoreRoom(room: AdminRoomListItem) {
@@ -279,6 +309,8 @@ export function AdminRoomsClient({
       });
       const data = (await res.json().catch(() => ({}))) as {
         deletedCount?: number;
+        skippedCount?: number;
+        hasMore?: boolean;
         error?: { message?: string };
       };
       if (!res.ok) {
@@ -286,11 +318,21 @@ export function AdminRoomsClient({
         return;
       }
       setPurgeTrashOpen(false);
-      setNotice(
-        data.deletedCount
-          ? `Đã xóa vĩnh viễn ${data.deletedCount} phòng trong thùng rác (cũ hơn ${purgeDays} ngày).`
-          : `Không có phòng nào trong thùng rác cũ hơn ${purgeDays} ngày.`,
-      );
+      const parts: string[] = [];
+      if (data.deletedCount) {
+        parts.push(
+          `Đã xóa vĩnh viễn ${data.deletedCount} phòng trong thùng rác (cũ hơn ${purgeDays} ngày).`,
+        );
+      } else {
+        parts.push(`Không có phòng nào trong thùng rác cũ hơn ${purgeDays} ngày.`);
+      }
+      if (data.skippedCount) {
+        parts.push(`Đã bỏ qua ${data.skippedCount} phòng vừa được khôi phục.`);
+      }
+      if (data.hasMore) {
+        parts.push("Vẫn còn phòng quá hạn, bạn có thể bấm dọn thêm lượt nữa.");
+      }
+      setNotice(parts.join(" "));
       await fetchRooms({ q: query, visibility, status, sort });
     } catch {
       setModalError("Mất kết nối khi dọn thùng rác.");
@@ -731,7 +773,7 @@ export function AdminRoomsClient({
         </ul>
       )}
 
-      {hasMore && sort === "newest" && (
+      {hasMore && (
         <div className="text-center">
           <button
             type="button"
@@ -784,8 +826,12 @@ export function AdminRoomsClient({
                 {confirmTarget.permanent ? (
                   <>
                     Xóa vĩnh viễn phòng <strong>&ldquo;{confirmTarget.room.name}&rdquo;</strong>{" "}
-                    cùng toàn bộ {confirmTarget.room.photoCount} ảnh, bình luận và ảnh bìa trên R2.
-                    Không thể hoàn tác.
+                    cùng toàn bộ{" "}
+                    {confirmTarget.room.photoCount + (confirmTarget.room.trashedPhotoCount ?? 0)}{" "}
+                    ảnh (gồm {confirmTarget.room.trashedPhotoCount ?? 0} ảnh trong thùng rác),{" "}
+                    {confirmTarget.room.commentCount +
+                      (confirmTarget.room.trashedCommentCount ?? 0)}{" "}
+                    bình luận và ảnh bìa trên R2. Không thể hoàn tác.
                   </>
                 ) : (
                   <>

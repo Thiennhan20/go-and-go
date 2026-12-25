@@ -21,7 +21,7 @@ jobs:
             exit 1
           fi
           TARGET="${SITE_URL:-https://thiennhan.cv}"
-          HTTP_STATUS=$(curl -sS -o /tmp/seasonal_resp.json -w "%{http_code}" \
+          HTTP_STATUS=$(curl -sS --max-time 60 -o /tmp/seasonal_resp.json -w "%{http_code}" \
             -X POST "${TARGET%/}/api/cron/seasonal-prepare" \
             -H "Authorization: Bearer ${CRON_SECRET}" \
             -H "Content-Type: application/json")
@@ -31,4 +31,16 @@ jobs:
           if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
             exit 1
           fi
+          node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync("/tmp/seasonal_resp.json", "utf8");
+            const body = JSON.parse(raw);
+            if (body.ok === false || body.status === "failed") {
+              console.error("Seasonal cron báo thất bại:", body.skipped || body.failed || body.error);
+              process.exit(1);
+            }
+            if (body.status === "partial") {
+              console.warn("::warning::Seasonal cron hoàn tất một phần:", JSON.stringify({ prepared: body.prepared?.length ?? 0, failed: body.failed?.length ?? 0, r2Cleanup: body.r2Cleanup }));
+            }
+          '
 

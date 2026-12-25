@@ -1,11 +1,16 @@
 "use client";
 
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, LogIn, X } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AuthModal } from "@/components/auth/AuthModal";
 import { ModalFrame } from "@/components/ui/ModalFrame";
+
+const AuthModal = dynamic(
+  () => import("@/components/auth/AuthModal").then((mod) => mod.AuthModal),
+  { ssr: false },
+);
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { trackEvent } from "@/lib/analytics/client";
@@ -292,15 +297,17 @@ export function PrivateRoomGate({ preview, profile: initialProfile }: PrivateRoo
         </article>
       </div>
 
-      <AuthModal
-        open={authOpen}
-        title="Đăng nhập để mở khóa phòng"
-        onClose={() => setAuthOpen(false)}
-        onSuccess={(loggedIn) => {
-          setProfile(loggedIn);
-          setAuthOpen(false);
-        }}
-      />
+      {authOpen && (
+        <AuthModal
+          open={authOpen}
+          title="Đăng nhập để mở khóa phòng"
+          onClose={() => setAuthOpen(false)}
+          onSuccess={(loggedIn) => {
+            setProfile(loggedIn);
+            setAuthOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

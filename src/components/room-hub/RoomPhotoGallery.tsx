@@ -4,7 +4,8 @@ import { Camera, Heart, ImagePlus, MapPin } from "lucide-react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
-import { formatVietnamTime } from "@/lib/domain/timezone";
+import { useMinuteClock } from "@/lib/client/use-minute-clock";
+import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
 
 interface RoomPhotoGalleryProps {
@@ -19,6 +20,7 @@ interface RoomPhotoGalleryProps {
   likingPhotoIds: Record<string, boolean>;
   onOpenUpload: () => void;
   onSelectPhotoIndex: (idx: number) => void;
+  onSelectPhotoId?: (photoId: string) => void;
   onToggleLike: (photoId: string) => void;
   onLoadMore?: () => void;
 }
@@ -35,9 +37,12 @@ export function RoomPhotoGallery({
   likingPhotoIds,
   onOpenUpload,
   onSelectPhotoIndex,
+  onSelectPhotoId,
   onToggleLike,
   onLoadMore,
 }: RoomPhotoGalleryProps) {
+  const nowMs = useMinuteClock();
+  const refNow = nowMs !== null ? new Date(nowMs) : undefined;
   const sentinelRef = useInfiniteScroll({
     hasMore: Boolean(hasMore),
     loading: Boolean(loadingMore),
@@ -99,7 +104,10 @@ export function RoomPhotoGallery({
                 fallbackUrl={photo.signedUrl}
                 alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
                 openLabel={`Xem ảnh của ${photo.uploadedByName}`}
-                onOpen={() => onSelectPhotoIndex(idx)}
+                onOpen={() => {
+                  onSelectPhotoIndex(idx);
+                  onSelectPhotoId?.(photo.id);
+                }}
                 className="h-48 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
               />
 
@@ -114,8 +122,11 @@ export function RoomPhotoGallery({
                       />
                       <span className="truncate">{photo.uploadedByName}</span>
                     </span>
-                    <span className="shrink-0 text-[var(--ink-muted)] tabular-nums">
-                      {formatVietnamTime(photo.createdAt)}
+                    <span
+                      suppressHydrationWarning
+                      className="shrink-0 text-[var(--ink-muted)] tabular-nums"
+                    >
+                      {formatVietnamSmartTimestamp(photo.createdAt, refNow)}
                     </span>
                   </div>
 

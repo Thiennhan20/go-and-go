@@ -166,18 +166,86 @@ export async function deleteObjectFromR2(objectKey: string): Promise<void> {
   }
 }
 
+export interface BatchR2DeleteResult {
+  succeeded: string[];
+  failed: Array<{ key: string; error: string }>;
+}
+
+export async function deleteObjectsFromR2WithResult(
+  objectKeys: Iterable<string>,
+  batchSize: number = 10,
+): Promise<BatchR2DeleteResult> {
+  const unique = Array.from(new Set(Array.from(objectKeys).filter(Boolean)));
+  if (unique.length === 0) return { succeeded: [], failed: [] };
+
+  const succeeded: string[] = [];
+  const failed: Array<{ key: string; error: string }> = [];
+  const safeBatchSize = Math.max(1, Math.min(25, Math.floor(batchSize)));
+
+  for (let i = 0; i < unique.length; i += safeBatchSize) {
+    const slice = unique.slice(i, i + safeBatchSize);
+    const settled = await Promise.allSettled(slice.map((k) => deleteObjectFromR2(k)));
+    for (let j = 0; j < settled.length; j += 1) {
+      const outcome = settled[j];
+      const key = slice[j];
+      if (outcome.status === "fulfilled") {
+        succeeded.push(key);
+      } else {
+        const message =
+          outcome.reason instanceof Error
+            ? outcome.reason.message
+            : String(outcome.reason ?? "R2 delete failed");
+        failed.push({ key, error: message });
+        console.error("[R2_BATCH_DELETE_ITEM_FAILED]", { key, error: message });
+      }
+    }
+  }
+
+  return { succeeded, failed };
+}
+
 export async function deleteObjectsFromR2InBatches(
   objectKeys: Iterable<string>,
   batchSize: number = 10,
 ): Promise<void> {
-  const unique = Array.from(new Set(Array.from(objectKeys).filter(Boolean)));
-  if (unique.length === 0) return;
-
-  const safeBatchSize = Math.max(1, Math.min(25, Math.floor(batchSize)));
-  for (let i = 0; i < unique.length; i += safeBatchSize) {
-    const slice = unique.slice(i, i + safeBatchSize);
-    await Promise.allSettled(slice.map((k) => deleteObjectFromR2(k)));
+  const result = await deleteObjectsFromR2WithResult(objectKeys, batchSize);
+  if (result.failed.length > 0) {
+    console.error("[R2_BATCH_DELETE_PARTIAL_FAILURE]", {
+      succeededCount: result.succeeded.length,
+      failedCount: result.failed.length,
+    });
   }
+}
+
+export async function readR2ObjectHeadBytes(
+  objectKey: string,
+  maxBytes: number = 64,
+): Promise<Buffer | null> {
+  if (!objectKey) return null;
+  const cfg = getR2Config();
+  if (!cfg) return null;
+
+  const safeMax = Math.max(12, Math.min(4096, Math.floor(maxBytes)));
+  const { client } = getR2Client();
+  const url = buildR2ObjectUrl(cfg, objectKey);
+  const signed = await client.sign(url, {
+    method: "GET",
+    headers: {
+      Range: `bytes=0-${safeMax - 1}`,
+    },
+  });
+  const res = await fetch(signed.url, {
+    method: "GET",
+    headers: signed.headers,
+    cache: "no-store",
+  });
+  if (res.status === 404) return null;
+  if (!res.ok && res.status !== 206) {
+    console.error("[R2_RANGE_READ_FAILED]", { status: res.status, objectKey });
+    throw new AppError("R2_READ_FAILED", "Không thể kiểm tra nội dung ảnh trên Cloudflare R2.", 502);
+  }
+  const ab = await res.arrayBuffer();
+  return Buffer.from(ab.slice(0, safeMax));
 }
 
 function resolvePresignedBucket(expiresInSeconds: number): {

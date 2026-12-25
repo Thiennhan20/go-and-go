@@ -128,6 +128,10 @@ export class SupabaseRepository implements DataRepository {
     return socialOps.createDirectPhotoUploadTicket(this.ctx, groupId, input);
   }
 
+  abortDirectPhotoUploadTicket(groupId: string, photoId: string) {
+    return socialOps.abortDirectPhotoUploadTicket(this.ctx, groupId, photoId);
+  }
+
   commitDirectLunchPhoto(
     groupId: string,
     input: Parameters<DataRepository["commitDirectLunchPhoto"]>[1],
