@@ -184,6 +184,7 @@ export function PhotoUploadSheet({
   }
 
   async function startUpload() {
+    if (uploading || abortControllerRef.current) return;
     const targets = itemsRef.current.filter(
       (it) => it.status === "pending" || it.status === "error",
     );
@@ -483,7 +484,12 @@ export function PhotoUploadSheet({
                     aria-hidden="true"
                   />
                   <span className="shrink-0 font-semibold text-[var(--ink-primary)]">
-                    Địa điểm chụp:
+                    {defaultLocationLabel &&
+                    locationLabel === defaultLocationLabel &&
+                    locationCoords.lat === defaultLat &&
+                    locationCoords.lng === defaultLng
+                      ? "Theo vị trí phòng:"
+                      : "Địa điểm chụp:"}
                   </span>
                   <span className="truncate">
                     {locationLabel.trim() ||

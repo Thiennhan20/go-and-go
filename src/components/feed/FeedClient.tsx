@@ -207,9 +207,9 @@ export function FeedClient({
         initialError ? null : (
         <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
           <Camera className="mx-auto h-8 w-8 text-[var(--ink-muted)]" aria-hidden="true" />
-          <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng bạn tham gia</h2>
+          <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng công khai bạn tham gia</h2>
           <p className="text-sm text-[var(--ink-secondary)]">
-            Hãy tham gia hoặc tạo một phòng ở sảnh chờ để mở khóa album ảnh, thả tim và đăng ảnh check-in.
+            Trang này chỉ tổng hợp ảnh từ phòng công khai. Ảnh trong phòng riêng tư luôn được giữ riêng bên trong từng phòng.
           </p>
           <Link
             href="/"

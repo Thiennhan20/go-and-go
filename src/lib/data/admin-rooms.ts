@@ -1079,24 +1079,60 @@ export async function createAdminRoomInvite(
     throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
   }
 
-  const nowIso = new Date().toISOString();
-  const { error: revokeErr } = await adminClient
-    .from("group_invites")
-    .update({ revoked_at: nowIso })
-    .eq("group_id", groupId)
-    .is("revoked_at", null);
-  if (revokeErr) {
-    throw new AppError("INVITE_REVOKE_FAILED", "Không thể thu hồi link mời cũ.", 500);
-  }
-
-  const { error: insertErr } = await adminClient.from("group_invites").insert({
-    group_id: groupId,
-    token: crypto.randomBytes(16).toString("hex"),
-    created_by: actor.userId,
-    expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+  const token = crypto.randomBytes(16).toString("hex");
+  const ttlSeconds = 365 * 24 * 60 * 60;
+  const rpcRes = await adminClient.rpc("rpc_rotate_group_invite", {
+    p_group_id: groupId,
+    p_actor_user_id: actor.userId,
+    p_token: token,
+    p_ttl_seconds: ttlSeconds,
+    p_require_owner: false,
   });
-  if (insertErr) {
-    throw new AppError("INVITE_CREATE_FAILED", "Không thể tạo link mời mới.", 500);
+
+  if (rpcRes.error) {
+    if (!isMissingRpcError(rpcRes.error)) {
+      if (rpcRes.error.message?.includes("GROUP_DELETED")) {
+        throw new AppError("GROUP_DELETED", "Không thể tạo link mời cho phòng đang ở thùng rác.", 409);
+      }
+      if (rpcRes.error.message?.includes("GROUP_NOT_FOUND")) {
+        throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng.", 404);
+      }
+      throw new AppError("INVITE_CREATE_FAILED", "Không thể tạo link mời mới.", 500);
+    }
+
+    const { data: grpRow, error: grpErr } = await adminClient
+      .from("groups")
+      .select("id, deleted_at")
+      .eq("id", groupId)
+      .maybeSingle();
+    if (grpErr) {
+      throw new AppError("INVITE_CREATE_FAILED", "Không thể kiểm tra phòng.", 500);
+    }
+    if (!grpRow) {
+      throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng.", 404);
+    }
+    if ((grpRow as { deleted_at?: string | null }).deleted_at) {
+      throw new AppError("GROUP_DELETED", "Không thể tạo link mời cho phòng đang ở thùng rác.", 409);
+    }
+
+    const { error: revokeErr } = await adminClient
+      .from("group_invites")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("group_id", groupId)
+      .is("revoked_at", null);
+    if (revokeErr) {
+      throw new AppError("INVITE_REVOKE_FAILED", "Không thể thu hồi link mời cũ.", 500);
+    }
+
+    const { error: insertErr } = await adminClient.from("group_invites").insert({
+      group_id: groupId,
+      token,
+      created_by: actor.userId,
+      expires_at: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+    });
+    if (insertErr) {
+      throw new AppError("INVITE_CREATE_FAILED", "Không thể tạo link mời mới.", 500);
+    }
   }
 
   await recordAdminAuditLog(adminClient, {
@@ -1107,6 +1143,7 @@ export async function createAdminRoomInvite(
     targetId: groupId,
     req,
   });
+  runInBackground(() => broadcastRoomSyncEvent(groupId, { kind: "room_updated" }));
 
   return getAdminRoomDetail(adminClient, groupId);
 }
@@ -1138,6 +1175,7 @@ export async function revokeAdminRoomInvites(
     targetId: groupId,
     req,
   });
+  runInBackground(() => broadcastRoomSyncEvent(groupId, { kind: "room_updated" }));
 
   return getAdminRoomDetail(adminClient, groupId);
 }

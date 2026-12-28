@@ -60,7 +60,7 @@ Sao chép `.env.example` thành `.env.local` (tuyệt đối không commit `.env
 | | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Token quyền Object Read & Write cho bucket |
 | | `R2_BUCKET_NAME` | Tên bucket private (ví dụ `go-and-go-media`) |
 | **Upstash Redis** | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limit toàn cầu & cache có version (tự fallback nếu thiếu) |
-| **Google OAuth** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Tùy chọn cho `/api/auth/oauth/google` |
+| **Google OAuth** | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Tùy chọn cho `/api/auth/oauth/google` |
 | **Turnstile** | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Chống spam ở các API gửi email |
 | **Admin Dual-Key** | `ADMIN_USER_IDS` | Danh sách UUID được phép (phải khớp đồng thời bảng `public.admin_users`) |
 | **Seasonal AI & Cron** | `GEMINI_API_KEY`, `CRON_SECRET` | Gemini AI & token Bearer bảo vệ `/api/cron/seasonal-prepare` |
@@ -93,7 +93,8 @@ Chạy tuần tự từng file trong `supabase/migrations/` (không chỉnh sử
 18. `0018_admin_storage_stats_rpc.sql`
 19. `0019_soft_delete_and_trash.sql`
 20. `0020_simplify_rooms_and_open_member_interaction.sql`
-21. `0021_data_integrity_realtime_and_admin_rpcs.sql` *(mới: `deleted_with_user_id`, `pending_photo_uploads`, `r2_cleanup_queue`, ràng buộc 1 chủ phòng + `rpc_transfer_room_owner`, Realtime `REPLICA IDENTITY FULL` + `groups`, 5 index tối ưu, `rpc_admin_dashboard_stats`, `rpc_admin_list_rooms`, `rpc_admin_user_counts`)*
+21. `0021_data_integrity_realtime_and_admin_rpcs.sql` *(bổ sung `deleted_with_user_id`, `pending_photo_uploads`, `r2_cleanup_queue`, ràng buộc 1 chủ phòng + `rpc_transfer_room_owner`, Realtime `REPLICA IDENTITY FULL` + `groups`, 5 index tối ưu, `rpc_admin_dashboard_stats`, `rpc_admin_list_rooms`, `rpc_admin_user_counts`)*
+22. `0022_transactional_integrity_invites_and_r2_outbox.sql` *(mới: `profiles.hard_deleting_at`, trạng thái `'exhausted'` + `rpc_claim_r2_cleanup_jobs` `SKIP LOCKED`, `rpc_rotate_group_invite` + unique 1 link hoạt động/phòng, và transactional outbox RPCs `rpc_hard_delete_admin_rooms`, `rpc_hard_delete_admin_photos`, `rpc_begin_user_hard_delete`, `rpc_restore_admin_user`)*
 
 *(Các bảng lịch sử cũ vẫn được giữ nguyên để không làm mất dữ liệu.)*
 
@@ -151,7 +152,7 @@ npm run test:e2e     # Playwright Desktop Chrome + Mobile Pixel 7
 ## 7. Triển khai & Rollback (Cloudflare Workers)
 
 ### Deploy
-1. Chạy đủ migration `0001`→`0021` trên Supabase SQL Editor.
+1. Chạy đủ migration `0001`→`0022` trên Supabase SQL Editor.
 2. Nạp secrets lên Worker: `npx wrangler secret put <TEN_BIEN>`.
 3. Đồng bộ `CRON_SECRET` và `SITE_URL` vào **GitHub Actions Secrets** cho `.github/workflows/seasonal-cron.yml`.
 4. Kiểm tra build: `npm run typecheck; npm run lint; npm test; npm run build`.

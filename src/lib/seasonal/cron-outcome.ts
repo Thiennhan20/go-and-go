@@ -7,6 +7,7 @@ export interface SeasonalCronCleanupSummary {
   queueDeleted: number;
   queueFailed: number;
   queueSkipped: number;
+  queueExhausted?: number;
   error?: string;
 }
 
@@ -28,7 +29,7 @@ export function classifySeasonalCronOutcome(result: {
   skipped?: string;
   prepared: Array<unknown>;
   failed: Array<unknown>;
-  r2Cleanup?: { error?: string; queueFailed?: number };
+  r2Cleanup?: { error?: string; queueFailed?: number; queueExhausted?: number };
 }): SeasonalCronOutcome {
   if (result.skipped) {
     return INFRA_SKIP_REASONS.has(result.skipped) ? "failed" : "skipped";
@@ -38,11 +39,12 @@ export function classifySeasonalCronOutcome(result: {
   const hasPrepSuccess = result.prepared.length > 0;
   const hasCleanupError = Boolean(result.r2Cleanup?.error);
   const hasCleanupFailures = (result.r2Cleanup?.queueFailed ?? 0) > 0;
+  const hasCleanupExhausted = (result.r2Cleanup?.queueExhausted ?? 0) > 0;
 
   if (hasPrepFailures && !hasPrepSuccess) {
     return "failed";
   }
-  if (hasPrepFailures || hasCleanupError || hasCleanupFailures) {
+  if (hasPrepFailures || hasCleanupError || hasCleanupFailures || hasCleanupExhausted) {
     return "partial";
   }
   return "ok";

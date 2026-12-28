@@ -69,6 +69,13 @@ export function PhotoLightbox({
 
   const photoId = photo?.id ?? null;
   const photoSignedUrl = photo?.signedUrl ?? null;
+  const photoCanDelete = Boolean(photo?.canDelete);
+
+  useEffect(() => {
+    if (confirmingDelete && !photoCanDelete) {
+      setConfirmingDelete(false);
+    }
+  }, [confirmingDelete, photoCanDelete]);
 
   useEffect(() => {
     setConfirmingDelete(false);

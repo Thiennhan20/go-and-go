@@ -111,7 +111,9 @@ function createFakeAdminClient(tables, options = {}) {
           String(a[col] ?? "").localeCompare(String(b[col] ?? "")) * (asc ? 1 : -1),
         );
       }
-      if (typeof state.limitVal === "number") {
+      if (state.rangeVal) {
+        out = out.slice(state.rangeVal[0], state.rangeVal[1] + 1);
+      } else if (typeof state.limitVal === "number") {
         out = out.slice(0, state.limitVal);
       }
       return {
@@ -160,6 +162,10 @@ function createFakeAdminClient(tables, options = {}) {
       },
       limit(n) {
         state.limitVal = n;
+        return builder;
+      },
+      range(from, to) {
+        state.rangeVal = [from, to];
         return builder;
       },
       then(resolve, reject) {

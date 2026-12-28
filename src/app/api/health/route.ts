@@ -1,28 +1,41 @@
 import { SupabaseRepoContext } from "@/lib/data/supabase/context";
 import { warmLobbyPage1CacheIfStale } from "@/lib/data/supabase/rooms";
-import { isR2Configured, isSupabaseConfigured } from "@/lib/env";
+import { isSupabaseConfigured } from "@/lib/env";
 import { getRedisClient } from "@/lib/redis/client";
 import { noStoreJson } from "@/lib/security/http";
 import { runInBackground } from "@/lib/server/background";
+import { checkR2BucketHealth } from "@/lib/storage/r2";
 
 type DependencyStatus = "ok" | "unconfigured" | "degraded" | "error";
+
+const DB_HEALTH_TIMEOUT_MS = 3_000;
 
 export async function GET() {
   const startedAt = Date.now();
   const repoCtx = new SupabaseRepoContext();
 
-  const [supabaseStatus, redisStatus] = await Promise.all([
+  const [supabaseStatus, redisStatus, storageStatus] = await Promise.all([
     (async (): Promise<DependencyStatus> => {
       if (!isSupabaseConfigured()) return "unconfigured";
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
       try {
-        const { error } = await repoCtx.callViewerRpc(
+        const timeoutPromise = new Promise<{ error: Error }>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error("DB_HEALTH_TIMEOUT")),
+            DB_HEALTH_TIMEOUT_MS,
+          );
+        });
+        const rpcPromise = repoCtx.callViewerRpc(
           "rpc_list_lobby_groups",
           { p_show_expired: false, p_limit: 1 },
           null,
         );
+        const { error } = await Promise.race([rpcPromise, timeoutPromise]);
         return error ? "error" : "ok";
       } catch {
         return "error";
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     })(),
     (async (): Promise<DependencyStatus> => {
@@ -35,17 +48,22 @@ export async function GET() {
         return "degraded";
       }
     })(),
+    checkR2BucketHealth({ timeoutMs: 2_500, cacheTtlMs: 60_000 }),
   ]);
-
-  const storageStatus: DependencyStatus = isR2Configured() ? "ok" : "unconfigured";
 
   if (supabaseStatus === "ok" && redisStatus === "ok") {
     runInBackground(() => warmLobbyPage1CacheIfStale(repoCtx));
   }
 
-  const unhealthy = supabaseStatus === "error" || supabaseStatus === "unconfigured";
+  const unhealthy =
+    supabaseStatus === "error" ||
+    supabaseStatus === "unconfigured" ||
+    storageStatus === "error";
   const degraded =
-    !unhealthy && (redisStatus === "degraded" || storageStatus === "unconfigured");
+    !unhealthy &&
+    (redisStatus === "degraded" ||
+      storageStatus === "degraded" ||
+      storageStatus === "unconfigured");
 
   return noStoreJson(
     {

@@ -739,32 +739,94 @@ export async function createOrRotateInvite(
   if (role !== "owner") {
     throw new AppError("FORBIDDEN_OWNER_ONLY", "Chỉ chủ phòng mới được tạo link mời.", 403);
   }
-  await supabase
-    .from("group_invites")
-    .update({ revoked_at: new Date().toISOString() })
-    .eq("group_id", groupId)
-    .is("revoked_at", null);
 
-  const { data, error } = await supabase
-    .from("group_invites")
-    .insert({
-      group_id: groupId,
-      token: crypto.randomBytes(16).toString("hex"),
-      created_by: userId,
-      expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
-    })
-    .select(GROUP_INVITE_SELECT_COLUMNS)
-    .single();
-  if (error) throw mapRpcError(error);
+  const token = crypto.randomBytes(16).toString("hex");
+  const ttlSeconds = Math.floor(INVITE_TTL_MS / 1000);
+  const admin = ctx.getAdminClient();
+  const rpcRes = await admin.rpc("rpc_rotate_group_invite", {
+    p_group_id: groupId,
+    p_actor_user_id: userId,
+    p_token: token,
+    p_ttl_seconds: ttlSeconds,
+    p_require_owner: true,
+  });
 
+  if (rpcRes.error) {
+    const isMissingRpc =
+      rpcRes.error.code === "42883" ||
+      rpcRes.error.code === "PGRST202" ||
+      /could not find the function|does not exist/i.test(rpcRes.error.message ?? "");
+    if (!isMissingRpc) {
+      if (rpcRes.error.message?.includes("GROUP_DELETED")) {
+        throw new AppError("GROUP_NOT_FOUND", "Phòng này đã bị xóa.", 404);
+      }
+      throw mapRpcError(rpcRes.error);
+    }
+
+    // Fallback trước khi chạy 0022: kiểm tra phòng chưa xóa và bắt buộc kiểm tra lỗi revoke
+    const { data: grpRow, error: grpErr } = await supabase
+      .from("groups")
+      .select("id")
+      .eq("id", groupId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (grpErr) throw mapRpcError(grpErr);
+    if (!grpRow) throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng này.", 404);
+
+    const { error: revokeErr } = await supabase
+      .from("group_invites")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("group_id", groupId)
+      .is("revoked_at", null);
+    if (revokeErr) throw mapRpcError(revokeErr);
+
+    const { data, error } = await supabase
+      .from("group_invites")
+      .insert({
+        group_id: groupId,
+        token,
+        created_by: userId,
+        expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
+      })
+      .select(GROUP_INVITE_SELECT_COLUMNS)
+      .single();
+    if (error) throw mapRpcError(error);
+
+    await broadcastRoomSyncEvent(groupId, { kind: "room_updated" });
+    return {
+      id: data.id,
+      groupId: data.group_id,
+      token: data.token,
+      createdBy: data.created_by,
+      expiresAt: data.expires_at,
+      revokedAt: data.revoked_at,
+      createdAt: data.created_at,
+    };
+  }
+
+  const row = (Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data) as {
+    id: string;
+    group_id: string;
+    token: string;
+    created_by: string;
+    expires_at: string;
+    revoked_at: string | null;
+    created_at: string;
+  } | null;
+
+  if (!row) {
+    throw new AppError("INVITE_CREATE_FAILED", "Không thể tạo link mời mới.", 500);
+  }
+
+  await broadcastRoomSyncEvent(groupId, { kind: "room_updated" });
   return {
-    id: data.id,
-    groupId: data.group_id,
-    token: data.token,
-    createdBy: data.created_by,
-    expiresAt: data.expires_at,
-    revokedAt: data.revoked_at,
-    createdAt: data.created_at,
+    id: row.id,
+    groupId: row.group_id,
+    token: row.token,
+    createdBy: row.created_by,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
   };
 }
 
@@ -779,6 +841,7 @@ export async function revokeActiveInvite(ctx: SupabaseRepoContext, groupId: stri
     .eq("group_id", groupId)
     .is("revoked_at", null);
   if (error) throw mapRpcError(error);
+  await broadcastRoomSyncEvent(groupId, { kind: "room_updated" });
 }
 
 export async function removeMember(

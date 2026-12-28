@@ -1,18 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  type GroupRealtimeHandlers,
+  normalizeGroupRealtimeHandlers,
+} from "@/lib/client/realtime-handlers";
 import type { RoomSyncBroadcastEvent } from "@/lib/supabase/realtime-broadcast";
+
+export type { GroupRealtimeHandlers };
 
 const REALTIME_DEBOUNCE_MS = 450;
 const VISIBILITY_REFRESH_COOLDOWN_MS = 5_000;
 const TOKEN_SYNC_COOLDOWN_MS = 30_000;
-
-export interface GroupRealtimeHandlers {
-  onMembersChange: () => void;
-  onPhotosChange?: () => void;
-  onCommentsChange?: () => void;
-  onRoomSyncEvent?: (event: RoomSyncBroadcastEvent) => void;
-}
 
 export function useGroupRealtime(
   groupId: string,
@@ -21,39 +20,13 @@ export function useGroupRealtime(
   viewerId: string | null = null,
 ): { onlineCount: number } {
   const handlersRef = useRef<GroupRealtimeHandlers>(
-    typeof refreshOrHandlers === "function"
-      ? {
-          onMembersChange: refreshOrHandlers,
-          onPhotosChange: refreshOrHandlers,
-          onCommentsChange: refreshOrHandlers,
-        }
-      : {
-          onMembersChange: refreshOrHandlers.onMembersChange,
-          onPhotosChange:
-            refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onMembersChange,
-          onCommentsChange:
-            refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onMembersChange,
-          onRoomSyncEvent: refreshOrHandlers.onRoomSyncEvent,
-        },
+    normalizeGroupRealtimeHandlers(refreshOrHandlers),
   );
   const anonKeyRef = useRef<string | null>(null);
   const [onlineCount, setOnlineCount] = useState(0);
 
   useEffect(() => {
-    handlersRef.current =
-      typeof refreshOrHandlers === "function"
-        ? {
-            onMembersChange: refreshOrHandlers,
-            onPhotosChange: refreshOrHandlers,
-            onCommentsChange: refreshOrHandlers,
-          }
-        : {
-            onMembersChange: refreshOrHandlers.onMembersChange,
-            onPhotosChange:
-              refreshOrHandlers.onPhotosChange ?? refreshOrHandlers.onMembersChange,
-            onCommentsChange:
-              refreshOrHandlers.onCommentsChange ?? refreshOrHandlers.onMembersChange,
-          };
+    handlersRef.current = normalizeGroupRealtimeHandlers(refreshOrHandlers);
   }, [refreshOrHandlers]);
 
   useEffect(() => {

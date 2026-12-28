@@ -207,6 +207,15 @@ export async function restoreAdminRoomById(
   return true;
 }
 
+function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42883" ||
+    error.code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(error.message ?? "")
+  );
+}
+
 export async function hardDeleteAdminRoom(
   adminClient: AdminClient,
   actor: AdminSession,
@@ -218,6 +227,80 @@ export async function hardDeleteAdminRoom(
     throw new AppError("INVALID_GROUP_ID", "Mã phòng không hợp lệ.", 400);
   }
 
+  // Ưu tiên Transactional Outbox RPC (migration 0022): enqueue R2 & DELETE trong 1 transaction
+  const rpcRes = await adminClient.rpc("rpc_hard_delete_admin_rooms", {
+    p_group_ids: [groupId],
+    p_cutoff: null,
+  });
+
+  if (!rpcRes.error) {
+    const row = (Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data) as
+      | {
+          deleted_group_ids?: string[] | null;
+          deleted_names?: string[] | null;
+          has_public?: boolean | null;
+          queued_r2_keys?: number | string | null;
+        }
+      | null;
+    const deletedIds = Array.isArray(row?.deleted_group_ids) ? row.deleted_group_ids : [];
+    if (deletedIds.length === 0) {
+      const { data: existing } = await adminClient
+        .from("groups")
+        .select("id, deleted_at")
+        .eq("id", groupId)
+        .maybeSingle();
+      if (!existing) {
+        throw new AppError("GROUP_NOT_FOUND", "Không tìm thấy phòng cần xóa.", 404);
+      }
+      throw new AppError(
+        "ROOM_RESTORED_CONFLICT",
+        "Phòng không nằm trong thùng rác hoặc vừa được khôi phục bởi quản trị viên khác.",
+        409,
+      );
+    }
+
+    const deletedName = row?.deleted_names?.[0] ?? "Phòng";
+    const r2Queued = Math.max(0, Number(row?.queued_r2_keys ?? 0) || 0);
+    if (r2Queued > 0) {
+      runInBackground(() =>
+        processR2CleanupQueue(adminClient, {
+          batchSize: Math.min(40, r2Queued),
+          maxDurationMs: 20_000,
+        }),
+      );
+    }
+
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true, feed: Boolean(row?.has_public) }),
+      recordAdminAuditLog(adminClient, {
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        action: "room.hard_delete",
+        targetType: "group",
+        targetId: groupId,
+        metadata: {
+          name: deletedName,
+          r2KeysQueued: r2Queued,
+          r2CleanupStatus: r2Queued > 0 ? "queued" : "none",
+          r2Mode: "transactional_outbox",
+        },
+        req,
+      }),
+    ]);
+    runInBackground(() => broadcastRoomSyncEvent(groupId, { kind: "room_deleted" }));
+
+    return {
+      deletedRoomId: groupId,
+      deletedName,
+      mediaCount: r2Queued,
+    };
+  }
+
+  if (!isMissingRpcError(rpcRes.error)) {
+    throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa vĩnh viễn phòng này.", 500);
+  }
+
+  // Fallback trước khi chạy 0022: LUÔN enqueue R2 keys TRƯỚC khi xóa DB để không thất lạc file
   const { data: groupRow, error: groupErr } = await adminClient
     .from("groups")
     .select("id, name, visibility, created_by, cover_storage_path, deleted_at")
@@ -247,7 +330,6 @@ export async function hardDeleteAdminRoom(
     );
   }
 
-  // Thu thập toàn bộ key ảnh phân trang trước khi DELETE cascade
   let photoKeys: string[];
   try {
     photoKeys = await collectRoomMediaKeysPaginated(adminClient, [groupId]);
@@ -259,13 +341,31 @@ export async function hardDeleteAdminRoom(
     );
   }
 
-  // Kiểm tra deleted_at IS NOT NULL ngay tại câu DELETE cuối cùng để tránh race với restore
+  const keySet = new Set<string>(photoKeys);
+  if (typedGroup.cover_storage_path) keySet.add(typedGroup.cover_storage_path);
+  const keys = Array.from(keySet);
+  let r2Queued = 0;
+  let r2Mode: "queue" | "direct_fallback" = "queue";
+
+  if (keys.length > 0) {
+    const enq = await enqueueR2CleanupKeys(adminClient, keys, `room_hard_delete:${groupId}`);
+    if (enq.failedCount > 0) {
+      throw new AppError(
+        "R2_ENQUEUE_FAILED",
+        "Không thể ghi đầy đủ hàng đợi dọn R2 nên chưa xóa bản ghi phòng.",
+        500,
+      );
+    }
+    r2Queued = enq.queuedCount;
+    r2Mode = enq.mode;
+  }
+
   const { data: deletedRows, error: deleteErr } = await adminClient
     .from("groups")
     .delete()
     .eq("id", groupId)
     .not("deleted_at", "is", null)
-    .select("id, name, cover_storage_path");
+    .select("id, name");
 
   if (deleteErr) {
     throw new AppError("ADMIN_ROOM_DELETE_FAILED", "Không thể xóa vĩnh viễn phòng này.", 500);
@@ -278,28 +378,13 @@ export async function hardDeleteAdminRoom(
     );
   }
 
-  const keySet = new Set<string>(photoKeys);
-  if (typedGroup.cover_storage_path) keySet.add(typedGroup.cover_storage_path);
-  const keys = Array.from(keySet);
-  let r2Queued = 0;
-  let r2Mode: "queue" | "direct_fallback" = "queue";
-
-  if (keys.length > 0) {
-    try {
-      const enq = await enqueueR2CleanupKeys(adminClient, keys, `room_hard_delete:${groupId}`);
-      r2Queued = enq.queuedCount;
-      r2Mode = enq.mode;
-      if (enq.mode === "queue" && enq.queuedCount > 0) {
-        runInBackground(() =>
-          processR2CleanupQueue(adminClient, {
-            batchSize: Math.min(40, enq.queuedCount),
-            maxDurationMs: 20_000,
-          }),
-        );
-      }
-    } catch (err) {
-      console.error("[ROOM_HARD_DELETE_ENQUEUE_ERROR]", { groupId, keysCount: keys.length, err });
-    }
+  if (r2Mode === "queue" && r2Queued > 0) {
+    runInBackground(() =>
+      processR2CleanupQueue(adminClient, {
+        batchSize: Math.min(40, r2Queued),
+        maxDurationMs: 20_000,
+      }),
+    );
   }
 
   await Promise.all([
@@ -318,7 +403,7 @@ export async function hardDeleteAdminRoom(
         visibility: typedGroup.visibility,
         createdBy: typedGroup.created_by,
         r2KeysQueued: r2Queued,
-        r2CleanupStatus: r2Queued > 0 ? "queued" : keys.length === 0 ? "none" : "failed_enqueue",
+        r2CleanupStatus: r2Queued > 0 ? "queued" : "none",
         r2Mode,
       },
       req,
@@ -478,6 +563,76 @@ export async function bulkHardDeleteAdminRooms(
     throw new AppError("INVALID_GROUP_IDS", "Vui lòng chọn ít nhất một phòng hợp lệ.", 400);
   }
 
+  const rpcRes = await adminClient.rpc("rpc_hard_delete_admin_rooms", {
+    p_group_ids: uniqueIds,
+    p_cutoff: options?.cutoffIso ?? null,
+  });
+
+  if (!rpcRes.error) {
+    const row = (Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data) as
+      | {
+          deleted_group_ids?: string[] | null;
+          has_public?: boolean | null;
+          queued_r2_keys?: number | string | null;
+        }
+      | null;
+    const deletedIds = Array.isArray(row?.deleted_group_ids) ? row.deleted_group_ids : [];
+    const skippedCount = Math.max(0, uniqueIds.length - deletedIds.length);
+    const r2KeysQueued = Math.max(0, Number(row?.queued_r2_keys ?? 0) || 0);
+
+    if (deletedIds.length === 0) {
+      return { deletedCount: 0, skippedCount, mediaCount: 0, r2KeysQueued: 0 };
+    }
+    if (!options?.skipAudit && r2KeysQueued > 0) {
+      runInBackground(() =>
+        processR2CleanupQueue(adminClient, {
+          batchSize: Math.min(40, r2KeysQueued),
+          maxDurationMs: 20_000,
+        }),
+      );
+    }
+
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true, feed: Boolean(row?.has_public) }),
+      options?.skipAudit
+        ? Promise.resolve()
+        : recordAdminAuditLog(adminClient, {
+            actorUserId: actor.userId,
+            actorEmail: actor.email,
+            action: "room.bulk_hard_delete",
+            targetType: "group",
+            targetId: null,
+            metadata: {
+              deletedCount: deletedIds.length,
+              skippedCount,
+              groupIds: deletedIds,
+              r2KeysQueued,
+              r2Mode: "transactional_outbox",
+            },
+            req,
+          }),
+    ]);
+    for (const gid of deletedIds) {
+      runInBackground(() => broadcastRoomSyncEvent(gid, { kind: "room_deleted" }));
+    }
+
+    return {
+      deletedCount: deletedIds.length,
+      skippedCount,
+      mediaCount: r2KeysQueued,
+      r2KeysQueued,
+    };
+  }
+
+  if (!isMissingRpcError(rpcRes.error)) {
+    throw new AppError(
+      "ADMIN_ROOM_BULK_DELETE_FAILED",
+      "Không thể xóa vĩnh viễn hàng loạt phòng.",
+      500,
+    );
+  }
+
+  // Fallback trước khi chạy 0022: enqueue TRƯỚC khi DELETE
   let selectQuery = adminClient
     .from("groups")
     .select("id, name, visibility, cover_storage_path")
@@ -514,17 +669,26 @@ export async function bulkHardDeleteAdminRooms(
 
   const foundIds = foundGroups.map((g) => g.id);
   const photoKeys = await collectRoomMediaKeysPaginated(adminClient, foundIds);
-  const photoKeyMapByGroup = new Map<string, string[]>();
-  for (const key of photoKeys) {
-    const parts = key.split("/");
-    const gid = parts[1] ?? "";
-    if (!gid) continue;
-    const arr = photoKeyMapByGroup.get(gid) ?? [];
-    arr.push(key);
-    photoKeyMapByGroup.set(gid, arr);
+  const keySet = new Set<string>(photoKeys);
+  for (const g of foundGroups) {
+    if (g.cover_storage_path) keySet.add(g.cover_storage_path);
+  }
+  const keys = Array.from(keySet);
+  let r2KeysQueued = 0;
+  let r2Mode: "queue" | "direct_fallback" = "queue";
+  if (keys.length > 0) {
+    const enq = await enqueueR2CleanupKeys(adminClient, keys, "room_bulk_hard_delete");
+    if (enq.failedCount > 0) {
+      throw new AppError(
+        "R2_ENQUEUE_FAILED",
+        "Không thể ghi đầy đủ hàng đợi dọn R2 nên chưa xóa hàng loạt phòng.",
+        500,
+      );
+    }
+    r2KeysQueued = enq.queuedCount;
+    r2Mode = enq.mode;
   }
 
-  // Kiểm tra deleted_at IS NOT NULL (và cutoffIso khi purge) ngay trong câu DELETE cuối cùng
   let deleteQuery = adminClient
     .from("groups")
     .delete()
@@ -535,9 +699,7 @@ export async function bulkHardDeleteAdminRooms(
     deleteQuery = deleteQuery.lte("deleted_at", options.cutoffIso);
   }
 
-  const { data: deletedRows, error: deleteErr } = await deleteQuery.select(
-    "id, visibility, cover_storage_path",
-  );
+  const { data: deletedRows, error: deleteErr } = await deleteQuery.select("id, visibility");
   if (deleteErr) {
     throw new AppError(
       "ADMIN_ROOM_BULK_DELETE_FAILED",
@@ -546,42 +708,20 @@ export async function bulkHardDeleteAdminRooms(
     );
   }
 
-  const deleted = (deletedRows ?? []) as Array<{
-    id: string;
-    visibility?: string;
-    cover_storage_path?: string | null;
-  }>;
+  const deleted = (deletedRows ?? []) as Array<{ id: string; visibility?: string }>;
   const deletedIds = deleted.map((g) => g.id);
   const skippedCount = Math.max(0, uniqueIds.length - deletedIds.length);
   if (deletedIds.length === 0) {
     return { deletedCount: 0, skippedCount, mediaCount: 0, r2KeysQueued: 0 };
   }
 
-  // Chỉ đưa vào hàng đợi R2 những key thuộc đúng các phòng thực sự đã bị xóa
-  const keySet = new Set<string>();
-  for (const g of deleted) {
-    if (g.cover_storage_path) keySet.add(g.cover_storage_path);
-    const roomPhotos = photoKeyMapByGroup.get(g.id) ?? [];
-    for (const pk of roomPhotos) keySet.add(pk);
-  }
-
-  const keys = Array.from(keySet);
-  let r2KeysQueued = 0;
-  if (keys.length > 0) {
-    try {
-      const enq = await enqueueR2CleanupKeys(adminClient, keys, "room_bulk_hard_delete");
-      r2KeysQueued = enq.queuedCount;
-      if (!options?.skipAudit && enq.mode === "queue" && enq.queuedCount > 0) {
-        runInBackground(() =>
-          processR2CleanupQueue(adminClient, {
-            batchSize: Math.min(40, enq.queuedCount),
-            maxDurationMs: 20_000,
-          }),
-        );
-      }
-    } catch (err) {
-      console.error("[BULK_ROOM_DELETE_ENQUEUE_ERROR]", { count: keys.length, err });
-    }
+  if (!options?.skipAudit && r2Mode === "queue" && r2KeysQueued > 0) {
+    runInBackground(() =>
+      processR2CleanupQueue(adminClient, {
+        batchSize: Math.min(40, r2KeysQueued),
+        maxDurationMs: 20_000,
+      }),
+    );
   }
 
   const hasPublic = deleted.some((g) => g.visibility !== "private");
@@ -600,6 +740,7 @@ export async function bulkHardDeleteAdminRooms(
             skippedCount,
             groupIds: deletedIds,
             r2KeysQueued,
+            r2Mode,
           },
           req,
         }),

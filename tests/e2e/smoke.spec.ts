@@ -40,7 +40,7 @@ test.describe("Smoke checks", () => {
     };
     expect(["ok", "degraded", "unhealthy"]).toContain(json.status);
     if (json.checks?.storage !== undefined) {
-      expect(["ok", "unconfigured"]).toContain(json.checks.storage);
+      expect(["ok", "degraded", "unconfigured", "error"]).toContain(json.checks.storage);
     }
   });
 

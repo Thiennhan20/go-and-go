@@ -330,6 +330,69 @@ export async function hardDeleteAdminPhotos(
     throw new AppError("INVALID_PHOTO_IDS", "Vui lòng chọn ít nhất một ảnh hợp lệ.", 400);
   }
 
+  // Ưu tiên Transactional Outbox RPC (migration 0022)
+  const rpcRes = await adminClient.rpc("rpc_hard_delete_admin_photos", {
+    p_photo_ids: uniqueIds,
+  });
+
+  if (!rpcRes.error) {
+    const row = (Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data) as
+      | {
+          deleted_photo_ids?: string[] | null;
+          affected_group_ids?: string[] | null;
+          queued_r2_keys?: number | string | null;
+        }
+      | null;
+    const deletedIds = Array.isArray(row?.deleted_photo_ids) ? row.deleted_photo_ids : [];
+    const affectedGroupIds = Array.isArray(row?.affected_group_ids) ? row.affected_group_ids : [];
+    const r2KeysQueued = Math.max(0, Number(row?.queued_r2_keys ?? 0) || 0);
+    if (deletedIds.length === 0) {
+      return { deletedCount: 0, mediaCount: 0 };
+    }
+    if (r2KeysQueued > 0) {
+      runInBackground(() =>
+        processR2CleanupQueue(adminClient, {
+          batchSize: Math.min(40, r2KeysQueued),
+          maxDurationMs: 15_000,
+        }),
+      );
+    }
+
+    await Promise.all([
+      invalidatePublicCaches({ lobby: true, feed: true }),
+      recordAdminAuditLog(adminClient, {
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        action: deletedIds.length === 1 ? "photo.hard_delete" : "photo.bulk_hard_delete",
+        targetType: "photo",
+        targetId: deletedIds.length === 1 ? deletedIds[0] : null,
+        metadata: {
+          deletedCount: deletedIds.length,
+          photoIds: deletedIds,
+          r2KeysQueued,
+          r2Mode: "transactional_outbox",
+        },
+        req,
+      }),
+    ]);
+    for (const gid of affectedGroupIds) {
+      runInBackground(() =>
+        broadcastRoomSyncEvent(gid, { kind: "photos_deleted", photoIds: deletedIds }),
+      );
+    }
+
+    return { deletedCount: deletedIds.length, mediaCount: r2KeysQueued };
+  }
+
+  const isMissingRpc =
+    rpcRes.error.code === "42883" ||
+    rpcRes.error.code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(rpcRes.error.message ?? "");
+  if (!isMissingRpc) {
+    throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể xóa vĩnh viễn ảnh.", 500);
+  }
+
+  // Fallback trước khi chạy 0022: LUÔN enqueue R2 TRƯỚC khi xóa DB
   const { data: rows, error: findErr } = await adminClient
     .from("lunch_photos")
     .select("id, group_id, storage_path, thumbnail_storage_path")
@@ -350,53 +413,55 @@ export async function hardDeleteAdminPhotos(
     return { deletedCount: 0, mediaCount: 0 };
   }
 
+  const preKeys: string[] = [];
+  for (const r of found) {
+    if (r.storage_path) preKeys.push(r.storage_path);
+    if (r.thumbnail_storage_path) preKeys.push(r.thumbnail_storage_path);
+  }
+  let r2KeysQueued = 0;
+  let r2Mode: "queue" | "direct_fallback" = "queue";
+  if (preKeys.length > 0) {
+    const enq = await enqueueR2CleanupKeys(adminClient, preKeys, "photo_hard_delete");
+    if (enq.failedCount > 0) {
+      throw new AppError(
+        "R2_ENQUEUE_FAILED",
+        "Không thể ghi đầy đủ hàng đợi dọn R2 nên chưa xóa bản ghi ảnh.",
+        500,
+      );
+    }
+    r2KeysQueued = enq.queuedCount;
+    r2Mode = enq.mode;
+  }
+
   const foundIds = found.map((r) => r.id);
   const { data: deletedRows, error: delErr } = await adminClient
     .from("lunch_photos")
     .delete()
     .in("id", foundIds)
     .not("deleted_at", "is", null)
-    .select("id, group_id, storage_path, thumbnail_storage_path");
+    .select("id, group_id");
   if (delErr) {
     throw new AppError("ADMIN_PHOTO_DELETE_FAILED", "Không thể xóa vĩnh viễn ảnh.", 500);
   }
 
-  const deleted = (deletedRows ?? []) as Array<{
-    id: string;
-    group_id: string;
-    storage_path: string | null;
-    thumbnail_storage_path: string | null;
-  }>;
+  const deleted = (deletedRows ?? []) as Array<{ id: string; group_id: string }>;
   if (deleted.length === 0) {
     return { deletedCount: 0, mediaCount: 0 };
   }
   const deletedIds = deleted.map((r) => r.id);
-
-  const keys: string[] = [];
   const byGroup = new Map<string, string[]>();
   for (const r of deleted) {
-    if (r.storage_path) keys.push(r.storage_path);
-    if (r.thumbnail_storage_path) keys.push(r.thumbnail_storage_path);
     const list = byGroup.get(r.group_id) ?? [];
     list.push(r.id);
     byGroup.set(r.group_id, list);
   }
-  let r2KeysQueued = 0;
-  if (keys.length > 0) {
-    try {
-      const enq = await enqueueR2CleanupKeys(adminClient, keys, "photo_hard_delete");
-      r2KeysQueued = enq.queuedCount;
-      if (enq.mode === "queue" && enq.queuedCount > 0) {
-        runInBackground(() =>
-          processR2CleanupQueue(adminClient, {
-            batchSize: Math.min(40, enq.queuedCount),
-            maxDurationMs: 15_000,
-          }),
-        );
-      }
-    } catch (err) {
-      console.error("[ADMIN_PHOTO_ENQUEUE_ERROR]", err);
-    }
+  if (r2Mode === "queue" && r2KeysQueued > 0) {
+    runInBackground(() =>
+      processR2CleanupQueue(adminClient, {
+        batchSize: Math.min(40, r2KeysQueued),
+        maxDurationMs: 15_000,
+      }),
+    );
   }
 
   await Promise.all([
@@ -407,7 +472,7 @@ export async function hardDeleteAdminPhotos(
       action: deletedIds.length === 1 ? "photo.hard_delete" : "photo.bulk_hard_delete",
       targetType: "photo",
       targetId: deletedIds.length === 1 ? deletedIds[0] : null,
-      metadata: { deletedCount: deletedIds.length, photoIds: deletedIds, r2KeysQueued },
+      metadata: { deletedCount: deletedIds.length, photoIds: deletedIds, r2KeysQueued, r2Mode },
       req,
     }),
   ]);
@@ -415,7 +480,7 @@ export async function hardDeleteAdminPhotos(
     runInBackground(() => broadcastRoomSyncEvent(gid, { kind: "photos_deleted", photoIds: pids }));
   }
 
-  return { deletedCount: deletedIds.length, mediaCount: keys.length };
+  return { deletedCount: deletedIds.length, mediaCount: preKeys.length };
 }
 
 export async function listAdminComments(

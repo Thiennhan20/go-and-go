@@ -1,6 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type R2CleanupQueueStatus = "queued" | "processing" | "completed" | "failed";
+export type R2CleanupQueueStatus =
+  | "queued"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "exhausted";
 
 export interface R2BatchDeleteResult {
   succeeded: string[];
@@ -26,6 +31,7 @@ export interface ProcessR2CleanupResult {
   skippedReferenced: number;
   failed: number;
   remainingEstimate: number;
+  exhaustedCount: number;
   reason?: string;
 }
 
@@ -41,6 +47,15 @@ function isMissingTableError(error: { code?: string; message?: string } | null |
     error.code === "42P01" ||
     error.code === "PGRST205" ||
     /does not exist|schema cache/i.test(error.message ?? "")
+  );
+}
+
+function isMissingRpcError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42883" ||
+    error.code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(error.message ?? "")
   );
 }
 
@@ -255,36 +270,72 @@ export async function processR2CleanupQueueWithDeps(
   const maxDurationMs = Math.max(2_000, Math.min(50_000, Math.floor(options?.maxDurationMs ?? 20_000)));
   const startedAt = Date.now();
   const nowIso = new Date().toISOString();
+  const staleMinutes = Math.max(1, Math.round(STALE_PROCESSING_MS / 60_000));
   const staleIso = new Date(Date.now() - STALE_PROCESSING_MS).toISOString();
 
-  const recoverRes = await adminClient
-    .from("r2_cleanup_queue")
-    .update({ status: "failed", next_retry_at: nowIso, updated_at: nowIso })
-    .eq("status", "processing")
-    .lt("updated_at", staleIso);
+  const readQueueCounts = async (): Promise<{
+    remainingEstimate: number;
+    exhaustedCount: number;
+  }> => {
+    const countsRpc =
+      typeof adminClient.rpc === "function"
+        ? await adminClient.rpc("rpc_r2_cleanup_queue_counts")
+        : { data: null, error: { code: "PGRST202", message: "rpc unavailable" } };
+    if (!countsRpc.error && countsRpc.data) {
+      const row = (Array.isArray(countsRpc.data) ? countsRpc.data[0] : countsRpc.data) as
+        | { retryable_count?: number | string; exhausted_count?: number | string }
+        | undefined;
+      return {
+        remainingEstimate: Math.max(0, Number(row?.retryable_count ?? 0) || 0),
+        exhaustedCount: Math.max(0, Number(row?.exhausted_count ?? 0) || 0),
+      };
+    }
 
-  if (recoverRes.error && isMissingTableError(recoverRes.error)) {
-    return {
-      status: "skipped",
-      claimed: 0,
-      completed: 0,
-      skippedReferenced: 0,
-      failed: 0,
-      remainingEstimate: 0,
-      reason: "MIGRATION_MISSING",
-    };
-  }
+    const fallbackRows = await adminClient
+      .from("r2_cleanup_queue")
+      .select("status, attempts, max_attempts")
+      .in("status", ["queued", "failed", "exhausted"])
+      .limit(1000);
+    if (fallbackRows.error) {
+      return { remainingEstimate: 0, exhaustedCount: 0 };
+    }
+    let remainingEstimate = 0;
+    let exhaustedCount = 0;
+    for (const r of (fallbackRows.data ?? []) as Array<{
+      status?: string;
+      attempts?: number;
+      max_attempts?: number;
+    }>) {
+      const maxA = r.max_attempts ?? DEFAULT_MAX_ATTEMPTS;
+      if (r.status === "exhausted" || (r.attempts ?? 0) >= maxA) {
+        exhaustedCount += 1;
+      } else {
+        remainingEstimate += 1;
+      }
+    }
+    return { remainingEstimate, exhaustedCount };
+  };
 
-  const { data: dueData, error: dueErr } = await adminClient
-    .from("r2_cleanup_queue")
-    .select("id, object_key, attempts, max_attempts, status")
-    .in("status", ["queued", "failed"])
-    .lte("next_retry_at", nowIso)
-    .order("next_retry_at", { ascending: true })
-    .limit(batchSize);
+  let claimedRows: QueueRow[] = [];
+  const claimRpcRes =
+    typeof adminClient.rpc === "function"
+      ? await adminClient.rpc("rpc_claim_r2_cleanup_jobs", {
+          p_batch_size: batchSize,
+          p_stale_minutes: staleMinutes,
+        })
+      : { data: null, error: { code: "PGRST202", message: "rpc unavailable" } };
 
-  if (dueErr) {
-    if (isMissingTableError(dueErr)) {
+  if (!claimRpcRes.error) {
+    claimedRows = (claimRpcRes.data ?? []) as QueueRow[];
+  } else if (isMissingRpcError(claimRpcRes.error)) {
+    // Fallback trước khi áp dụng migration 0022: quét nhiều trang để tránh job exhausted làm kẹt batch
+    const recoverRes = await adminClient
+      .from("r2_cleanup_queue")
+      .update({ status: "failed", next_retry_at: nowIso, updated_at: nowIso })
+      .eq("status", "processing")
+      .lt("updated_at", staleIso);
+
+    if (recoverRes.error && isMissingTableError(recoverRes.error)) {
       return {
         status: "skipped",
         claimed: 0,
@@ -292,10 +343,107 @@ export async function processR2CleanupQueueWithDeps(
         skippedReferenced: 0,
         failed: 0,
         remainingEstimate: 0,
+        exhaustedCount: 0,
         reason: "MIGRATION_MISSING",
       };
     }
-    console.error("[R2_CLEANUP_FETCH_DUE_ERROR]", dueErr);
+
+    const eligibleRows: QueueRow[] = [];
+    const staleExhaustedIds: string[] = [];
+    const scanPageSize = 100;
+    let from = 0;
+    let scanError: { message?: string; code?: string } | null = null;
+
+    while (eligibleRows.length < batchSize && from < 2000) {
+      const { data: scanData, error: dueErr } = await adminClient
+        .from("r2_cleanup_queue")
+        .select("id, object_key, attempts, max_attempts, status")
+        .in("status", ["queued", "failed"])
+        .lte("next_retry_at", nowIso)
+        .order("next_retry_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, from + scanPageSize - 1);
+
+      if (dueErr) {
+        scanError = dueErr;
+        break;
+      }
+      const rows = (scanData ?? []) as QueueRow[];
+      for (const r of rows) {
+        if ((r.attempts ?? 0) >= (r.max_attempts ?? DEFAULT_MAX_ATTEMPTS)) {
+          staleExhaustedIds.push(r.id);
+        } else if (eligibleRows.length < batchSize) {
+          eligibleRows.push(r);
+        }
+      }
+      if (rows.length < scanPageSize) {
+        break;
+      }
+      from += scanPageSize;
+    }
+
+    if (scanError) {
+      if (isMissingTableError(scanError)) {
+        return {
+          status: "skipped",
+          claimed: 0,
+          completed: 0,
+          skippedReferenced: 0,
+          failed: 0,
+          remainingEstimate: 0,
+          exhaustedCount: 0,
+          reason: "MIGRATION_MISSING",
+        };
+      }
+      console.error("[R2_CLEANUP_FETCH_DUE_ERROR]", scanError);
+      return {
+        status: "failed",
+        claimed: 0,
+        completed: 0,
+        skippedReferenced: 0,
+        failed: 0,
+        remainingEstimate: 0,
+        exhaustedCount: 0,
+        reason: scanError.message,
+      };
+    }
+
+    if (staleExhaustedIds.length > 0) {
+      await adminClient
+        .from("r2_cleanup_queue")
+        .update({ status: "exhausted", updated_at: nowIso })
+        .in("id", staleExhaustedIds)
+        .then(undefined, () => {});
+    }
+
+    if (eligibleRows.length > 0) {
+      const { data: claimedData, error: claimErr } = await adminClient
+        .from("r2_cleanup_queue")
+        .update({ status: "processing", updated_at: nowIso })
+        .in(
+          "id",
+          eligibleRows.map((r) => r.id),
+        )
+        .in("status", ["queued", "failed"])
+        .select("id, object_key, attempts, max_attempts, status");
+
+      if (claimErr) {
+        console.error("[R2_CLEANUP_CLAIM_ERROR]", claimErr);
+        return {
+          status: "failed",
+          claimed: 0,
+          completed: 0,
+          skippedReferenced: 0,
+          failed: 0,
+          remainingEstimate: eligibleRows.length,
+          exhaustedCount: staleExhaustedIds.length,
+          reason: claimErr.message,
+        };
+      }
+      claimedRows = (claimedData ?? []) as QueueRow[];
+    }
+  } else {
+    console.error("[R2_CLEANUP_CLAIM_RPC_ERROR]", claimRpcRes.error);
     return {
       status: "failed",
       claimed: 0,
@@ -303,54 +451,21 @@ export async function processR2CleanupQueueWithDeps(
       skippedReferenced: 0,
       failed: 0,
       remainingEstimate: 0,
-      reason: dueErr.message,
+      exhaustedCount: 0,
+      reason: claimRpcRes.error.message,
     };
   }
 
-  const dueRows = ((dueData ?? []) as QueueRow[]).filter(
-    (r) => (r.attempts ?? 0) < (r.max_attempts ?? DEFAULT_MAX_ATTEMPTS),
-  );
-  if (dueRows.length === 0) {
-    return {
-      status: "ok",
-      claimed: 0,
-      completed: 0,
-      skippedReferenced: 0,
-      failed: 0,
-      remainingEstimate: 0,
-    };
-  }
-
-  const claimedIds = dueRows.map((r) => r.id);
-  const { data: claimedData, error: claimErr } = await adminClient
-    .from("r2_cleanup_queue")
-    .update({ status: "processing", updated_at: nowIso })
-    .in("id", claimedIds)
-    .in("status", ["queued", "failed"])
-    .select("id, object_key, attempts, max_attempts, status");
-
-  if (claimErr) {
-    console.error("[R2_CLEANUP_CLAIM_ERROR]", claimErr);
-    return {
-      status: "failed",
-      claimed: 0,
-      completed: 0,
-      skippedReferenced: 0,
-      failed: 0,
-      remainingEstimate: dueRows.length,
-      reason: claimErr.message,
-    };
-  }
-
-  const claimedRows = (claimedData ?? []) as QueueRow[];
   if (claimedRows.length === 0) {
+    const counts = await readQueueCounts();
     return {
-      status: "ok",
+      status: counts.exhaustedCount > 0 ? "partial" : "ok",
       claimed: 0,
       completed: 0,
       skippedReferenced: 0,
       failed: 0,
-      remainingEstimate: 0,
+      remainingEstimate: counts.remainingEstimate,
+      exhaustedCount: counts.exhaustedCount,
     };
   }
 
@@ -375,13 +490,15 @@ export async function processR2CleanupQueueWithDeps(
         "id",
         claimedRows.map((r) => r.id),
       );
+    const counts = await readQueueCounts();
     return {
       status: "failed",
       claimed: claimedRows.length,
       completed: 0,
       skippedReferenced: 0,
       failed: claimedRows.length,
-      remainingEstimate: claimedRows.length,
+      remainingEstimate: counts.remainingEstimate || claimedRows.length,
+      exhaustedCount: counts.exhaustedCount,
       reason: errMsg,
     };
   }
@@ -452,11 +569,13 @@ export async function processR2CleanupQueueWithDeps(
       const row = rowByKey.get(item.key);
       if (!row) continue;
       const nextAttempts = (row.attempts ?? 0) + 1;
+      const maxAttempts = row.max_attempts ?? DEFAULT_MAX_ATTEMPTS;
+      const isExhausted = nextAttempts >= maxAttempts;
       const retryAt = new Date(Date.now() + computeRetryDelayMs(nextAttempts)).toISOString();
       await adminClient
         .from("r2_cleanup_queue")
         .update({
-          status: "failed",
+          status: isExhausted ? "exhausted" : "failed",
           attempts: nextAttempts,
           last_error: item.error.slice(0, 400),
           next_retry_at: retryAt,
@@ -467,17 +586,16 @@ export async function processR2CleanupQueueWithDeps(
     }
   }
 
-  const { count: remainingCount } = await adminClient
-    .from("r2_cleanup_queue")
-    .select("id", { count: "exact", head: true })
-    .in("status", ["queued", "failed"]);
+  const counts = await readQueueCounts();
 
   const status: ProcessR2CleanupResult["status"] =
     failed > 0 && completed + skippedReferenced > 0
       ? "partial"
       : failed > 0
         ? "failed"
-        : "ok";
+        : counts.exhaustedCount > 0
+          ? "partial"
+          : "ok";
 
   return {
     status,
@@ -485,7 +603,8 @@ export async function processR2CleanupQueueWithDeps(
     completed,
     skippedReferenced,
     failed,
-    remainingEstimate: Number(remainingCount ?? 0),
+    remainingEstimate: counts.remainingEstimate,
+    exhaustedCount: counts.exhaustedCount,
   };
 }
 

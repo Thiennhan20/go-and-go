@@ -20,10 +20,23 @@ function getPositionOnce(
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lng) ||
+          lat < -90 ||
+          lat > 90 ||
+          lng < -180 ||
+          lng > 180
+        ) {
+          resolve({ ok: false, reason: "unavailable" });
+          return;
+        }
         resolve({
           ok: true,
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
+          lat,
+          lng,
           accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
         });
       },

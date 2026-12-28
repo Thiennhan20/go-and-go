@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, MessageCircle, Send, Trash2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useMinuteClock } from "@/lib/client/use-minute-clock";
 import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
@@ -41,6 +41,14 @@ export function RoomCommentsSection({
   const refNow = nowMs !== null ? new Date(nowMs) : undefined;
   const displayCount = totalCount ?? comments.length;
   const pendingScrollRestoreRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const target = comments.find((c) => c.id === confirmDeleteId);
+    if (!target || !target.canDelete) {
+      setConfirmDeleteId(null);
+    }
+  }, [comments, confirmDeleteId]);
 
   useLayoutEffect(() => {
     const prevHeight = pendingScrollRestoreRef.current;

@@ -112,11 +112,12 @@ async function fetchUserMembershipsForGroups(
   groupIds: string[],
 ): Promise<LobbyMembershipRow[]> {
   if (!userId || groupIds.length === 0) return [];
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("group_members")
     .select("group_id, role, groups(meeting_lat, meeting_lng, meeting_label)")
     .eq("user_id", userId)
     .in("group_id", groupIds);
+  if (error) throw mapRpcError(error);
   return (data ?? []) as unknown as LobbyMembershipRow[];
 }
 
@@ -341,7 +342,7 @@ async function hydrateFeedItemsForRows(
   });
 }
 
-async function fetchViewerJoinedPublicGroups(
+export async function fetchViewerJoinedPublicGroups(
   supabase: Awaited<ReturnType<SupabaseRepoContext["getServerClient"]>>,
   userId: string,
 ): Promise<Array<{ id: string; name: string }>> {
@@ -352,7 +353,11 @@ async function fetchViewerJoinedPublicGroups(
     .eq("groups.visibility", "public")
     .is("groups.deleted_at", null);
 
-  if (error || !joinedData) return [];
+  if (error) {
+    // Tuyệt đối không nuốt lỗi DB thành [] để tránh lưu Feed rỗng vào Redis cache (BUG 09)
+    throw mapRpcError(error);
+  }
+  if (!joinedData) return [];
 
   const seen = new Set<string>();
   const result: Array<{ id: string; name: string }> = [];

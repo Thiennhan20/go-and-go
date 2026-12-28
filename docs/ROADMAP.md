@@ -1,7 +1,7 @@
 # Lộ trình kỹ thuật & phát triển tính năng — Đi Đâu Đây (`thiennhan.cv`)
 
-> Tài liệu đối chiếu theo mã nguồn thực tế (`supabase/migrations/0001` → `0021`).
-> Cập nhật ngày: **25/12/2026**.
+> Tài liệu đối chiếu theo mã nguồn thực tế (`supabase/migrations/0001` → `0022`).
+> Cập nhật ngày: **28/12/2026**.
 
 ---
 
@@ -40,6 +40,12 @@
   - Bổ sung unit regression tests (`upload-integrity`, `trash-and-owner`, `realtime-and-cache`), Playwright E2E Desktop + Mobile (`flows.spec.ts`) và tích hợp CI.
 - **Đợt 4 — Refactor có kiểm soát:**
   - Tách module rõ trách nhiệm: `admin-rooms-trash.ts`, `admin-users-lifecycle.ts`, `lobby-feed.ts`, `seasonal-cron.ts`, `cron-outcome.ts`, `r2-cleanup-core.ts`, `versioned-envelope.ts`, `room-hub-state.ts`, `useRoomHubController.ts`, `use-abortable-request.ts`, `AuthProfileContext.ts`.
+- **Đợt sửa lỗi toàn vẹn & ổn định (`0022` — BUG 01 → BUG 11):**
+  - `profiles.hard_deleting_at` + 2-pha `rpc_begin_user_hard_delete` / `rpc_restore_admin_user` chặn race giữa restore và hard delete (trả `409`), chặn xóa phòng đang hoạt động/vừa chuyển chủ.
+  - Rotate link mời nguyên tử qua `rpc_rotate_group_invite` + unique index 1 link hoạt động/phòng + Realtime đồng bộ QR/link trên `GroupClient`.
+  - Transactional outbox cho `rpc_hard_delete_admin_rooms` & `rpc_hard_delete_admin_photos`; trạng thái `'exhausted'` & `rpc_claim_r2_cleanup_jobs` (`FOR UPDATE SKIP LOCKED`) tránh kẹt hàng đợi R2.
+  - Sửa `useGroupRealtime` giữ `onRoomSyncEvent`, `mergeLatestPhotosPage`/`mergeLatestCommentsPage` xóa sạch item khi `hasMore=false`, trả `totalCount` chính xác từ server, tính lại `canDelete` trên trang cũ sau chuyển chủ.
+  - `fetchViewerJoinedPublicGroups` ném lỗi thay vì cache Feed rỗng; `/api/health` kiểm tra `HEAD` bucket R2 thật (timeout `2.5s`, cache `60s`); sửa `keepCoords` ở `CreateRoomModal`, ưu tiên tọa độ ở `buildGoogleMapsPlaceUrl` và các cải thiện UX nhỏ (nút *"Xem thêm ảnh"*, xếp chồng toast, thông báo Feed rõ hơn).
 
 ---
 

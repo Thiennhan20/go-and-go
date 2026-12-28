@@ -1,9 +1,8 @@
 "use client";
 
-import { Camera, Heart, ImagePlus, MapPin } from "lucide-react";
+import { Camera, Heart, ImagePlus, MapPin, MessageCircle } from "lucide-react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { useInfiniteScroll } from "@/lib/client/use-infinite-scroll";
 import { useMinuteClock } from "@/lib/client/use-minute-clock";
 import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
@@ -43,14 +42,6 @@ export function RoomPhotoGallery({
 }: RoomPhotoGalleryProps) {
   const nowMs = useMinuteClock();
   const refNow = nowMs !== null ? new Date(nowMs) : undefined;
-  const sentinelRef = useInfiniteScroll({
-    hasMore: Boolean(hasMore),
-    loading: Boolean(loadingMore),
-    onLoadMore: () => {
-      onLoadMore?.();
-    },
-  });
-
   const displayCount = totalCount ?? photos.length;
 
   return (
@@ -68,16 +59,28 @@ export function RoomPhotoGallery({
           </p>
         </div>
 
-        {canUpload && (
-          <button
-            type="button"
-            onClick={onOpenUpload}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
-          >
-            <ImagePlus className="h-4 w-4" aria-hidden="true" />
-            <span>Đăng ảnh ngay</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {photos.length >= 6 && (
+            <a
+              href="#room-comments"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Xuống bình luận</span>
+            </a>
+          )}
+
+          {canUpload && (
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
+            >
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+              <span>Đăng ảnh ngay</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {photos.length === 0 ? (
@@ -202,7 +205,7 @@ export function RoomPhotoGallery({
       )}
 
       {hasMore && !loadingMore && !loadMoreError && (
-        <div ref={sentinelRef} className="flex justify-center pt-1">
+        <div className="flex justify-center pt-1">
           <button
             type="button"
             onClick={() => onLoadMore?.()}

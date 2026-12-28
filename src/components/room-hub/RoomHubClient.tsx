@@ -147,52 +147,56 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         onOpenQr={data.isOwner ? () => void handleOpenQr() : undefined}
       />
 
-      {errorMessage && (
-        <div
-          role="alert"
-          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-start justify-between gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)] shadow-lg md:bottom-6"
-        >
-          <div className="flex min-w-0 items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="break-words">{errorMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={clearError}
-            aria-label="Đóng thông báo lỗi"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      {(errorMessage || state.liveNotice) && (
+        <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md flex-col items-center gap-2 md:bottom-6">
+          {errorMessage && (
+            <div
+              role="alert"
+              className="pointer-events-auto flex w-full items-start justify-between gap-2.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger-soft)] px-4 py-3 text-sm text-[var(--status-danger)] shadow-lg"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="break-words">{errorMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={clearError}
+                aria-label="Đóng thông báo lỗi"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
-      {state.liveNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] py-1.5 pl-3.5 pr-1.5 text-xs font-semibold text-[var(--ink-primary)] shadow-lg md:bottom-6"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const target = document.getElementById(state.liveNotice!.targetId);
-              target?.scrollIntoView({ behavior: "smooth", block: "start" });
-              clearLiveNotice();
-            }}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap py-0.5 hover:text-[var(--accent-brick)]"
-          >
-            <Bell className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
-            <span>{state.liveNotice.text}</span>
-          </button>
-          <button
-            type="button"
-            onClick={clearLiveNotice}
-            aria-label="Đóng thông báo cập nhật"
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-paper)] hover:text-[var(--ink-primary)]"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {state.liveNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border-paper)] bg-[var(--bg-surface)] py-1.5 pl-3.5 pr-1.5 text-xs font-semibold text-[var(--ink-primary)] shadow-lg"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  const target = document.getElementById(state.liveNotice!.targetId);
+                  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  clearLiveNotice();
+                }}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap py-0.5 hover:text-[var(--accent-brick)]"
+              >
+                <Bell className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
+                <span>{state.liveNotice.text}</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearLiveNotice}
+                aria-label="Đóng thông báo cập nhật"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--ink-muted)] hover:bg-[var(--bg-paper)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 

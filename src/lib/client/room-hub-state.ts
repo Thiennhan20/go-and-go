@@ -30,6 +30,7 @@ export type RoomHubAction =
       items: LunchPhoto[];
       nextCursor: string | null;
       hasMore: boolean;
+      totalCount?: number;
       viewerId: string | null;
       noticeId: number;
     }
@@ -44,6 +45,7 @@ export type RoomHubAction =
       items: RoomComment[];
       nextCursor: string | null;
       hasMore: boolean;
+      totalCount?: number;
       viewerId: string | null;
       noticeId: number;
     }
@@ -100,6 +102,9 @@ export function mergeLatestPhotosPage(params: {
   incoming: LunchPhoto[];
   incomingNextCursor: string | null;
   incomingHasMore: boolean;
+  viewerId?: string | null;
+  isOwner?: boolean;
+  /** @deprecated Dùng cặp viewerId + isOwner để tính lại cả khi hạ quyền chủ phòng. */
   canDeleteAllAsOwner?: boolean;
 }): {
   photos: LunchPhoto[];
@@ -114,8 +119,20 @@ export function mergeLatestPhotosPage(params: {
     incoming,
     incomingNextCursor,
     incomingHasMore,
+    viewerId,
+    isOwner,
     canDeleteAllAsOwner,
   } = params;
+
+  // Khi server trả về toàn bộ danh sách (hasMore = false) -> tin tuyệt đối server để loại bỏ item đã xóa (BUG 04)
+  if (!incomingHasMore) {
+    return {
+      photos: incoming,
+      nextCursor: null,
+      hasMore: false,
+      resetFromGap: false,
+    };
+  }
 
   if (prev.length === 0) {
     return {
@@ -138,7 +155,7 @@ export function mergeLatestPhotosPage(params: {
   const freshIds = new Set(incoming.map((p) => p.id));
   const hasOverlap = incoming.some((p) => prevIds.has(p.id));
 
-  // Nếu không còn giao nhau (và trước đó có nhiều hơn cửa sổ incoming nhỏ) -> reset tránh lỗ hổng
+  // Nếu không còn giao nhau (rớt mạng >1 trang mới) -> reset tránh lỗ hổng
   if (!hasOverlap && incomingHasMore) {
     return {
       photos: incoming,
@@ -151,7 +168,7 @@ export function mergeLatestPhotosPage(params: {
   const oldestFresh = incoming[incoming.length - 1];
   const oldestFreshMs = new Date(oldestFresh.createdAt).getTime();
 
-  // Chỉ giữ lại các ảnh nằm SAU (cũ hơn) ảnh cuối cùng của cửa sổ mới để các ảnh đã xóa trong cửa sổ mới biến mất ngay
+  // Chỉ giữ các ảnh cũ hơn ảnh cuối của cửa sổ mới để ảnh đã xóa trong cửa sổ mới biến mất ngay
   const preservedOlder = prev
     .filter((p) => {
       if (freshIds.has(p.id)) return false;
@@ -160,11 +177,19 @@ export function mergeLatestPhotosPage(params: {
       if (ms === oldestFreshMs && p.id < oldestFresh.id) return true;
       return false;
     })
-    .map((p) =>
-      canDeleteAllAsOwner === undefined ? p : canDeleteAllAsOwner ? { ...p, canDelete: true } : p,
-    );
+    .map((p) => {
+      if (isOwner !== undefined && viewerId !== undefined) {
+        return {
+          ...p,
+          canDelete: Boolean(viewerId && (isOwner || p.uploadedBy === viewerId)),
+        };
+      }
+      if (canDeleteAllAsOwner !== undefined) {
+        return canDeleteAllAsOwner ? { ...p, canDelete: true } : p;
+      }
+      return p;
+    });
 
-  // Nếu trước đó chưa tải trang 2 (prev.length <= incoming.length hoặc !hasOverlap) -> tin nextCursor/hasMore của server
   const keepOlderCursor = preservedOlder.length > 0 && hasOverlap;
   return {
     photos: [...incoming, ...preservedOlder],
@@ -184,6 +209,9 @@ export function mergeLatestCommentsPage(params: {
   incoming: RoomComment[];
   incomingNextCursor: string | null;
   incomingHasMore: boolean;
+  viewerId?: string | null;
+  isOwner?: boolean;
+  /** @deprecated Dùng cặp viewerId + isOwner để tính lại cả khi hạ quyền chủ phòng. */
   canDeleteAllAsOwner?: boolean;
 }): {
   comments: RoomComment[];
@@ -198,8 +226,20 @@ export function mergeLatestCommentsPage(params: {
     incoming,
     incomingNextCursor,
     incomingHasMore,
+    viewerId,
+    isOwner,
     canDeleteAllAsOwner,
   } = params;
+
+  // Khi server trả về toàn bộ danh sách (hasMore = false) -> tin tuyệt đối server để loại bỏ item đã xóa (BUG 04)
+  if (!incomingHasMore) {
+    return {
+      comments: incoming,
+      nextCursor: null,
+      hasMore: false,
+      resetFromGap: false,
+    };
+  }
 
   if (prev.length === 0) {
     return {
@@ -242,9 +282,18 @@ export function mergeLatestCommentsPage(params: {
       if (ms === oldestFreshMs && c.id < oldestFresh.id) return true;
       return false;
     })
-    .map((c) =>
-      canDeleteAllAsOwner === undefined ? c : canDeleteAllAsOwner ? { ...c, canDelete: true } : c,
-    );
+    .map((c) => {
+      if (isOwner !== undefined && viewerId !== undefined) {
+        return {
+          ...c,
+          canDelete: Boolean(viewerId && (isOwner || c.userId === viewerId)),
+        };
+      }
+      if (canDeleteAllAsOwner !== undefined) {
+        return canDeleteAllAsOwner ? { ...c, canDelete: true } : c;
+      }
+      return c;
+    });
 
   const keepOlderCursor = preservedOlder.length > 0 && hasOverlap;
   return {
@@ -310,7 +359,8 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         incoming: next.photos,
         incomingNextCursor: next.photosNextCursor ?? null,
         incomingHasMore: Boolean(next.photosHasMore),
-        canDeleteAllAsOwner: next.isOwner,
+        viewerId: next.viewerId ?? state.data.viewerId ?? null,
+        isOwner: next.isOwner,
       });
 
       const commentMerge = mergeLatestCommentsPage({
@@ -320,7 +370,8 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         incoming: next.comments,
         incomingNextCursor: next.commentsNextCursor ?? null,
         incomingHasMore: Boolean(next.commentsHasMore),
-        canDeleteAllAsOwner: next.isOwner,
+        viewerId: next.viewerId ?? state.data.viewerId ?? null,
+        isOwner: next.isOwner,
       });
 
       const activeStillExists =
@@ -335,11 +386,16 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         },
         photosNextCursor: photoMerge.nextCursor,
         photosHasMore: photoMerge.hasMore,
-        totalPhotoCount: next.totalPhotoCount ?? Math.max(photoMerge.photos.length, state.totalPhotoCount),
+        totalPhotoCount:
+          typeof next.totalPhotoCount === "number"
+            ? Math.max(0, next.totalPhotoCount)
+            : photoMerge.photos.length,
         commentsNextCursor: commentMerge.nextCursor,
         commentsHasMore: commentMerge.hasMore,
         totalCommentCount:
-          next.totalCommentCount ?? Math.max(commentMerge.comments.length, state.totalCommentCount),
+          typeof next.totalCommentCount === "number"
+            ? Math.max(0, next.totalCommentCount)
+            : commentMerge.comments.length,
         removedFromRoom: nextRemoved ? true : state.removedFromRoom,
         activePhotoId: activeStillExists ? state.activePhotoId : null,
       };
@@ -347,6 +403,7 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
 
     case "apply_photos_refresh": {
       const prevIds = new Set(state.data.photos.map((p) => p.id));
+      const addedPhotosCount = action.items.filter((p) => !prevIds.has(p.id)).length;
       const hasNewFromOther = action.items.some(
         (p) => !prevIds.has(p.id) && p.uploadedBy !== action.viewerId,
       );
@@ -358,13 +415,18 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         incoming: action.items,
         incomingNextCursor: action.nextCursor,
         incomingHasMore: action.hasMore,
+        viewerId: action.viewerId,
+        isOwner: state.data.isOwner,
       });
 
       const activeStillExists =
         !state.activePhotoId || merged.photos.some((p) => p.id === state.activePhotoId);
-      const nextTotal = !merged.hasMore
-        ? merged.photos.length
-        : Math.max(merged.photos.length, state.totalPhotoCount + (hasNewFromOther ? 1 : 0));
+      const nextTotal =
+        typeof action.totalCount === "number"
+          ? Math.max(0, action.totalCount)
+          : !merged.hasMore
+            ? merged.photos.length
+            : Math.max(merged.photos.length, state.totalPhotoCount + addedPhotosCount);
 
       return {
         ...state,
@@ -398,6 +460,7 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
 
     case "apply_comments_refresh": {
       const prevIds = new Set(state.data.comments.map((c) => c.id));
+      const addedCommentsCount = action.items.filter((c) => !prevIds.has(c.id)).length;
       const hasNewFromOther = action.items.some(
         (c) => !prevIds.has(c.id) && c.userId !== action.viewerId,
       );
@@ -409,11 +472,16 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         incoming: action.items,
         incomingNextCursor: action.nextCursor,
         incomingHasMore: action.hasMore,
+        viewerId: action.viewerId,
+        isOwner: state.data.isOwner,
       });
 
-      const nextTotal = !merged.hasMore
-        ? merged.comments.length
-        : Math.max(state.totalCommentCount, merged.comments.length);
+      const nextTotal =
+        typeof action.totalCount === "number"
+          ? Math.max(0, action.totalCount)
+          : !merged.hasMore
+            ? merged.comments.length
+            : Math.max(merged.comments.length, state.totalCommentCount + addedCommentsCount);
 
       return {
         ...state,

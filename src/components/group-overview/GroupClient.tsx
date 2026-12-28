@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LocationPickerField } from "@/components/location/LocationPickerField";
+import { useGroupRealtime } from "@/components/shell/useGroupRealtime";
 import { RoomBadges } from "@/components/ui/RoomBadges";
 import {
   consumePendingAuthAction,
@@ -114,6 +115,28 @@ export function GroupClient({
       setCanNativeShare(true);
     }
   }, []);
+
+  useGroupRealtime(
+    groupId,
+    {
+      onMembersChange: () => void refreshOverview(),
+      onRoomSyncEvent: (event) => {
+        if (
+          event.kind === "room_updated" ||
+          event.kind === "owner_transferred" ||
+          event.kind === "member_removed" ||
+          event.kind === "room_deleted"
+        ) {
+          void refreshOverview();
+          if (event.kind === "owner_transferred" || event.kind === "room_deleted") {
+            router.refresh();
+          }
+        }
+      },
+    },
+    isMember,
+    profile?.id ?? null,
+  );
 
   useEffect(() => {
     if (!profile || isMember || expired || resumedRef.current) return;

@@ -70,6 +70,7 @@ export async function runScheduledSeasonalPreparationWithDeps(
         queueDeleted: queue.completed,
         queueFailed: queue.failed,
         queueSkipped: queue.skippedReferenced,
+        queueExhausted: queue.exhaustedCount,
         ...(cleanupError ? { error: cleanupError.slice(0, 200) } : {}),
       };
     } catch (err) {

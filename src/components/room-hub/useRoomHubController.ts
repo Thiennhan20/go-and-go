@@ -50,13 +50,29 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
   const roomSeqRef = useRef(0);
   const photosAbortRef = useRef<AbortController | null>(null);
   const photosSeqRef = useRef(0);
+  const photosEpochRef = useRef(0);
   const commentsAbortRef = useRef<AbortController | null>(null);
   const commentsSeqRef = useRef(0);
+  const commentsEpochRef = useRef(0);
+  const inviteInFlightRef = useRef(false);
+  const deletingPhotoIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     viewerIdRef.current = state.data.viewerId ?? null;
     dataRef.current = state.data;
   }, [state.data]);
+
+  useEffect(() => {
+    if (!qrInviteUrl || typeof window === "undefined") return;
+    if (!state.data.activeInviteToken) {
+      setQrInviteUrl(null);
+      return;
+    }
+    const latestUrl = `${window.location.origin}/invite/${state.data.activeInviteToken}`;
+    if (qrInviteUrl !== latestUrl) {
+      setQrInviteUrl(latestUrl);
+    }
+  }, [state.data.activeInviteToken, qrInviteUrl]);
 
   useEffect(() => {
     dispatch({ type: "hydrate", payload: initialData });
@@ -100,6 +116,8 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
       if (!res.ok) return;
       const next = (await res.json()) as RoomHubPayload;
       if (seq !== roomSeqRef.current) return;
+      photosEpochRef.current += 1;
+      commentsEpochRef.current += 1;
       dispatch({ type: "apply_room_refresh", payload: next });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
@@ -132,13 +150,16 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         items?: LunchPhoto[];
         nextCursor?: string | null;
         hasMore?: boolean;
+        totalCount?: number;
       };
       if (seq !== photosSeqRef.current) return;
+      photosEpochRef.current += 1;
       dispatch({
         type: "apply_photos_refresh",
         items: json.items ?? [],
         nextCursor: json.nextCursor ?? null,
         hasMore: Boolean(json.hasMore),
+        totalCount: json.totalCount,
         viewerId: viewerIdRef.current,
         noticeId: Date.now(),
       });
@@ -172,13 +193,16 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         items?: RoomComment[];
         nextCursor?: string | null;
         hasMore?: boolean;
+        totalCount?: number;
       };
       if (seq !== commentsSeqRef.current) return;
+      commentsEpochRef.current += 1;
       dispatch({
         type: "apply_comments_refresh",
         items: json.items ?? [],
         nextCursor: json.nextCursor ?? null,
         hasMore: Boolean(json.hasMore),
+        totalCount: json.totalCount,
         viewerId: viewerIdRef.current,
         noticeId: Date.now(),
       });
@@ -205,6 +229,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
 
   const loadMorePhotos = useCallback(async () => {
     if (!state.photosHasMore || !state.photosNextCursor || loadingMorePhotos) return;
+    const epoch = photosEpochRef.current;
     setLoadingMorePhotos(true);
     setPhotosLoadError(null);
     try {
@@ -212,6 +237,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         `/api/groups/${groupId}/photos?mode=flat&cursor=${encodeURIComponent(state.photosNextCursor)}&limit=12`,
         { cache: "no-store" },
       );
+      if (epoch !== photosEpochRef.current) return;
       if (!res.ok) {
         setPhotosLoadError("Không thể tải thêm ảnh. Bấm để thử lại.");
         return;
@@ -221,6 +247,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         nextCursor?: string | null;
         hasMore?: boolean;
       };
+      if (epoch !== photosEpochRef.current) return;
       dispatch({
         type: "append_photos_page",
         items: json.items ?? [],
@@ -228,7 +255,9 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         hasMore: Boolean(json.hasMore),
       });
     } catch {
-      setPhotosLoadError("Mất kết nối khi tải thêm ảnh.");
+      if (epoch === photosEpochRef.current) {
+        setPhotosLoadError("Mất kết nối khi tải thêm ảnh.");
+      }
     } finally {
       setLoadingMorePhotos(false);
     }
@@ -236,6 +265,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
 
   const loadOlderComments = useCallback(async () => {
     if (!state.commentsHasMore || !state.commentsNextCursor || loadingOlderComments) return;
+    const epoch = commentsEpochRef.current;
     setLoadingOlderComments(true);
     setCommentsLoadError(null);
     try {
@@ -243,6 +273,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         `/api/groups/${groupId}/comments?before=${encodeURIComponent(state.commentsNextCursor)}&limit=20`,
         { cache: "no-store" },
       );
+      if (epoch !== commentsEpochRef.current) return;
       if (!res.ok) {
         setCommentsLoadError("Không thể tải thêm bình luận.");
         return;
@@ -252,6 +283,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         nextCursor?: string | null;
         hasMore?: boolean;
       };
+      if (epoch !== commentsEpochRef.current) return;
       dispatch({
         type: "prepend_comments_page",
         items: json.items ?? [],
@@ -259,7 +291,9 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
         hasMore: Boolean(json.hasMore),
       });
     } catch {
-      setCommentsLoadError("Mất kết nối khi tải bình luận cũ.");
+      if (epoch === commentsEpochRef.current) {
+        setCommentsLoadError("Mất kết nối khi tải bình luận cũ.");
+      }
     } finally {
       setLoadingOlderComments(false);
     }
@@ -283,7 +317,9 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
     if (current.activeInviteToken) {
       return `${window.location.origin}/invite/${current.activeInviteToken}`;
     }
+    if (inviteInFlightRef.current) return null;
 
+    inviteInFlightRef.current = true;
     setInviteBusy(true);
     setErrorMessage(null);
     try {
@@ -303,6 +339,7 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
       setErrorMessage("Mất kết nối khi tạo link mời.");
       return null;
     } finally {
+      inviteInFlightRef.current = false;
       setInviteBusy(false);
     }
   }, [groupId]);
@@ -455,24 +492,30 @@ export function useRoomHubController(groupId: string, initialData: RoomHubPayloa
 
   const handleDeletePhoto = useCallback(
     async (photoId: string) => {
+      if (deletingPhotoIdsRef.current.has(photoId)) return;
+      deletingPhotoIdsRef.current.add(photoId);
       setErrorMessage(null);
       let res: Response;
       try {
-        res = await fetch(`/api/groups/${groupId}/photos/${photoId}`, {
-          method: "DELETE",
-        });
-      } catch {
-        const msg = "Mất kết nối mạng khi xóa ảnh. Vui lòng thử lại.";
-        setErrorMessage(msg);
-        throw new Error(msg);
+        try {
+          res = await fetch(`/api/groups/${groupId}/photos/${photoId}`, {
+            method: "DELETE",
+          });
+        } catch {
+          const msg = "Mất kết nối mạng khi xóa ảnh. Vui lòng thử lại.";
+          setErrorMessage(msg);
+          throw new Error(msg);
+        }
+        if (!res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+          const msg = json.error?.message || "Không thể xóa ảnh.";
+          setErrorMessage(msg);
+          throw new Error(msg);
+        }
+        dispatch({ type: "photo_deleted", photoId });
+      } finally {
+        deletingPhotoIdsRef.current.delete(photoId);
       }
-      if (!res.ok) {
-        const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-        const msg = json.error?.message || "Không thể xóa ảnh.";
-        setErrorMessage(msg);
-        throw new Error(msg);
-      }
-      dispatch({ type: "photo_deleted", photoId });
     },
     [groupId],
   );

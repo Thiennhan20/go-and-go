@@ -1,6 +1,11 @@
 import { AwsClient } from "aws4fetch";
 import { AppError } from "../data/repository";
 import { getR2Config, type R2Config } from "../env";
+import { createR2HealthChecker, type R2HealthStatus } from "./r2-health-core";
+
+export type { R2HealthStatus };
+
+const runR2HealthCheck = createR2HealthChecker();
 
 const globalForR2 = globalThis as unknown as {
   __tddR2AwsClient?: { cacheKey: string; client: AwsClient; cfg: R2Config };
@@ -345,4 +350,38 @@ export async function headObjectFromR2(
     contentLength: Number.isFinite(contentLength) ? contentLength : 0,
     contentType: res.headers.get("content-type"),
   };
+}
+
+/**
+ * Kiểm tra khả năng truy cập thực tế tới bucket Cloudflare R2 bằng HEAD chỉ đọc (không tạo file rác).
+ * Cache ngắn hạn 60s để tránh phát sinh request R2 không cần thiết khi UptimeRobot ping liên tục.
+ */
+export async function checkR2BucketHealth(options?: {
+  timeoutMs?: number;
+  cacheTtlMs?: number;
+  bypassCache?: boolean;
+}): Promise<R2HealthStatus> {
+  const cfg = getR2Config();
+  if (!cfg) {
+    return "unconfigured";
+  }
+
+  return runR2HealthCheck({
+    cacheKey: `${cfg.accountId}:${cfg.accessKeyId}:${cfg.bucketName}`,
+    timeoutMs: options?.timeoutMs ?? 2_500,
+    cacheTtlMs: options?.cacheTtlMs ?? 60_000,
+    bypassCache: options?.bypassCache,
+    probe: async (timeoutMs) => {
+      const { client } = getR2Client();
+      const bucketUrl = `https://${cfg.accountId}.r2.cloudflarestorage.com/${encodeURIComponent(cfg.bucketName)}`;
+      const signed = await client.sign(bucketUrl, { method: "HEAD" });
+      const res = await fetch(signed.url, {
+        method: "HEAD",
+        headers: signed.headers,
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return res.status;
+    },
+  });
 }

@@ -200,10 +200,19 @@ export async function listRoomPhotosPage(
     query = query.or(buildKeysetCursorFilter(cursor));
   }
 
-  const { data: photosData, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
+  const [{ data: photosData, error }, countRes] = await Promise.all([
+    query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1),
+    !cursor
+      ? supabase
+          .from("lunch_photos")
+          .select("id", { count: "exact", head: true })
+          .eq("group_id", groupId)
+          .is("deleted_at", null)
+      : Promise.resolve({ count: null, error: null }),
+  ]);
 
   if (error) throw mapRpcError(error);
 
@@ -213,9 +222,18 @@ export async function listRoomPhotosPage(
   const lastRow = pageRows[pageRows.length - 1];
   const nextCursor =
     hasMore && lastRow ? encodeTimeIdCursor(lastRow.created_at, lastRow.id) : null;
+  const totalCount =
+    !cursor && !countRes.error && typeof countRes.count === "number"
+      ? countRes.count
+      : undefined;
 
   if (pageRows.length === 0) {
-    return { items: [], nextCursor: null, hasMore: false };
+    return {
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+      ...(totalCount !== undefined ? { totalCount } : {}),
+    };
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(
@@ -230,7 +248,12 @@ export async function listRoomPhotosPage(
     role === "owner",
     extractEmbeddedPhotoLikes(pageRows),
   );
-  return { items, nextCursor, hasMore };
+  return {
+    items,
+    nextCursor,
+    hasMore,
+    ...(totalCount !== undefined ? { totalCount } : {}),
+  };
 }
 
 function normalizePhotoMetadata(input: {
@@ -952,10 +975,19 @@ export async function listRoomCommentsPage(
     query = query.or(buildKeysetCursorFilter(before));
   }
 
-  const { data, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
+  const [{ data, error }, countRes] = await Promise.all([
+    query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1),
+    !before
+      ? supabase
+          .from("room_comments")
+          .select("id", { count: "exact", head: true })
+          .eq("group_id", groupId)
+          .is("deleted_at", null)
+      : Promise.resolve({ count: null, error: null }),
+  ]);
 
   if (error) throw mapRpcError(error);
 
@@ -966,9 +998,18 @@ export async function listRoomCommentsPage(
   const oldestRow = ascRows[0];
   const nextCursor =
     hasMore && oldestRow ? encodeTimeIdCursor(oldestRow.created_at, oldestRow.id) : null;
+  const totalCount =
+    !before && !countRes.error && typeof countRes.count === "number"
+      ? countRes.count
+      : undefined;
 
   if (ascRows.length === 0) {
-    return { items: [], nextCursor: null, hasMore: false };
+    return {
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+      ...(totalCount !== undefined ? { totalCount } : {}),
+    };
   }
 
   const profileMap = await ctx.fetchProfileMetaMap(
@@ -976,7 +1017,12 @@ export async function listRoomCommentsPage(
     userId,
   );
   const items = ascRows.map((c) => mapRoomCommentRow(c, profileMap, userId, role));
-  return { items, nextCursor, hasMore };
+  return {
+    items,
+    nextCursor,
+    hasMore,
+    ...(totalCount !== undefined ? { totalCount } : {}),
+  };
 }
 
 export async function addRoomComment(

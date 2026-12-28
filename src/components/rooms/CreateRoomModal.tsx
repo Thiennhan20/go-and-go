@@ -201,6 +201,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     if (!coverFile) {
       setError("Vui lòng chụp hoặc chọn ảnh bìa phòng trước khi mở phòng.");
       return;
@@ -669,12 +670,21 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         initialLabel={meetingLabel}
         hasCoords={hasCoords}
         onClose={() => setManualOpen(false)}
-        onSave={({ label }) => {
+        onSave={({ label, keepCoords }) => {
           gpsSeqRef.current += 1;
           setLocating(false);
           setGpsError(null);
-          setGpsSource("manual");
           setMeetingLabel(label);
+          if (keepCoords) {
+            setGpsSource("manual");
+            setError(null);
+          } else {
+            setMeetingCoords({ lat: null, lng: null });
+            setGpsSource(null);
+            setError(
+              "Bạn đã bỏ giữ tọa độ cũ. Vui lòng bấm Lấy GPS hoặc Chọn trên bản đồ trước khi mở phòng.",
+            );
+          }
         }}
       />
     </>
