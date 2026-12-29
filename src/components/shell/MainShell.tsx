@@ -83,7 +83,7 @@ export function MainShell({
     },
     {
       href: "/feed",
-      label: "Ảnh vui chơi",
+      label: "Khoảnh khắc",
       icon: Camera,
       active: pathname.startsWith("/feed"),
     },

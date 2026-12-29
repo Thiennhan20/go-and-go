@@ -391,7 +391,7 @@ export function LobbyClient({
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <h1 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)] sm:text-3xl">
-                Phòng chờ ăn uống &amp; vui chơi
+                Phòng chia sẻ khoảnh khắc
               </h1>
               <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
                 Mở phòng 24h, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
@@ -453,7 +453,7 @@ export function LobbyClient({
             <Sparkles className="mx-auto h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
             <h2 className="text-lg font-bold">Chưa có phòng nào phù hợp</h2>
             <p className="text-sm text-[var(--ink-secondary)]">
-              Hãy thử đổi bộ lọc hoặc mở phòng 24 giờ để rủ bạn bè đi ăn, uống cà phê hoặc tụ tập cuối ngày.
+              Hãy thử đổi bộ lọc hoặc mở phòng 24 giờ để chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
             </p>
             <button
               type="button"

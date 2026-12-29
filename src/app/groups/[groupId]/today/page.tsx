@@ -36,16 +36,16 @@ export async function generateMetadata({
     };
   } catch {
     return {
-      title: "Phòng hẹn 24h",
+      title: "Phòng chia sẻ ảnh 24h",
       description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
       openGraph: {
-        title: "Phòng hẹn 24h | Đi Đâu Đây",
+        title: "Phòng chia sẻ ảnh 24h | Đi Đâu Đây",
         description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
         images: [{ url: "/og/og-default.png", width: 1200, height: 630, alt: "Đi Đâu Đây" }],
       },
       twitter: {
         card: "summary_large_image",
-        title: "Phòng hẹn 24h | Đi Đâu Đây",
+        title: "Phòng chia sẻ ảnh 24h | Đi Đâu Đây",
         description: "Phòng chia sẻ ảnh và trò chuyện trên Đi Đâu Đây.",
         images: ["/og/og-default.png"],
       },

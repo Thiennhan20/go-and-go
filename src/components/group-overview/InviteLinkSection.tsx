@@ -170,7 +170,7 @@ export function InviteLinkSection({
           <p className="text-sm text-[var(--ink-secondary)]">
             {isOwner
               ? "Phòng hiện chưa có link mời đang hoạt động (hoặc đã thu hồi)."
-              : "Hãy hỏi chủ phòng để lấy link mời mới khi cần rủ thêm người."}
+              : "Hãy hỏi chủ phòng để lấy link mời mới khi cần mời thêm người."}
           </p>
           {isOwner && (
             <button

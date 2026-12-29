@@ -573,7 +573,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
 
                   <div className="space-y-2">
                     <span className="block text-xs font-semibold text-[var(--ink-primary)]">
-                      Vị trí buổi hẹn{" "}
+                      Vị trí phòng{" "}
                       {gpsSource === "map"
                         ? "(đã chọn trên bản đồ)"
                         : gpsSource === "manual"

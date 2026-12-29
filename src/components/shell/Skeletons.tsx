@@ -47,10 +47,10 @@ export function LobbyPageFallback() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <h1 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)] sm:text-3xl">
-              Phòng chờ ăn uống &amp; vui chơi
+              Phòng chia sẻ khoảnh khắc
             </h1>
             <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-              Mở phòng hẹn 24h, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.
+              Mở phòng 24h, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
             </p>
           </div>
           <span className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white">
@@ -92,10 +92,10 @@ export function FeedGridSkeleton({ count = 6 }: { count?: number }) {
   return (
     <div
       role="status"
-      aria-label="Đang tải ảnh vui chơi"
+      aria-label="Đang tải khoảnh khắc"
       className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 animate-pulse"
     >
-      <span className="sr-only">Đang tải ảnh vui chơi…</span>
+      <span className="sr-only">Đang tải khoảnh khắc…</span>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
@@ -126,9 +126,9 @@ export function FeedPageFallback() {
   return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <h1 className="text-2xl font-bold tracking-[-0.02em]">Ảnh vui chơi &amp; định vị</h1>
+        <h1 className="text-2xl font-bold tracking-[-0.02em]">Khoảnh khắc &amp; địa điểm</h1>
         <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-          Khoảnh khắc ăn uống, cà phê và tụ tập kèm địa điểm được chia sẻ từ các phòng công khai.
+          Những khoảnh khắc thường ngày kèm địa điểm được chia sẻ từ các phòng công khai.
         </p>
       </section>
       <FeedGridSkeleton count={6} />

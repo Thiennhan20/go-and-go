@@ -92,7 +92,7 @@ export function AppShell({
   const navItems = [
     {
       href: `/groups/${groupId}/today`,
-      label: "Phòng hẹn",
+      label: "Khoảnh khắc",
       icon: Camera,
       active: pathname.includes(`/groups/${groupId}/today`),
     },

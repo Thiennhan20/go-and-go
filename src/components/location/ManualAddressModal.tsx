@@ -42,7 +42,7 @@ export function ManualAddressModal({
     e.preventDefault();
     const trimmed = label.trim();
     if (!trimmed) {
-      setError("Vui lòng nhập tên quán, địa chỉ hoặc ghi chú điểm hẹn.");
+      setError("Vui lòng nhập tên địa điểm, địa chỉ hoặc ghi chú vị trí.");
       return;
     }
     onSave({ label: trimmed, keepCoords });
@@ -95,11 +95,11 @@ export function ManualAddressModal({
               setLabel(e.target.value);
               if (error) setError(null);
             }}
-            placeholder="Ví dụ: Bún bò Cô Ba, 25 Lê Lợi, Quận 1..."
+            placeholder="Ví dụ: Công viên Tao Đàn, 25 Lê Lợi, Quận 1..."
             className="mt-1.5 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-paper)] px-3.5 text-base text-[var(--ink-primary)] sm:text-sm"
           />
           <p className="mt-1 text-xs text-[var(--ink-muted)]">
-            Dùng khi quán nhỏ trong hẻm chưa có trên bản đồ hoặc muốn ghi chú tên gọi riêng.
+            Dùng khi địa điểm chưa có trên bản đồ hoặc muốn ghi chú tên gọi riêng.
           </p>
         </div>
 

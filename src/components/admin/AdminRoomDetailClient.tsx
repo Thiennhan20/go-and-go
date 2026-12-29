@@ -518,7 +518,7 @@ export function AdminRoomDetailClient({
               </div>
               <label className="block space-y-1">
                 <span className="text-xs font-semibold text-[var(--ink-secondary)]">
-                  Điểm hẹn
+                  Vị trí phòng
                 </span>
                 <input
                   type="text"

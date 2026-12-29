@@ -553,7 +553,7 @@ export function GroupClient({
             </div>
 
             <LocationPickerField
-              title="Vị trí buổi hẹn"
+              title="Vị trí phòng"
               openSignal={true}
               autoLocateOnOpen={false}
               allowClear={false}

@@ -139,12 +139,12 @@ export function SeasonalFullPageLoading({
                 {config.badge}
               </span>
               <p className="mx-auto max-w-xs text-xs font-medium text-[var(--ink-secondary)]">
-                {isCurtain ? config.title : "Đang mở điểm hẹn…"}
+                {isCurtain ? config.title : "Đang tải khoảnh khắc…"}
               </p>
             </>
           ) : (
             <p className="text-xs font-medium text-[var(--ink-secondary)]">
-              Đang mở điểm hẹn…
+              Đang tải khoảnh khắc…
             </p>
           )}
         </div>

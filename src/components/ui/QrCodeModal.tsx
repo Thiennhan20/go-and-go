@@ -154,7 +154,7 @@ export function QrCodeModal({ open, onClose, url, roomName }: QrCodeModalProps) 
         </div>
 
         <p className="text-xs text-[var(--ink-secondary)]">
-          Đưa mã này cho bạn bè ngồi cùng bàn quét bằng camera hoặc Zalo để vào phòng ngay.
+          Đưa mã này cho bạn bè quét bằng camera hoặc Zalo để vào phòng ngay.
         </p>
 
         {copyError && (

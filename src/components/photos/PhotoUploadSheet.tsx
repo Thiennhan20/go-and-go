@@ -471,7 +471,7 @@ export function PhotoUploadSheet({
                 disabled={uploading}
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
-                placeholder="Ví dụ: Quán siêu ngon, view cực chill!"
+                placeholder="Ví dụ: Khoảnh khắc đẹp hôm nay!"
                 className="mt-1 min-h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-base sm:text-sm"
               />
             </div>

@@ -179,7 +179,7 @@ export function InviteClient({ token, preview, profile }: InviteClientProps) {
                     disabled={joining}
                     className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick-solid)] px-5 text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
                   >
-                    <span>{joining ? "Đang tham gia..." : "Tham gia phòng và xem hoạt động"}</span>
+                    <span>{joining ? "Đang tham gia..." : "Tham gia phòng ngay"}</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </form>

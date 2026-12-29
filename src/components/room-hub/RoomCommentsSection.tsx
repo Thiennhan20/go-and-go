@@ -75,7 +75,7 @@ export function RoomCommentsSection({
 
       {comments.length === 0 ? (
         <p className="rounded-xl bg-[var(--bg-paper)] px-4 py-4 text-center text-xs text-[var(--ink-muted)]">
-          Chưa có bình luận nào. Nhắn vài dòng hỏi thăm hoặc rủ thêm bạn bè nhé!
+          Chưa có bình luận nào. Gửi vài dòng trò chuyện cùng mọi người nhé!
         </p>
       ) : (
         <div className="space-y-2.5">

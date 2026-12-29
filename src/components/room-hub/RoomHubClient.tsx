@@ -211,7 +211,7 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
             </h2>
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
               Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để mở vị trí
-              Google Maps, đăng ảnh check-in và trò chuyện cùng nhóm.
+              Google Maps, đăng ảnh và trò chuyện cùng nhóm.
             </p>
           </div>
           {data.isExpired ? (

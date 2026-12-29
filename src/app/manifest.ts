@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
+    name: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     short_name: "Đi Đâu Đây",
     description:
       "Mở phòng 24 giờ, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.",

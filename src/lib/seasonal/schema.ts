@@ -295,7 +295,7 @@ export function sanitizeSeasonalConfig(
     subtitle: sanitizeShortText(
       input.subtitle,
       140,
-      "Rủ bạn bè mở phòng hẹn và lưu giữ kỷ niệm đáng nhớ cùng Đi Đâu Đây.",
+      "Mở phòng cùng bạn bè, chia sẻ khoảnh khắc và lưu giữ kỷ niệm trên Đi Đâu Đây.",
     ),
     motion,
     densityDesktop,

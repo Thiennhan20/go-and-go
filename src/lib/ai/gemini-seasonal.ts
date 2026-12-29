@@ -70,7 +70,7 @@ function extractJsonObject(rawText: string): Record<string, unknown> {
 
 function buildSystemInstruction(): string {
   return [
-    "Bạn là giám đốc mỹ thuật giao diện cho ứng dụng web tiếng Việt 'Đi Đâu Đây' (tạo phòng hẹn ăn uống, cà phê, vui chơi 24h cùng bạn bè).",
+    "Bạn là giám đốc mỹ thuật giao diện cho ứng dụng web tiếng Việt 'Đi Đâu Đây' (mở phòng 24h chia sẻ ảnh khoảnh khắc thường ngày và trò chuyện cùng bạn bè).",
     "Nhiệm vụ: Thiết kế cấu hình hiệu ứng mùa lễ tinh tế, sang trọng, chạy mượt 60fps trên CẢ giao diện Sáng (#FAF6EE) và Tối (#171311).",
     "Yêu cầu bắt buộc:",
     "- CHỈ trả về đúng 1 JSON object hợp lệ (không thêm markdown, không giải thích ngoài JSON).",
@@ -81,7 +81,7 @@ function buildSystemInstruction(): string {
     JSON.stringify({
       summary: "Tóm tắt ngắn tiếng Việt (1 câu) về thay đổi / ý tưởng hiệu ứng",
       bannerPrompt:
-        "Prompt tiếng Anh ngắn để vẽ ảnh banner 16:9 nghệ thuật, ấm cúng, KHÔNG CHỮ (no text, no watermark, no logos) hợp chủ đề dịp lễ cho ứng dụng đi ăn chơi cùng bạn bè",
+        "Prompt tiếng Anh ngắn để vẽ ảnh banner 16:9 nghệ thuật, ấm cúng, KHÔNG CHỮ (no text, no watermark, no logos) hợp chủ đề dịp lễ cho ứng dụng chia sẻ ảnh khoảnh khắc cùng bạn bè",
       config: {
         badge: "Nhãn ngắn 2-4 từ (vd: Chào Xuân 2027)",
         title: "Tiêu đề banner ngắn tối đa 70 ký tự",
@@ -272,7 +272,7 @@ export async function generateSeasonalDesignWithGemini(params: {
         const bannerPrompt =
           typeof parsed.bannerPrompt === "string" && parsed.bannerPrompt.trim()
             ? parsed.bannerPrompt.trim().slice(0, 500)
-            : `Warm minimalist festive illustration banner for ${params.eventName}, cozy cafe and friends gathering vibe, soft lighting, modern flat editorial illustration, clean composition, no text, no watermark, no logos`;
+            : `Warm minimalist festive illustration banner for ${params.eventName}, warm memories and photo sharing with friends vibe, soft lighting, modern flat editorial illustration, clean composition, no text, no watermark, no logos`;
 
         return {
           config,

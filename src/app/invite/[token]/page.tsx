@@ -41,16 +41,16 @@ export async function generateMetadata({
 
   return {
     title: "Lời mời tham gia phòng",
-    description: "Mở link mời để tham gia phòng hẹn 24 giờ cùng bạn bè trên Đi Đâu Đây.",
+    description: "Mở link mời để tham gia phòng chia sẻ khoảnh khắc cùng bạn bè trên Đi Đâu Đây.",
     openGraph: {
       title: "Lời mời tham gia phòng | Đi Đâu Đây",
-      description: "Mở link mời để tham gia phòng hẹn 24 giờ cùng bạn bè trên Đi Đâu Đây.",
+      description: "Mở link mời để tham gia phòng chia sẻ khoảnh khắc cùng bạn bè trên Đi Đâu Đây.",
       images: [{ url: "/og/og-default.png", width: 1200, height: 630, alt: "Đi Đâu Đây" }],
     },
     twitter: {
       card: "summary_large_image",
       title: "Lời mời tham gia phòng | Đi Đâu Đây",
-      description: "Mở link mời để tham gia phòng hẹn 24 giờ cùng bạn bè trên Đi Đâu Đây.",
+      description: "Mở link mời để tham gia phòng chia sẻ khoảnh khắc cùng bạn bè trên Đi Đâu Đây.",
       images: ["/og/og-default.png"],
     },
   };

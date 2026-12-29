@@ -16,7 +16,7 @@ const beVietnamPro = Be_Vietnam_Pro({
 export const metadata: Metadata = {
   applicationName: "Đi Đâu Đây",
   title: {
-    default: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
+    default: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     template: "%s | Đi Đâu Đây",
   },
   description:
@@ -41,7 +41,7 @@ export const metadata: Metadata = {
     locale: "vi_VN",
     siteName: "Đi Đâu Đây",
     url: "/",
-    title: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
+    title: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     description:
       "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
     images: [
@@ -49,13 +49,13 @@ export const metadata: Metadata = {
         url: "/og/og-default.png",
         width: 1200,
         height: 630,
-        alt: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
+        alt: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Đi Đâu Đây — Phòng chờ ăn uống & vui chơi 24h",
+    title: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     description:
       "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
     images: ["/og/og-default.png"],

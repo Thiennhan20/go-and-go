@@ -340,7 +340,7 @@ export function FeedClient({
 
           {!hasMore && (
             <p className="pt-1 text-center text-xs text-[var(--ink-muted)]">
-              Đã hiển thị hết ảnh vui chơi hiện có.
+              Đã hiển thị hết khoảnh khắc hiện có.
             </p>
           )}
         </div>

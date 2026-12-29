@@ -166,15 +166,15 @@ export default function NotFound() {
           <div className="space-y-5 p-6 text-center sm:p-8">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-brick-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent-brick)]">
               <MapPinOff className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Lỗi 404 · Không tìm thấy điểm hẹn</span>
+              <span>Lỗi 404 · Không tìm thấy trang</span>
             </div>
 
             <div className="space-y-2">
               <h1 className="text-2xl font-bold tracking-[-0.025em] sm:text-3xl">
-                Hết đường rồi, quán này không ở đây!
+                Trang này không tồn tại!
               </h1>
               <p className="mx-auto max-w-md text-sm leading-relaxed text-[var(--ink-secondary)]">
-                Đường dẫn bạn mở có thể bị gõ nhầm, hoặc phòng hẹn 24 giờ này đã kết thúc.
+                Đường dẫn bạn mở có thể bị gõ nhầm, hoặc phòng này đã bị xóa hay không còn khả dụng.
               </p>
             </div>
 

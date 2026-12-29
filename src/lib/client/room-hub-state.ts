@@ -436,7 +436,7 @@ export function roomHubReducer(state: RoomHubState, action: RoomHubAction): Room
         totalPhotoCount: nextTotal,
         activePhotoId: activeStillExists ? state.activePhotoId : null,
         liveNotice: hasNewFromOther
-          ? { id: action.noticeId, text: "Có ảnh check-in mới ↓", targetId: "room-photos" }
+          ? { id: action.noticeId, text: "Có ảnh mới ↓", targetId: "room-photos" }
           : state.liveNotice,
       };
     }

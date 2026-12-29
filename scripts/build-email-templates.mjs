@@ -10,7 +10,7 @@ const BRAND = {
   name: "Đi Đâu Đây",
   senderEmail: "go-and-go@thiennhan.cv",
   domain: "thiennhan.cv",
-  tagline: "Lên kèo ăn uống, cà phê & lưu khoảnh khắc 24h",
+  tagline: "Mở phòng 24h, chia sẻ khoảnh khắc & trò chuyện cùng bạn bè",
   logoUrl: "https://thiennhan.cv/icons/icon-192.png",
   siteUrlVar: "{{ .SiteURL }}",
 };
@@ -388,7 +388,7 @@ const EMAIL_TEMPLATES = [
     supabaseLabel: "Confirm sign up",
     recommendedState: "Mặc định bật",
     subject: "Xác nhận email để kích hoạt tài khoản — Đi Đâu Đây",
-    preheader: "Bấm để xác nhận email và bắt đầu tạo phòng ăn uống, đi chơi cùng bạn bè.",
+    preheader: "Bấm để xác nhận email và bắt đầu mở phòng chia sẻ khoảnh khắc cùng bạn bè.",
     badgeLabel: "Kích hoạt tài khoản",
     badgeTone: "brick",
     heading: "Chào mừng bạn đến với Đi Đâu Đây",
@@ -397,7 +397,7 @@ const EMAIL_TEMPLATES = [
         Cảm ơn bạn đã đăng ký tài khoản bằng email <strong class="email-strong" style="color: #2b211a;">{{ .Email }}</strong>.
       </p>
       <p style="margin: 0;">
-        Chỉ cần một chạm nữa để kích hoạt tài khoản, mở phòng tụ tập 24 giờ, đăng ảnh check-in và cùng bạn bè bình chọn địa điểm.
+        Chỉ cần một chạm nữa để kích hoạt tài khoản, mở phòng 24 giờ, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
       </p>`,
     cta: {
       label: "Xác nhận tài khoản ngay",
@@ -413,7 +413,7 @@ const EMAIL_TEMPLATES = [
     supabaseLabel: "Invite user",
     recommendedState: "Mặc định bật",
     subject: "Bạn nhận được lời mời tham gia Đi Đâu Đây",
-    preheader: "Chấp nhận lời mời để tạo tài khoản và tham gia phòng tụ tập trên thiennhan.cv.",
+    preheader: "Chấp nhận lời mời để tạo tài khoản và tham gia phòng chia sẻ khoảnh khắc trên thiennhan.cv.",
     badgeLabel: "Lời mời tham gia",
     badgeTone: "green",
     heading: "Bạn được mời tham gia Đi Đâu Đây",
@@ -422,7 +422,7 @@ const EMAIL_TEMPLATES = [
         Bạn đã được mời tạo tài khoản trên <strong class="email-strong" style="color: #2b211a;">Đi Đâu Đây</strong> cho địa chỉ <strong class="email-strong" style="color: #2b211a;">{{ .Email }}</strong>.
       </p>
       <p style="margin: 0;">
-        Bấm nút bên dưới để xác nhận lời mời và bắt đầu chia sẻ địa điểm, ảnh đi chơi cùng nhóm của bạn.
+        Bấm nút bên dưới để xác nhận lời mời và bắt đầu chia sẻ ảnh khoảnh khắc, trò chuyện cùng nhóm của bạn.
       </p>`,
     cta: {
       label: "Chấp nhận lời mời",

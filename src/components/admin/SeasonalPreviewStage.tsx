@@ -160,7 +160,7 @@ export function SeasonalPreviewStage({
 
           {/* Mock Lobby Card strip */}
           <div className="grid grid-cols-2 gap-2.5">
-            {["Cà phê cuối tuần", "Ăn trưa văn phòng"].map((sample) => (
+            {["Khoảnh khắc cuối tuần", "Chuyến đi cùng nhóm"].map((sample) => (
               <div
                 key={sample}
                 className="space-y-1 rounded-xl border p-3"
