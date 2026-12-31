@@ -76,7 +76,7 @@ export function RoomHeroCard({
             {data.isMember && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-paper)] px-3 py-1.5">
                 <Camera className="h-3.5 w-3.5 text-[var(--status-finalized)]" aria-hidden="true" />
-                {displayPhotoCount} ảnh
+                {displayPhotoCount} khoảnh khắc
               </span>
             )}
             {canShareInvite && (

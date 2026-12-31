@@ -127,6 +127,8 @@ export interface GroupSummary {
   group: Group;
   role: GroupRole;
   memberCount: number;
+  pinnedAt?: string | null;
+  isPinned?: boolean;
 }
 
 export interface GroupSwitcherItem {

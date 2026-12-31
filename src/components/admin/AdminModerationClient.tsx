@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Camera,
   Film,
+  Flag,
   Heart,
   Loader2,
   MessageSquare,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { AdminReportsTab } from "@/components/admin/AdminReportsTab";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { mergeUniqueById } from "@/lib/client/pagination";
 import { useAbortableRequest } from "@/lib/client/use-abortable-request";
@@ -23,8 +25,9 @@ import type {
   AdminModerationCommentItem,
   AdminModerationPhotoItem,
   AdminModerationStatusFilter,
+  AdminReportsPageResult,
 } from "@/lib/data/admin";
-import { formatMediaSize } from "@/lib/domain/media";
+import { formatMediaDuration, formatMediaSize, type MediaKind } from "@/lib/domain/media";
 import type { PaginatedResult } from "@/lib/domain/types";
 import type { AdminRole } from "@/lib/security/admin-auth";
 
@@ -43,6 +46,7 @@ function formatVnDateTime(iso: string): string {
 export function AdminModerationClient({
   initialPhotos,
   initialComments,
+  initialReports,
   adminRole,
   initialTab = "photos",
   initialStatus = "active",
@@ -51,14 +55,17 @@ export function AdminModerationClient({
 }: {
   initialPhotos: PaginatedResult<AdminModerationPhotoItem>;
   initialComments: PaginatedResult<AdminModerationCommentItem>;
+  initialReports: AdminReportsPageResult;
   adminRole: AdminRole;
-  initialTab?: "photos" | "comments";
+  initialTab?: "photos" | "comments" | "reports";
   initialStatus?: AdminModerationStatusFilter;
   initialGroupId?: string;
   initialUserId?: string;
 }) {
   const isSuperAdmin = adminRole === "super_admin";
-  const [tab, setTab] = useState<"photos" | "comments">(initialTab);
+  const [tab, setTab] = useState<"photos" | "comments" | "reports">(initialTab);
+  const [openReportsCount, setOpenReportsCount] = useState<number>(initialReports.openCount);
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<"all" | MediaKind>("all");
   const [statusFilter, setStatusFilter] = useState<AdminModerationStatusFilter>(initialStatus);
   const [groupIdFilter, setGroupIdFilter] = useState(initialGroupId);
   const [userIdFilter, setUserIdFilter] = useState(initialUserId);
@@ -98,7 +105,12 @@ export function AdminModerationClient({
     q: string,
     cursor?: string | null,
     append = false,
-    overrides?: { groupId?: string; userId?: string; status?: AdminModerationStatusFilter },
+    overrides?: {
+      groupId?: string;
+      userId?: string;
+      status?: AdminModerationStatusFilter;
+      mediaType?: "all" | MediaKind;
+    },
   ) {
     const reqState = photosReq.begin();
     setLoadingPhotos(true);
@@ -109,7 +121,9 @@ export function AdminModerationClient({
       const gid = overrides?.groupId !== undefined ? overrides.groupId : groupIdFilter;
       const uid = overrides?.userId !== undefined ? overrides.userId : userIdFilter;
       const st = overrides?.status !== undefined ? overrides.status : statusFilter;
+      const mt = overrides?.mediaType !== undefined ? overrides.mediaType : mediaTypeFilter;
       sp.set("status", st);
+      if (mt !== "all") sp.set("mediaType", mt);
       if (gid) sp.set("groupId", gid);
       if (uid) sp.set("userId", uid);
       if (cursor) sp.set("cursor", cursor);
@@ -384,7 +398,7 @@ export function AdminModerationClient({
               viễn và dọn R2.
             </p>
           </div>
-          <div className="flex gap-1.5 rounded-xl bg-[var(--bg-paper)] p-1">
+          <div className="flex flex-wrap gap-1.5 rounded-xl bg-[var(--bg-paper)] p-1">
             <button
               type="button"
               onClick={() => setTab("photos")}
@@ -395,7 +409,7 @@ export function AdminModerationClient({
               }`}
             >
               <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Ảnh ({photos.length})</span>
+              <span>Ảnh / Video ({photos.length})</span>
             </button>
             <button
               type="button"
@@ -409,33 +423,89 @@ export function AdminModerationClient({
               <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Bình luận ({comments.length})</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab("reports")}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold ${
+                tab === "reports"
+                  ? "bg-amber-600 text-white"
+                  : "text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+              }`}
+            >
+              <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Báo cáo</span>
+              {openReportsCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    tab === "reports"
+                      ? "bg-white/25 text-white"
+                      : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                  }`}
+                >
+                  {openReportsCount}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-          {(
-            [
-              ["active", "Đang hiển thị"],
-              ["deleted", "Thùng rác (Đã xóa)"],
-              ["all", "Tất cả"],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              aria-pressed={statusFilter === val}
-              onClick={() => void handleStatusChange(val)}
-              className={`min-h-9 rounded-full px-3 transition-colors ${
-                statusFilter === val
-                  ? val === "deleted"
-                    ? "bg-[var(--status-danger-solid)] text-white"
-                    : "bg-[var(--accent-brick-solid)] text-white"
-                  : "border border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        {tab !== "reports" && (
+          <>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["active", "Đang hiển thị"],
+                ["deleted", "Thùng rác (Đã xóa)"],
+                ["all", "Tất cả"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={statusFilter === val}
+                onClick={() => void handleStatusChange(val)}
+                className={`min-h-9 rounded-full px-3 transition-colors ${
+                  statusFilter === val
+                    ? val === "deleted"
+                      ? "bg-[var(--status-danger-solid)] text-white"
+                      : "bg-[var(--accent-brick-solid)] text-white"
+                    : "border border-[var(--border-paper)] bg-[var(--bg-paper)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "photos" && (
+            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[var(--bg-paper)] p-1">
+              {(
+                [
+                  ["all", "Tất cả"],
+                  ["image", "Chỉ ảnh"],
+                  ["video", "Chỉ video"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={mediaTypeFilter === val}
+                  onClick={() => {
+                    setMediaTypeFilter(val);
+                    void fetchPhotos(photoQuery, null, false, { mediaType: val });
+                  }}
+                  className={`min-h-8 rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                    mediaTypeFilter === val
+                      ? "bg-[var(--ink-primary)] text-[var(--bg-paper)]"
+                      : "text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <form
@@ -492,6 +562,8 @@ export function AdminModerationClient({
             </button>
           </div>
         )}
+          </>
+        )}
       </div>
 
       {error && (
@@ -519,7 +591,15 @@ export function AdminModerationClient({
         </div>
       )}
 
-      {tab === "photos" ? (
+      {tab === "reports" ? (
+        <AdminReportsTab
+          initialReports={initialReports}
+          formatVnDateTime={formatVnDateTime}
+          onNotice={(msg) => setNotice(msg)}
+          onError={(msg) => setError(msg)}
+          onOpenCountChange={(count) => setOpenReportsCount(count)}
+        />
+      ) : tab === "photos" ? (
         <div className="space-y-4">
           {selectedPhotoIds.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--accent-brick)]/30 bg-[var(--accent-brick-soft)] px-4 py-3 text-sm">
@@ -650,6 +730,11 @@ export function AdminModerationClient({
                         }
                         className="absolute left-2.5 top-2.5 h-5 w-5 accent-[var(--accent-brick)]"
                       />
+                      {p.mediaType === "video" && (
+                        <span className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                          {formatMediaDuration(p.durationSeconds) || "Video"}
+                        </span>
+                      )}
                       <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
                         {p.isDeleted && (
                           <span className="rounded-full bg-[var(--status-danger-solid)] px-2 py-0.5 text-[10px] font-semibold text-white">

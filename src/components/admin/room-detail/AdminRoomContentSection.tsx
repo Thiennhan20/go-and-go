@@ -3,6 +3,7 @@
 import { Camera, Film, MessageSquare, Play, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import type { AdminRoomDetailDto } from "@/lib/data/admin";
+import { formatMediaDuration } from "@/lib/domain/media";
 import type { PendingRoomConfirmAction } from "./AdminRoomMembersSection";
 
 interface AdminRoomContentSectionProps {
@@ -86,6 +87,11 @@ export function AdminRoomContentSection({
                         </span>
                       )}
                     </>
+                  )}
+                  {p.mediaType === "video" && (
+                    <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                      {formatMediaDuration(p.durationSeconds) || "Video"}
+                    </span>
                   )}
                   {p.isDeleted && (
                     <span className="absolute bottom-1.5 left-1.5 rounded-full bg-[var(--status-danger-solid)] px-2 py-0.5 text-[10px] font-semibold text-white">

@@ -19,8 +19,10 @@ export class UploadAbortedError extends Error {
   }
 }
 
-// Nếu R2 chưa bật CORS PUT từ trình duyệt, đánh dấu để các ảnh kế tiếp đi thẳng fallback multipart
-let directR2UnavailableForSession = false;
+// Nếu R2 chưa bật CORS PUT từ trình duyệt, tạm chuyển ảnh kế tiếp sang fallback multipart trong 60s.
+// Không khóa cả phiên để tránh tụt sang Worker khi người dùng chỉ rớt Wi-Fi thoáng qua.
+const DIRECT_R2_COOLDOWN_MS = 60_000;
+let directR2DisabledUntil = 0;
 
 export interface PendingCommitState {
   ticket: DirectPhotoUploadTicket;
@@ -435,16 +437,22 @@ export async function uploadPreparedPhoto(
     }
   }
 
-  const canUseDirectPut = !directR2UnavailableForSession && Boolean(resolvedMime);
+  const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+  const canUseDirectPut = Date.now() >= directR2DisabledUntil && Boolean(resolvedMime);
 
   if (canUseDirectPut) {
     try {
-      return await tryDirectR2Upload(params);
+      const result = await tryDirectR2Upload(params);
+      directR2DisabledUntil = 0;
+      return result;
     } catch (err) {
       if (!(err instanceof DirectUploadUnavailableError)) {
         throw err;
       }
-      directR2UnavailableForSession = true;
+      if (!isOnline) {
+        throw new Error("Mất kết nối mạng khi tải ảnh lên. Vui lòng kiểm tra Wi-Fi/4G và thử lại.");
+      }
+      directR2DisabledUntil = Date.now() + DIRECT_R2_COOLDOWN_MS;
     }
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, MessageCircle, Send, Trash2 } from "lucide-react";
+import { Flag, Loader2, MessageCircle, Send, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useMinuteClock } from "@/lib/client/use-minute-clock";
@@ -19,6 +19,8 @@ interface RoomCommentsSectionProps {
   onCommentTextChange: (value: string) => void;
   onSubmitComment: (e: React.FormEvent) => void;
   onDeleteComment: (commentId: string) => void;
+  currentUserId?: string | null;
+  onReportComment?: (comment: RoomComment) => void;
   onLoadOlder?: () => void;
 }
 
@@ -34,6 +36,8 @@ export function RoomCommentsSection({
   onCommentTextChange,
   onSubmitComment,
   onDeleteComment,
+  currentUserId = null,
+  onReportComment,
   onLoadOlder,
 }: RoomCommentsSectionProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -125,46 +129,58 @@ export function RoomCommentsSection({
                     </div>
                   </div>
 
-                  {c.canDelete && (
-                    isConfirming ? (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={isDeleting}
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            onDeleteComment(c.id);
-                          }}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[var(--status-danger-solid)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
-                        >
-                          {isDeleting && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                          <span>Xóa</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isDeleting}
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="inline-flex min-h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
-                        >
-                          Hủy
-                        </button>
-                      </div>
-                    ) : (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {onReportComment && c.userId !== currentUserId && (
                       <button
                         type="button"
-                        disabled={isDeleting}
-                        onClick={() => setConfirmDeleteId(c.id)}
-                        aria-label={`Xóa bình luận của ${c.authorName}`}
-                        className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)] disabled:opacity-50"
+                        onClick={() => onReportComment(c)}
+                        aria-label={`Báo cáo bình luận của ${c.authorName}`}
+                        className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-amber-600"
                       >
-                        {isDeleting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        )}
+                        <Flag className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
-                    )
-                  )}
+                    )}
+                    {c.canDelete && (
+                      isConfirming ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onDeleteComment(c.id);
+                            }}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[var(--status-danger-solid)] px-2.5 text-xs font-semibold text-white hover:bg-[var(--status-danger-solid-hover)] disabled:opacity-60"
+                          >
+                            {isDeleting && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                            <span>Xóa</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="inline-flex min-h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteId(c.id)}
+                          aria-label={`Xóa bình luận của ${c.authorName}`}
+                          className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--status-danger)] disabled:opacity-50"
+                        >
+                          {isDeleting ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      )
+                    )}
+                  </div>
                 </li>
               );
             })}

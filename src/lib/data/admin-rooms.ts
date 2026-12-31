@@ -553,14 +553,27 @@ export async function getAdminRoomDetail(
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
       .limit(10),
-    adminClient
-      .from("lunch_photos")
-      .select(
-        "id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
-      )
-      .eq("group_id", groupId)
-      .order("created_at", { ascending: false })
-      .limit(40),
+    (async () => {
+      const first = await adminClient
+        .from("lunch_photos")
+        .select(
+          "id, uploaded_by, caption, location_label, mime_type, duration_seconds, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
+        )
+        .eq("group_id", groupId)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (first.error && (first.error.code === "42703" || /duration_seconds/i.test(first.error.message || ""))) {
+        return adminClient
+          .from("lunch_photos")
+          .select(
+            "id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
+          )
+          .eq("group_id", groupId)
+          .order("created_at", { ascending: false })
+          .limit(40);
+      }
+      return first;
+    })(),
     adminClient
       .from("room_comments")
       .select("id, user_id, content, deleted_at, deleted_by, created_at")
@@ -608,12 +621,13 @@ export async function getAdminRoomDetail(
     revoked_at: string | null;
     created_at: string;
   }>;
-  const photoRows = (photosRes.data ?? []) as Array<{
+  const photoRows = (photosRes.data ?? []) as unknown as Array<{
     id: string;
     uploaded_by: string;
     caption: string | null;
     location_label: string | null;
     mime_type: string;
+    duration_seconds?: number | null;
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
@@ -762,7 +776,10 @@ export async function getAdminRoomDetail(
         locationLabel: p.location_label,
         mimeType: p.mime_type,
         mediaType,
-        durationSeconds: null,
+        durationSeconds:
+          typeof p.duration_seconds === "number" && Number.isFinite(p.duration_seconds)
+            ? Math.max(0, Math.round(p.duration_seconds))
+            : null,
         sizeBytes: p.size_bytes,
         likeCount: Array.isArray(p.photo_likes)
           ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)

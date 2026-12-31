@@ -1,14 +1,19 @@
 "use client";
 
-import { ArrowRight, Camera, Heart } from "lucide-react";
+import { ArrowRight, Camera, Heart, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
+import { useMainProfile } from "@/components/shell/MainProfileContext";
 
 const PhotoLightbox = dynamic(
   () => import("@/components/photos/PhotoLightbox").then((m) => m.PhotoLightbox),
+  { ssr: false },
+);
+const ReportContentModal = dynamic(
+  () => import("@/components/room-hub/ReportContentModal").then((m) => m.ReportContentModal),
   { ssr: false },
 );
 import { FeedGridSkeleton } from "@/components/shell/Skeletons";
@@ -32,7 +37,14 @@ export function FeedClient({
   initialError = null,
 }: FeedClientProps) {
   const router = useRouter();
+  const { profile } = useMainProfile();
   const [items, setItems] = useState<PublicPhotoFeedItem[]>(initialItems);
+  const [reportTarget, setReportTarget] = useState<{
+    groupId: string;
+    targetId: string;
+    targetLabel: string;
+  } | null>(null);
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -207,9 +219,12 @@ export function FeedClient({
         initialError ? null : (
         <div className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
           <Camera className="mx-auto h-8 w-8 text-[var(--ink-muted)]" aria-hidden="true" />
-          <h2 className="text-base font-bold">Chưa có ảnh nào từ các phòng công khai bạn tham gia</h2>
+          <h2 className="text-base font-bold">
+            Chưa có khoảnh khắc nào từ các phòng công khai bạn tham gia
+          </h2>
           <p className="text-sm text-[var(--ink-secondary)]">
-            Trang này chỉ tổng hợp ảnh từ phòng công khai. Ảnh trong phòng riêng tư luôn được giữ riêng bên trong từng phòng.
+            Trang này chỉ tổng hợp ảnh &amp; video từ phòng công khai. Nội dung trong phòng riêng
+            tư luôn được giữ riêng bên trong từng phòng.
           </p>
           <Link
             href="/"
@@ -346,16 +361,56 @@ export function FeedClient({
         </div>
       )}
 
+      {reportNotice && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-xl border border-[var(--status-finalized)]/35 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm text-[var(--status-finalized)] shadow-lg md:bottom-6"
+        >
+          <span>{reportNotice}</span>
+          <button
+            type="button"
+            onClick={() => setReportNotice(null)}
+            aria-label="Đóng thông báo báo cáo"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {activePhotoId !== null && (
         <PhotoLightbox
           photos={allPhotos}
           activeIndex={null}
           activePhotoId={activePhotoId}
+          currentUserId={profile?.id ?? null}
           onClose={() => setActivePhotoId(null)}
           onChangeIndex={() => {}}
           onChangePhotoId={setActivePhotoId}
           onDelete={handleDeletePhoto}
           onToggleLike={handleToggleLike}
+          onReport={
+            profile
+              ? (photo) =>
+                  setReportTarget({
+                    groupId: photo.groupId,
+                    targetId: photo.id,
+                    targetLabel: `${photo.mediaType === "video" ? "Video" : "Ảnh"} của ${photo.uploadedByName}`,
+                  })
+              : undefined
+          }
+        />
+      )}
+
+      {reportTarget && (
+        <ReportContentModal
+          open={Boolean(reportTarget)}
+          groupId={reportTarget.groupId}
+          targetType="photo"
+          targetId={reportTarget.targetId}
+          targetLabel={reportTarget.targetLabel}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={(msg) => setReportNotice(msg)}
         />
       )}
     </>

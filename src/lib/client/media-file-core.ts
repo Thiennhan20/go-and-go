@@ -39,14 +39,14 @@ const VIDEO_EXT_TO_MIME: Record<string, SupportedVideoMime> = {
 };
 
 export const IMAGE_ONLY_ACCEPT =
-  "image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,image/heic,image/heif,image/tiff,.jpg,.jpeg,.jfif,.png,.webp,.avif,.bmp,.gif,.heic,.heif,.tif,.tiff";
+  "image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,image/heic,image/heif,.jpg,.jpeg,.jfif,.png,.webp,.avif,.bmp,.gif,.heic,.heif";
 
 export const ROOM_MEDIA_ACCEPT = [
   IMAGE_ONLY_ACCEPT,
   "video/mp4,video/quicktime,video/webm,video/x-m4v,video/3gpp,video/ogg,video/x-matroska,.mp4,.m4v,.mov,.webm,.3gp,.3g2,.ogv,.ogg,.mkv",
 ].join(",");
 
-const IMAGE_EXTENSION_RE = /\.(jpe?g|jfif|png|webp|avif|bmp|gif|heic|heif|tiff?)$/i;
+const IMAGE_EXTENSION_RE = /\.(jpe?g|jfif|png|webp|avif|bmp|gif|heic|heif)$/i;
 const VIDEO_EXTENSION_RE = /\.(mp4|m4v|mov|webm|3gp|3g2|ogv|ogg|mkv)$/i;
 const HEIC_FILE_RE = /\.(heic|heif)$/i;
 const GIF_FILE_RE = /\.gif$/i;
@@ -83,7 +83,11 @@ export function isWebpFile(file: MinimalFileLike): boolean {
  */
 export function isLikelyImageFile(file: MinimalFileLike): boolean {
   const mime = (file.type || "").toLowerCase();
-  if (mime === "image/svg+xml" || /\.svgz?$/i.test(file.name || "")) {
+  if (
+    mime === "image/svg+xml" ||
+    mime === "image/tiff" ||
+    /\.(svgz?|tiff?)$/i.test(file.name || "")
+  ) {
     return false;
   }
   if (mime.startsWith("image/")) return true;

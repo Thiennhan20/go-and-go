@@ -1,5 +1,6 @@
 import { AppError } from "@/lib/data/repository";
 import { AVATAR_URL_TTL, POST_PHOTO_URL_TTL } from "@/lib/data/supabase/mappers";
+import { isVideoMime } from "@/lib/domain/media";
 import {
   buildKeysetCursorFilter,
   clampPageLimit,
@@ -445,7 +446,7 @@ export async function getAdminUserDetail(
       .limit(20),
     adminClient
       .from("lunch_photos")
-      .select("id, group_id, caption, storage_path, thumbnail_storage_path, created_at")
+      .select("id, group_id, caption, mime_type, storage_path, thumbnail_storage_path, created_at")
       .eq("uploaded_by", userId)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
@@ -514,17 +515,20 @@ export async function getAdminUserDetail(
     id: string;
     group_id: string;
     caption: string | null;
+    mime_type?: string | null;
     storage_path: string;
     thumbnail_storage_path: string | null;
     created_at: string;
   }>;
 
   const photoUrls = await Promise.all(
-    photoRows.map((ph) =>
-      createPresignedR2Url(ph.thumbnail_storage_path || ph.storage_path, POST_PHOTO_URL_TTL).catch(
-        () => "",
-      ),
-    ),
+    photoRows.map((ph) => {
+      const targetKey = isVideoMime(ph.mime_type)
+        ? ph.thumbnail_storage_path || ""
+        : ph.thumbnail_storage_path || ph.storage_path;
+      if (!targetKey) return Promise.resolve("");
+      return createPresignedR2Url(targetKey, POST_PHOTO_URL_TTL).catch(() => "");
+    }),
   );
 
   const authUser = authUserRes.data?.user ?? null;

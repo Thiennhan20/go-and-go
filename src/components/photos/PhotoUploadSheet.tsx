@@ -34,6 +34,7 @@ import {
 } from "@/lib/client/photo-uploader";
 import { type PreparedMediaPayload, prepareVideoInBrowser } from "@/lib/client/video-prepare";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
+import { formatMediaSize } from "@/lib/domain/media";
 import type { LunchPhoto } from "@/lib/domain/types";
 
 interface PhotoUploadSheetProps {
@@ -444,19 +445,36 @@ export function PhotoUploadSheet({
                   className="relative overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-subtle)]"
                 >
                   {item.kind === "video" ? (
-                    <div className="relative h-24 w-full bg-black">
-                      <video
-                        src={item.previewUrl}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="h-24 w-full object-cover"
-                      />
-                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        <Film className="h-3 w-3" aria-hidden="true" />
-                        <span>Video</span>
-                      </span>
-                    </div>
+                    item.previewFailed ? (
+                      <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-zinc-900 px-2 text-center text-white">
+                        <Film className="h-5 w-5 opacity-85" aria-hidden="true" />
+                        <span className="text-[10px] font-bold uppercase tracking-wide">Video</span>
+                        <span className="text-[9px] text-white/75 tabular-nums">
+                          {formatMediaSize(item.file.size)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="relative h-24 w-full bg-black">
+                        <video
+                          src={item.previewUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          onError={() =>
+                            setItems((prev) =>
+                              prev.map((it) =>
+                                it.id === item.id ? { ...it, previewFailed: true } : it,
+                              ),
+                            )
+                          }
+                          className="h-24 w-full object-cover"
+                        />
+                        <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          <Film className="h-3 w-3" aria-hidden="true" />
+                          <span>Video</span>
+                        </span>
+                      </div>
+                    )
                   ) : item.previewFailed ? (
                     <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-[var(--bg-subtle)] px-2 text-center text-[var(--ink-secondary)]">
                       <ImagePlus className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />

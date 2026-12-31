@@ -4,6 +4,7 @@ import {
   clampPageLimit,
   decodeTimeIdCursor,
   encodeTimeIdCursor,
+  sanitizeSearchToken,
 } from "../../domain/pagination";
 import { buildDefaultRoomName } from "../../domain/room-defaults";
 import { isRoomExpired } from "../../domain/room-expiry";
@@ -41,7 +42,7 @@ import { broadcastRoomSyncEvent } from "../../supabase/realtime-broadcast";
 import {
   AppError,
   type CreateGroupInput,
-  type CursorPageOptions,
+  type ListMyGroupsOptions,
   type UpdateGroupInput,
 } from "../repository";
 import { type SupabaseRepoContext } from "./context";
@@ -248,32 +249,13 @@ export async function listMyGroupSwitcher(
 
 export async function listMyGroupsPage(
   ctx: SupabaseRepoContext,
-  options: CursorPageOptions = {},
+  options: ListMyGroupsOptions = {},
 ): Promise<PaginatedResult<GroupSummary>> {
   const { supabase, user } = await ctx.requireUser();
   const limit = clampPageLimit(options.limit, 12, 30);
-  const cursor = decodeTimeIdCursor(options.cursor);
-
-  let query = supabase
-    .from("group_members")
-    .select(
-      `id, joined_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
-    )
-    .eq("user_id", user.id)
-    .is("groups.deleted_at", null);
-
-  if (cursor) {
-    query = query.or(
-      `joined_at.lt."${cursor.ts}",and(joined_at.eq."${cursor.ts}",id.lt."${cursor.id}")`,
-    );
-  }
-
-  const { data: memberships, error } = await query
-    .order("joined_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
-
-  if (error) throw mapRpcError(error);
+  const qToken = options.q ? sanitizeSearchToken(options.q) : "";
+  const pinnedOnly = Boolean(options.pinnedOnly);
+  const rawCursor = options.cursor?.trim() || null;
 
   type RoomWithSummary = DbGroupRow & {
     member_totals: { count: number }[];
@@ -281,29 +263,232 @@ export async function listMyGroupsPage(
   type MembershipPageRow = {
     id: string;
     joined_at: string;
+    pinned_at?: string | null;
     role: string;
     groups: unknown;
   };
 
-  const rows = (memberships ?? []) as MembershipPageRow[];
+  const mapRowToSummary = (membership: MembershipPageRow): GroupSummary | null => {
+    const room = membership.groups as RoomWithSummary | null;
+    if (!room) return null;
+    const pinnedAt = membership.pinned_at ?? null;
+    return {
+      group: mapGroup(room),
+      role: membership.role as GroupRole,
+      memberCount: room.member_totals[0]?.count ?? 1,
+      pinnedAt,
+      isPinned: Boolean(pinnedAt),
+    };
+  };
+
+  const isPinnedMissingError = (err: { code?: string; message?: string } | null | undefined) =>
+    Boolean(err && (err.code === "42703" || /pinned_at/i.test(err.message || "")));
+
+  const runLegacyQuery = async (legacyCursorToken: string | null): Promise<PaginatedResult<GroupSummary>> => {
+    if (pinnedOnly) {
+      return { items: [], nextCursor: null, hasMore: false };
+    }
+    const cursor = decodeTimeIdCursor(legacyCursorToken);
+    let query = supabase
+      .from("group_members")
+      .select(
+        `id, joined_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
+      )
+      .eq("user_id", user.id)
+      .is("groups.deleted_at", null);
+
+    if (qToken) {
+      query = query.ilike("groups.name", `%${qToken}%`);
+    }
+    if (cursor) {
+      query = query.or(
+        `joined_at.lt."${cursor.ts}",and(joined_at.eq."${cursor.ts}",id.lt."${cursor.id}")`,
+      );
+    }
+
+    const { data: memberships, error } = await query
+      .order("joined_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1);
+
+    if (error) throw mapRpcError(error);
+
+    const rows = (memberships ?? []) as MembershipPageRow[];
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && lastRow ? encodeTimeIdCursor(lastRow.joined_at, lastRow.id) : null;
+
+    const items = pageRows.map(mapRowToSummary).filter((x): x is GroupSummary => x !== null);
+    return { items, nextCursor, hasMore };
+  };
+
+  const phase: "pinned" | "unpinned" =
+    rawCursor && rawCursor.startsWith("u:") ? "unpinned" : "pinned";
+  const phaseCursorStr = rawCursor
+    ? rawCursor.startsWith("p:") || rawCursor.startsWith("u:")
+      ? rawCursor.slice(2)
+      : rawCursor
+    : null;
+  const phaseCursor = decodeTimeIdCursor(phaseCursorStr);
+
+  if (phase === "pinned") {
+    let pinnedQuery = supabase
+      .from("group_members")
+      .select(
+        `id, joined_at, pinned_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
+      )
+      .eq("user_id", user.id)
+      .is("groups.deleted_at", null)
+      .not("pinned_at", "is", null);
+
+    if (qToken) {
+      pinnedQuery = pinnedQuery.ilike("groups.name", `%${qToken}%`);
+    }
+    if (phaseCursor) {
+      pinnedQuery = pinnedQuery.or(
+        `pinned_at.lt."${phaseCursor.ts}",and(pinned_at.eq."${phaseCursor.ts}",id.lt."${phaseCursor.id}")`,
+      );
+    }
+
+    const { data: pinnedData, error: pinnedErr } = await pinnedQuery
+      .order("pinned_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1);
+
+    if (pinnedErr) {
+      if (isPinnedMissingError(pinnedErr)) {
+        return runLegacyQuery(phaseCursorStr);
+      }
+      throw mapRpcError(pinnedErr);
+    }
+
+    const pinnedRows = (pinnedData ?? []) as MembershipPageRow[];
+    if (pinnedRows.length > limit || pinnedOnly) {
+      const hasMore = pinnedRows.length > limit;
+      const pageRows = hasMore ? pinnedRows.slice(0, limit) : pinnedRows;
+      const lastRow = pageRows[pageRows.length - 1];
+      const nextCursor =
+        hasMore && lastRow && lastRow.pinned_at
+          ? `p:${encodeTimeIdCursor(lastRow.pinned_at, lastRow.id)}`
+          : null;
+      return {
+        items: pageRows.map(mapRowToSummary).filter((x): x is GroupSummary => x !== null),
+        nextCursor,
+        hasMore,
+      };
+    }
+
+    const remaining = limit - pinnedRows.length;
+    let unpinnedQuery = supabase
+      .from("group_members")
+      .select(
+        `id, joined_at, pinned_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
+      )
+      .eq("user_id", user.id)
+      .is("groups.deleted_at", null)
+      .is("pinned_at", null);
+
+    if (qToken) {
+      unpinnedQuery = unpinnedQuery.ilike("groups.name", `%${qToken}%`);
+    }
+
+    const { data: unpinnedData, error: unpinnedErr } = await unpinnedQuery
+      .order("joined_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(remaining + 1);
+
+    if (unpinnedErr) throw mapRpcError(unpinnedErr);
+
+    const unpinnedRows = (unpinnedData ?? []) as MembershipPageRow[];
+    const hasMoreUnpinned = unpinnedRows.length > remaining;
+    const takeUnpinned = hasMoreUnpinned ? unpinnedRows.slice(0, remaining) : unpinnedRows;
+    const lastUnpinned = takeUnpinned[takeUnpinned.length - 1];
+    const nextCursor =
+      hasMoreUnpinned && lastUnpinned
+        ? `u:${encodeTimeIdCursor(lastUnpinned.joined_at, lastUnpinned.id)}`
+        : null;
+
+    return {
+      items: [...pinnedRows, ...takeUnpinned]
+        .map(mapRowToSummary)
+        .filter((x): x is GroupSummary => x !== null),
+      nextCursor,
+      hasMore: hasMoreUnpinned,
+    };
+  }
+
+  let unpinnedQuery = supabase
+    .from("group_members")
+    .select(
+      `id, joined_at, pinned_at, role, groups!inner(${GROUP_SELECT_COLUMNS}, member_totals:group_members(count))`,
+    )
+    .eq("user_id", user.id)
+    .is("groups.deleted_at", null)
+    .is("pinned_at", null);
+
+  if (qToken) {
+    unpinnedQuery = unpinnedQuery.ilike("groups.name", `%${qToken}%`);
+  }
+  if (phaseCursor) {
+    unpinnedQuery = unpinnedQuery.or(
+      `joined_at.lt."${phaseCursor.ts}",and(joined_at.eq."${phaseCursor.ts}",id.lt."${phaseCursor.id}")`,
+    );
+  }
+
+  const { data: unpinnedData, error: unpinnedErr } = await unpinnedQuery
+    .order("joined_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit + 1);
+
+  if (unpinnedErr) {
+    if (isPinnedMissingError(unpinnedErr)) {
+      return runLegacyQuery(phaseCursorStr);
+    }
+    throw mapRpcError(unpinnedErr);
+  }
+
+  const rows = (unpinnedData ?? []) as MembershipPageRow[];
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const lastRow = pageRows[pageRows.length - 1];
   const nextCursor =
-    hasMore && lastRow ? encodeTimeIdCursor(lastRow.joined_at, lastRow.id) : null;
+    hasMore && lastRow ? `u:${encodeTimeIdCursor(lastRow.joined_at, lastRow.id)}` : null;
 
-  const items: GroupSummary[] = [];
-  for (const membership of pageRows) {
-    const room = membership.groups as RoomWithSummary | null;
-    if (!room) continue;
-    items.push({
-      group: mapGroup(room),
-      role: membership.role as GroupRole,
-      memberCount: room.member_totals[0]?.count ?? 1,
-    });
+  return {
+    items: pageRows.map(mapRowToSummary).filter((x): x is GroupSummary => x !== null),
+    nextCursor,
+    hasMore,
+  };
+}
+
+export async function togglePinGroup(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  pinned: boolean,
+): Promise<{ groupId: string; pinnedAt: string | null }> {
+  const { userId } = await ctx.requireMemberRole(groupId);
+  const pinnedAt = pinned ? new Date().toISOString() : null;
+  const admin = ctx.getAdminClient();
+  const { error } = await admin
+    .from("group_members")
+    .update({ pinned_at: pinnedAt })
+    .eq("group_id", groupId)
+    .eq("user_id", userId);
+
+  if (error) {
+    if (error.code === "42703" || /pinned_at/i.test(error.message || "")) {
+      throw new AppError(
+        "MIGRATION_0024_REQUIRED",
+        "Tính năng ghim phòng cần chạy migration 0024 trên Supabase.",
+        409,
+      );
+    }
+    throw mapRpcError(error);
   }
 
-  return { items, nextCursor, hasMore };
+  return { groupId, pinnedAt };
 }
 
 export async function createGroup(

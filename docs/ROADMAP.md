@@ -1,7 +1,7 @@
 # Lộ trình kỹ thuật & phát triển tính năng — Đi Đâu Đây (`thiennhan.cv`)
 
-> Tài liệu đối chiếu theo mã nguồn thực tế (`supabase/migrations/0001` → `0022`).
-> Cập nhật ngày: **28/12/2026**.
+> Tài liệu đối chiếu theo mã nguồn thực tế (`supabase/migrations/0001` → `0024`).
+> Cập nhật ngày: **31/12/2026**.
 
 ---
 
@@ -46,6 +46,14 @@
   - Transactional outbox cho `rpc_hard_delete_admin_rooms` & `rpc_hard_delete_admin_photos`; trạng thái `'exhausted'` & `rpc_claim_r2_cleanup_jobs` (`FOR UPDATE SKIP LOCKED`) tránh kẹt hàng đợi R2.
   - Sửa `useGroupRealtime` giữ `onRoomSyncEvent`, `mergeLatestPhotosPage`/`mergeLatestCommentsPage` xóa sạch item khi `hasMore=false`, trả `totalCount` chính xác từ server, tính lại `canDelete` trên trang cũ sau chuyển chủ.
   - `fetchViewerJoinedPublicGroups` ném lỗi thay vì cache Feed rỗng; `/api/health` kiểm tra `HEAD` bucket R2 thật (timeout `2.5s`, cache `60s`); sửa `keepCoords` ở `CreateRoomModal`, ưu tiên tọa độ ở `buildGoogleMapsPlaceUrl` và các cải thiện UX nhỏ (nút *"Xem thêm ảnh"*, xếp chồng toast, thông báo Feed rõ hơn).
+- **Đa định dạng ảnh, video & nâng cấp trải nghiệm (`0023` → `0024`):**
+  - Vị trí tùy chọn + nâng độ chính xác GPS miễn phí (`geolocation-core.ts`), ẩn toàn bộ hiển thị location khỏi UI người dùng để giữ bố cục gọn gàng.
+  - Splashscreen thống nhất mượt 1 lần duy nhất (`/login` giữ `○ Static`), dọn loading skeleton thừa trên User & Admin.
+  - Live WebRTC Camera (`LiveCameraCapture`) xoay cam trước/sau (chuyên chụp ảnh).
+  - Hỗ trợ đa định dạng ảnh (`JPG/PNG/WebP/AVIF/BMP`, GIF/WebP động giữ chuyển động, HEIC/HEIF qua `heic-to/csp` lazy-load) & video (`MP4/MOV/WebM/M4V/3GP/OGG/MKV` tối đa 100 MB qua Direct R2 Presigned PUT + streaming `?download=1`).
+  - Tìm kiếm & ghim phòng yêu thích trong `/my-rooms` (`group_members.pinned_at`).
+  - Album trong phòng nhóm theo ngày Việt Nam (`Hôm nay`, `Hôm qua`, `Thứ ..., dd/mm`).
+  - Báo cáo nội dung vi phạm (`content_reports`) gửi thẳng sang tab **Báo cáo** trong `/admin/moderation`, kèm lọc `Chỉ ảnh` / `Chỉ video` và hiển thị thời lượng video.
 
 ---
 

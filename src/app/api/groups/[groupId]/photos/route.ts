@@ -1,8 +1,12 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
-import { ImageValidationError } from "@/lib/domain/image-sanitizer";
-import { isVideoMime, MAX_VIDEO_DURATION_SECONDS } from "@/lib/domain/media";
+import { ImageValidationError, MAX_THUMB_BYTES } from "@/lib/domain/image-sanitizer";
+import {
+  isVideoMime,
+  MAX_POST_IMAGE_BYTES,
+  MAX_VIDEO_DURATION_SECONDS,
+} from "@/lib/domain/media";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
@@ -94,6 +98,28 @@ export async function POST(
           error: {
             code: "VIDEO_REQUIRES_DIRECT_UPLOAD",
             message: "Video cần được tải trực tiếp lên Cloudflare R2. Vui lòng thử lại.",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    if (file.size <= 0 || file.size > MAX_POST_IMAGE_BYTES) {
+      return noStoreJson(
+        {
+          error: {
+            code: "INVALID_IMAGE",
+            message: "Tệp ảnh trống hoặc vượt quá giới hạn 15 MB.",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    if (thumbFile instanceof File && thumbFile.size > MAX_THUMB_BYTES) {
+      return noStoreJson(
+        {
+          error: {
+            code: "INVALID_IMAGE",
+            message: "Ảnh thu nhỏ vượt quá giới hạn 1 MB.",
           },
         },
         { status: 400 },

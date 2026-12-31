@@ -29,11 +29,15 @@ export async function GET(req: Request) {
     const status: AdminModerationStatusFilter =
       statusParam === "deleted" || statusParam === "all" ? statusParam : "active";
 
+    const mediaParam = searchParams.get("mediaType");
+    const mediaType = mediaParam === "image" || mediaParam === "video" ? mediaParam : "all";
+
     const page = await listAdminPhotos(admin.adminClient, {
       q: searchParams.get("q"),
       groupId: searchParams.get("groupId"),
       userId: searchParams.get("userId"),
       status,
+      mediaType,
       cursor: searchParams.get("cursor"),
       limit: clampPageLimit(searchParams.get("limit"), 24, 48),
     });

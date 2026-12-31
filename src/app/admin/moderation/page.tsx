@@ -3,6 +3,7 @@ import { AdminModerationClient } from "@/components/admin/AdminModerationClient"
 import {
   type AdminModerationStatusFilter,
   listAdminComments,
+  listAdminContentReports,
   listAdminPhotos,
 } from "@/lib/data/admin";
 import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
@@ -19,7 +20,12 @@ export default async function AdminModerationPage({
     notFound();
   }
   const sp = await searchParams;
-  const initialTab = sp.tab === "comments" ? "comments" : "photos";
+  const initialTab =
+    sp.tab === "comments"
+      ? "comments"
+      : sp.tab === "reports"
+        ? "reports"
+        : "photos";
   const initialStatus: AdminModerationStatusFilter =
     sp.status === "deleted" || sp.status === "all" ? sp.status : "active";
   const initialGroupId = typeof sp.groupId === "string" ? sp.groupId.trim() : "";
@@ -30,14 +36,16 @@ export default async function AdminModerationPage({
     userId: initialUserId || null,
     status: initialStatus,
   };
-  const [photos, comments] = await Promise.all([
+  const [photos, comments, reports] = await Promise.all([
     listAdminPhotos(admin.adminClient, { ...filterOpts, limit: 24 }),
     listAdminComments(admin.adminClient, { ...filterOpts, limit: 30 }),
+    listAdminContentReports(admin.adminClient, { status: "open", limit: 24 }),
   ]);
   return (
     <AdminModerationClient
       initialPhotos={photos}
       initialComments={comments}
+      initialReports={reports}
       adminRole={admin.role}
       initialTab={initialTab}
       initialStatus={initialStatus}

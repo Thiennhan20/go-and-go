@@ -43,10 +43,15 @@ import {
   enqueueR2CleanupKeys,
   processR2CleanupQueue,
 } from "../../storage/r2-cleanup-queue";
+import {
+  normalizeReportDetails,
+  REPORT_REASONS,
+} from "../../domain/reports";
 import { broadcastRoomSyncEvent } from "../../supabase/realtime-broadcast";
 import {
   AppError,
   type CommitDirectPhotoInput,
+  type CreateContentReportInput,
   type CreatePhotoUploadTicketInput,
   type CursorPageOptions,
   type DirectPhotoUploadTicket,
@@ -995,11 +1000,12 @@ export async function refreshPhotoSignedUrl(
   ctx: SupabaseRepoContext,
   groupId: string,
   photoId: string,
+  options?: { download?: boolean },
 ): Promise<string> {
   const { supabase } = await ctx.requireMemberRole(groupId);
   const { data: row, error } = await supabase
     .from("lunch_photos")
-    .select("storage_path")
+    .select("storage_path, mime_type")
     .eq("id", photoId)
     .eq("group_id", groupId)
     .is("deleted_at", null)
@@ -1007,14 +1013,103 @@ export async function refreshPhotoSignedUrl(
 
   if (error) throw mapRpcError(error);
   if (!row) {
-    throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy ảnh này.", 404);
+    throw new AppError("PHOTO_NOT_FOUND", "Không tìm thấy nội dung này.", 404);
   }
 
-  const url = await createPresignedR2Url(row.storage_path, POST_PHOTO_URL_TTL);
+  const downloadFilename = options?.download
+    ? `di-dau-day-${photoId.slice(0, 8)}.${getExtensionForMediaMime(row.mime_type)}`
+    : null;
+  const url = await createPresignedR2Url(
+    row.storage_path,
+    POST_PHOTO_URL_TTL,
+    downloadFilename ? { downloadFilename } : undefined,
+  );
   if (!url) {
-    throw new AppError("SIGNED_URL_FAILED", "Không thể cấp liên kết tải ảnh từ R2.", 500);
+    throw new AppError("SIGNED_URL_FAILED", "Không thể cấp liên kết tải tệp từ R2.", 500);
   }
   return url;
+}
+
+export async function createContentReport(
+  ctx: SupabaseRepoContext,
+  groupId: string,
+  input: CreateContentReportInput,
+): Promise<{ id: string }> {
+  const { supabase, userId } = await ctx.requireMemberRole(groupId);
+  if (!UUID_RE.test(input.targetId)) {
+    throw new AppError("INVALID_TARGET", "Mã nội dung cần báo cáo không hợp lệ.", 400);
+  }
+  if (!REPORT_REASONS.includes(input.reason)) {
+    throw new AppError("INVALID_REASON", "Lý do báo cáo không hợp lệ.", 400);
+  }
+  const details = normalizeReportDetails(input.details);
+
+  if (input.targetType === "photo") {
+    const { data: photo, error: photoErr } = await supabase
+      .from("lunch_photos")
+      .select("id, uploaded_by")
+      .eq("id", input.targetId)
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (photoErr) throw mapRpcError(photoErr);
+    if (!photo) {
+      throw new AppError("TARGET_NOT_FOUND", "Không tìm thấy ảnh hoặc video này.", 404);
+    }
+    if (photo.uploaded_by === userId) {
+      throw new AppError("CANNOT_REPORT_OWN", "Bạn không thể tự báo cáo nội dung của chính mình.", 400);
+    }
+  } else {
+    const { data: comment, error: commentErr } = await supabase
+      .from("room_comments")
+      .select("id, user_id")
+      .eq("id", input.targetId)
+      .eq("group_id", groupId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (commentErr) throw mapRpcError(commentErr);
+    if (!comment) {
+      throw new AppError("TARGET_NOT_FOUND", "Không tìm thấy bình luận này.", 404);
+    }
+    if (comment.user_id === userId) {
+      throw new AppError("CANNOT_REPORT_OWN", "Bạn không thể tự báo cáo bình luận của chính mình.", 400);
+    }
+  }
+
+  const admin = ctx.getAdminClient();
+  const { data: inserted, error: insertErr } = await admin
+    .from("content_reports")
+    .insert({
+      group_id: groupId,
+      target_type: input.targetType,
+      target_id: input.targetId,
+      reporter_id: userId,
+      reason: input.reason,
+      details,
+      status: "open",
+    })
+    .select("id")
+    .single();
+
+  if (insertErr || !inserted) {
+    if (insertErr?.code === "23505") {
+      throw new AppError(
+        "ALREADY_REPORTED",
+        "Bạn đã báo cáo nội dung này rồi và báo cáo đang chờ Admin xử lý.",
+        409,
+      );
+    }
+    if (insertErr?.code === "42P01" || insertErr?.code === "PGRST205") {
+      throw new AppError(
+        "MIGRATION_0024_REQUIRED",
+        "Tính năng báo cáo cần chạy migration 0024 trên Supabase.",
+        409,
+      );
+    }
+    throw mapRpcError(insertErr ?? {});
+  }
+
+  return { id: String((inserted as { id: string }).id) };
 }
 
 export async function deleteLunchPhoto(

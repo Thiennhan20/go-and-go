@@ -1,8 +1,10 @@
 import { cache } from "react";
 import type {
+  CreateContentReportInput,
   CursorPageOptions,
   DataRepository,
   ListLobbyRoomsOptions,
+  ListMyGroupsOptions,
   RoomCommentsPageOptions,
 } from "./repository";
 import * as authOps from "./supabase/auth";
@@ -79,8 +81,12 @@ export class SupabaseRepository implements DataRepository {
     return roomOps.listMyGroupSwitcher(this.ctx);
   }
 
-  listMyGroupsPage(options?: CursorPageOptions) {
+  listMyGroupsPage(options?: ListMyGroupsOptions) {
     return roomOps.listMyGroupsPage(this.ctx, options);
+  }
+
+  togglePinGroup(groupId: string, pinned: boolean) {
+    return roomOps.togglePinGroup(this.ctx, groupId, pinned);
   }
 
   readonly getGroupAccessPreview = cache((groupId: string) =>
@@ -146,12 +152,20 @@ export class SupabaseRepository implements DataRepository {
     return socialOps.uploadLunchPhoto(this.ctx, groupId, input);
   }
 
-  refreshPhotoSignedUrl(groupId: string, photoId: string) {
-    return socialOps.refreshPhotoSignedUrl(this.ctx, groupId, photoId);
+  refreshPhotoSignedUrl(
+    groupId: string,
+    photoId: string,
+    options?: { download?: boolean },
+  ) {
+    return socialOps.refreshPhotoSignedUrl(this.ctx, groupId, photoId, options);
   }
 
   deleteLunchPhoto(groupId: string, photoId: string) {
     return socialOps.deleteLunchPhoto(this.ctx, groupId, photoId);
+  }
+
+  createContentReport(groupId: string, input: CreateContentReportInput) {
+    return socialOps.createContentReport(this.ctx, groupId, input);
   }
 
   togglePhotoLike(groupId: string, photoId: string) {

@@ -3,7 +3,9 @@
 import { AlertCircle, Bell, Lock, UserPlus, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useState } from "react";
 import { savePendingAuthAction } from "@/lib/client/pending-auth-action";
+import type { ReportTargetType } from "@/lib/domain/reports";
 import type { RoomHubPayload } from "@/lib/domain/types";
 import { RoomCommentsSection } from "./RoomCommentsSection";
 import { RoomHeroCard } from "./RoomHeroCard";
@@ -24,6 +26,10 @@ const PhotoUploadSheet = dynamic(
 );
 const QrCodeModal = dynamic(
   () => import("@/components/ui/QrCodeModal").then((m) => m.QrCodeModal),
+  { ssr: false },
+);
+const ReportContentModal = dynamic(
+  () => import("@/components/room-hub/ReportContentModal").then((m) => m.ReportContentModal),
   { ssr: false },
 );
 
@@ -72,6 +78,12 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   } = useRoomHubController(groupId, initialData);
 
   const { data } = state;
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: ReportTargetType;
+    targetId: string;
+    targetLabel: string;
+  } | null>(null);
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
 
   if (state.roomDeleted) {
     return (
@@ -137,8 +149,24 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         onOpenQr={data.isOwner ? () => void handleOpenQr() : undefined}
       />
 
-      {(errorMessage || state.liveNotice) && (
+      {(errorMessage || state.liveNotice || reportNotice) && (
         <div className="pointer-events-none fixed bottom-20 left-4 right-4 z-40 mx-auto flex max-w-md flex-col items-center gap-2 md:bottom-6">
+          {reportNotice && (
+            <div
+              role="status"
+              className="pointer-events-auto flex w-full items-center justify-between gap-2.5 rounded-xl border border-[var(--status-finalized)]/35 bg-[var(--status-finalized-soft)] px-4 py-3 text-sm text-[var(--status-finalized)] shadow-lg"
+            >
+              <span>{reportNotice}</span>
+              <button
+                type="button"
+                onClick={() => setReportNotice(null)}
+                aria-label="Đóng thông báo báo cáo"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-black/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {errorMessage && (
             <div
               role="alert"
@@ -197,11 +225,11 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           </div>
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-              Tham gia phòng để xem ảnh &amp; bình luận
+              Tham gia phòng để xem ảnh, video &amp; bình luận
             </h2>
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
-              Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để xem album
-              ảnh, đăng ảnh và trò chuyện cùng nhóm.
+              Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để xem album,
+              đăng ảnh/video và trò chuyện cùng nhóm.
             </p>
           </div>
           {data.isExpired ? (
@@ -251,6 +279,17 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
             onCommentTextChange={setCommentText}
             onSubmitComment={handleSubmitComment}
             onDeleteComment={(commentId) => void handleDeleteComment(commentId)}
+            currentUserId={data.viewerId ?? null}
+            onReportComment={
+              data.isMember
+                ? (comment) =>
+                    setReportTarget({
+                      targetType: "comment",
+                      targetId: comment.id,
+                      targetLabel: `Bình luận của ${comment.authorName}`,
+                    })
+                : undefined
+            }
             onLoadOlder={() => void loadOlderComments()}
           />
         </>
@@ -274,11 +313,34 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           photos={data.photos}
           activeIndex={null}
           activePhotoId={state.activePhotoId}
+          currentUserId={data.viewerId ?? null}
           onClose={() => setActivePhotoId(null)}
           onChangeIndex={() => {}}
           onChangePhotoId={setActivePhotoId}
           onDelete={handleDeletePhoto}
           onToggleLike={handleToggleLike}
+          onReport={
+            data.isMember
+              ? (photo) =>
+                  setReportTarget({
+                    targetType: "photo",
+                    targetId: photo.id,
+                    targetLabel: `${photo.mediaType === "video" ? "Video" : "Ảnh"} của ${photo.uploadedByName}`,
+                  })
+              : undefined
+          }
+        />
+      )}
+
+      {reportTarget && (
+        <ReportContentModal
+          open={Boolean(reportTarget)}
+          groupId={groupId}
+          targetType={reportTarget.targetType}
+          targetId={reportTarget.targetId}
+          targetLabel={reportTarget.targetLabel}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={(msg) => setReportNotice(msg)}
         />
       )}
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertRoomCreationAllowed } from "@/lib/data/app-settings";
 import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
-import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { ImageValidationError, MAX_PHOTO_BYTES } from "@/lib/domain/image-sanitizer";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import {
@@ -48,8 +48,10 @@ export async function GET(req: Request) {
     }
 
     const cursor = searchParams.get("cursor");
+    const q = searchParams.get("q");
+    const pinnedOnly = searchParams.get("pinnedOnly") === "1";
     const limit = clampPageLimit(searchParams.get("limit"), 12, 30);
-    const page = await repo.listMyGroupsPage({ cursor, limit });
+    const page = await repo.listMyGroupsPage({ cursor, limit, q, pinnedOnly });
     return noStoreJson({
       items: page.items,
       nextCursor: page.nextCursor,
@@ -100,6 +102,17 @@ export async function POST(req: Request) {
           error: {
             code: "MISSING_COVER",
             message: "Vui lòng chọn ảnh bìa trước khi tạo phòng.",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    if (coverEntry.size > MAX_PHOTO_BYTES) {
+      return noStoreJson(
+        {
+          error: {
+            code: "INVALID_IMAGE",
+            message: "Ảnh bìa đã nén vượt quá giới hạn 5 MB. Vui lòng chọn ảnh khác.",
           },
         },
         { status: 400 },

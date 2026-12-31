@@ -407,7 +407,7 @@ export function LiveCameraCapture({
               type="button"
               disabled={disabled}
               onClick={onPickGallery}
-              aria-label={`Chọn ảnh từ ${galleryLabel.toLowerCase()}`}
+              aria-label={galleryLabel}
               className="inline-flex min-h-10 min-w-[82px] items-center justify-center gap-1.5 rounded-xl bg-black/55 px-3 text-xs font-semibold text-white backdrop-blur-xs hover:bg-black/75 disabled:opacity-50"
             >
               <ImagePlus className="h-4 w-4 shrink-0" aria-hidden="true" />

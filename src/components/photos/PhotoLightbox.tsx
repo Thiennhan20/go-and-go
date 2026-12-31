@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Download,
   Film,
+  Flag,
   Heart,
   ImageOff,
   Loader2,
@@ -22,22 +23,26 @@ interface PhotoLightboxProps {
   photos: LunchPhoto[];
   activeIndex: number | null;
   activePhotoId?: string | null;
+  currentUserId?: string | null;
   onClose: () => void;
   onChangeIndex: (index: number) => void;
   onChangePhotoId?: (photoId: string) => void;
   onDelete: (photoId: string) => Promise<void>;
   onToggleLike?: (photoId: string) => Promise<void>;
+  onReport?: (photo: LunchPhoto) => void;
 }
 
 export function PhotoLightbox({
   photos,
   activeIndex,
   activePhotoId = null,
+  currentUserId = null,
   onClose,
   onChangeIndex,
   onChangePhotoId,
   onDelete,
   onToggleLike,
+  onReport,
 }: PhotoLightboxProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -161,10 +166,10 @@ export function PhotoLightbox({
     } catch (err) {
       setDeleteError(
         err instanceof TypeError
-          ? "Mất kết nối mạng khi xóa ảnh. Vui lòng thử lại."
+          ? `Mất kết nối mạng khi xóa ${isVideo ? "video" : "ảnh"}. Vui lòng thử lại.`
           : err instanceof Error
             ? err.message
-            : "Không thể xóa ảnh. Vui lòng thử lại.",
+            : `Không thể xóa ${isVideo ? "video" : "ảnh"}. Vui lòng thử lại.`,
       );
     } finally {
       setDeleting(false);
@@ -200,24 +205,35 @@ export function PhotoLightbox({
 
   async function handleDownloadPhoto() {
     if (!photo || downloading) return;
-    const url = imgSrc || photo.signedUrl;
-    if (!url) return;
+    const fallbackUrl = imgSrc || photo.signedUrl;
+    if (!fallbackUrl) return;
     setDownloading(true);
     try {
-      const res = await fetch(url, { mode: "cors" });
-      if (!res.ok) throw new Error("Download failed");
-      const blob = await res.blob();
-      const ext = getExtensionForMediaMime(blob.type || photo.mimeType);
-      const objectUrl = URL.createObjectURL(blob);
+      const groupId = (photo as LunchPhoto & { groupId?: string }).groupId;
+      let downloadUrl = fallbackUrl;
+      if (groupId) {
+        const res = await fetch(
+          `/api/groups/${groupId}/photos/${photo.id}/signed-url?download=1`,
+          { cache: "no-store" },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { signedUrl?: string };
+          if (data.signedUrl) {
+            downloadUrl = data.signedUrl;
+          }
+        }
+      }
+      // Stream thẳng từ R2 qua response-content-disposition=attachment (không nạp cả file 100 MB vào RAM).
+      const ext = getExtensionForMediaMime(photo.mimeType);
       const link = document.createElement("a");
-      link.href = objectUrl;
+      link.href = downloadUrl;
       link.download = `di-dau-day-${photo.id.slice(0, 8)}.${ext}`;
+      link.rel = "noopener noreferrer";
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
+      window.open(fallbackUrl, "_blank", "noopener,noreferrer");
     } finally {
       setDownloading(false);
     }
@@ -227,7 +243,7 @@ export function PhotoLightbox({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Xem ảnh lớn"
+      aria-label={isVideo ? "Xem video" : "Xem khoảnh khắc lớn"}
       className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
     >
       <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
@@ -271,6 +287,17 @@ export function PhotoLightbox({
             )}
             <span className="hidden sm:inline">{isVideo ? "Tải video" : "Tải ảnh"}</span>
           </button>
+          {onReport && photo.uploadedBy !== currentUserId && (
+            <button
+              type="button"
+              aria-label={isVideo ? "Báo cáo video" : "Báo cáo ảnh"}
+              onClick={() => onReport(photo)}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-600 hover:text-white"
+            >
+              <Flag className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Báo cáo</span>
+            </button>
+          )}
           {photo.canDelete && (
             <button
               type="button"
@@ -300,7 +327,9 @@ export function PhotoLightbox({
       {photo.canDelete && confirmingDelete && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-y border-white/15 bg-red-950/95 px-4 py-2.5">
           <div className="min-w-0 space-y-0.5">
-            <p className="text-xs font-semibold text-red-100">Xác nhận xóa ảnh này?</p>
+            <p className="text-xs font-semibold text-red-100">
+              Xác nhận xóa {isVideo ? "video" : "ảnh"} này?
+            </p>
             {deleteError && (
               <p role="alert" className="text-xs text-red-200">
                 {deleteError}

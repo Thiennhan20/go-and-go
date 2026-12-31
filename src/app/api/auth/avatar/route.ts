@@ -1,5 +1,5 @@
 import { getRepository, handleApiError } from "@/lib/data";
-import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { ImageValidationError, MAX_PHOTO_BYTES } from "@/lib/domain/image-sanitizer";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
 
@@ -25,6 +25,17 @@ export async function POST(req: Request) {
     if (!(file instanceof File)) {
       return noStoreJson(
         { error: { code: "MISSING_FILE", message: "Vui lòng chọn tệp ảnh đại diện." } },
+        { status: 400 },
+      );
+    }
+    if (file.size <= 0 || file.size > MAX_PHOTO_BYTES) {
+      return noStoreJson(
+        {
+          error: {
+            code: "INVALID_IMAGE",
+            message: "Ảnh đại diện không hợp lệ hoặc vượt quá giới hạn 5 MB.",
+          },
+        },
         { status: 400 },
       );
     }

@@ -4,6 +4,7 @@ import { Camera, Heart, ImagePlus, MessageCircle } from "lucide-react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useMinuteClock } from "@/lib/client/use-minute-clock";
+import { groupItemsByVietnamDay } from "@/lib/domain/photo-day-groups";
 import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -55,7 +56,7 @@ export function RoomPhotoGallery({
             Khoảnh khắc trong phòng ({displayCount})
           </h2>
           <p className="text-xs text-[var(--ink-secondary)]">
-            Đăng nhiều ảnh tùy thích và thả tim cho từng bức hình của nhóm.
+            Đăng nhiều ảnh &amp; video tùy thích và thả tim cho từng khoảnh khắc của nhóm.
           </p>
         </div>
 
@@ -87,15 +88,36 @@ export function RoomPhotoGallery({
         <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-paper)] p-8 text-center space-y-2">
           <Camera className="mx-auto h-7 w-7 text-[var(--ink-muted)]" aria-hidden="true" />
           <p className="text-sm font-semibold text-[var(--ink-primary)]">
-            Chưa có ảnh nào được đăng trong phòng
+            Chưa có ảnh hoặc video nào trong phòng
           </p>
           <p className="text-xs text-[var(--ink-secondary)]">
-            Hãy là người đầu tiên chụp hoặc chọn ảnh đăng lên cho mọi người cùng xem.
+            Hãy là người đầu tiên chụp, chọn ảnh hoặc video đăng lên cho mọi người cùng xem.
           </p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {photos.map((photo, idx) => (
+        (() => {
+          const dayGroups = groupItemsByVietnamDay(photos, refNow);
+          const indexById = new Map(photos.map((p, i) => [p.id, i]));
+          return (
+            <div className="space-y-5">
+              {dayGroups.map((day) => (
+                <div key={day.dateKey} className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-[var(--border-paper)] pb-1.5">
+                    <h3
+                      suppressHydrationWarning
+                      className="text-xs font-bold text-[var(--ink-secondary)]"
+                    >
+                      {day.title}
+                      {day.subtitle ? ` · ${day.subtitle}` : ""}
+                    </h3>
+                    <span className="text-[11px] font-medium tabular-nums text-[var(--ink-muted)]">
+                      {day.items.length} mục
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {day.items.map((photo) => {
+                      const idx = indexById.get(photo.id) ?? 0;
+                      return (
             <article
               key={photo.id}
               className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
@@ -179,8 +201,14 @@ export function RoomPhotoGallery({
                 </div>
               </div>
             </article>
-          ))}
-        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()
       )}
 
       {loadingMore && (

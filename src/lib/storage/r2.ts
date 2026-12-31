@@ -268,6 +268,7 @@ function resolvePresignedBucket(expiresInSeconds: number): {
 export async function createPresignedR2Url(
   objectKey: string,
   expiresInSeconds: number = 180,
+  options?: { downloadFilename?: string | null },
 ): Promise<string> {
   if (!objectKey) return "";
   const cfg = getR2Config();
@@ -277,6 +278,14 @@ export async function createPresignedR2Url(
   const { datetime, effectiveExpiresSeconds } = resolvePresignedBucket(expiresInSeconds);
   const url = new URL(buildR2ObjectUrl(cfg, objectKey));
   url.searchParams.set("X-Amz-Expires", String(effectiveExpiresSeconds));
+  if (options?.downloadFilename) {
+    const safeName =
+      options.downloadFilename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100) || "media";
+    url.searchParams.set(
+      "response-content-disposition",
+      `attachment; filename="${safeName}"`,
+    );
+  }
 
   const signed = await client.sign(new Request(url.toString(), { method: "GET" }), {
     aws: { signQuery: true, datetime },

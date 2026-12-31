@@ -62,6 +62,13 @@ export {
   updateAdminUserProfile,
 } from "./admin-users";
 export {
+  type AdminContentReportItem,
+  type AdminReportStatusFilter,
+  type AdminReportsPageResult,
+  listAdminContentReports,
+  reviewAdminContentReport,
+} from "./admin-reports";
+export {
   type AdminModerationCommentItem,
   type AdminModerationPhotoItem,
   type AdminModerationStatusFilter,

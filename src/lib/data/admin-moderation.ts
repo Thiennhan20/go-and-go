@@ -85,58 +85,75 @@ export async function listAdminPhotos(
     groupId?: string | null;
     userId?: string | null;
     status?: AdminModerationStatusFilter;
+    mediaType?: "all" | MediaKind;
     cursor?: string | null;
     limit?: number;
   } = {},
 ): Promise<PaginatedResult<AdminModerationPhotoItem>> {
   const limit = clampPageLimit(options.limit, 24, 48);
   const status: AdminModerationStatusFilter = options.status ?? "active";
+  const mediaFilter = options.mediaType ?? "all";
 
-  let query = adminClient
-    .from("lunch_photos")
-    .select(
-      "id, group_id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
-    );
+  const runQuery = async (includeDuration: boolean) => {
+    let query = adminClient
+      .from("lunch_photos")
+      .select(
+        includeDuration
+          ? "id, group_id, uploaded_by, caption, location_label, mime_type, duration_seconds, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)"
+          : "id, group_id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
+      );
 
-  if (status === "active") {
-    query = query.is("deleted_at", null);
-  } else if (status === "deleted") {
-    query = query.not("deleted_at", "is", null);
+    if (status === "active") {
+      query = query.is("deleted_at", null);
+    } else if (status === "deleted") {
+      query = query.not("deleted_at", "is", null);
+    }
+    if (mediaFilter === "video") {
+      query = query.ilike("mime_type", "video/%");
+    } else if (mediaFilter === "image") {
+      query = query.not("mime_type", "ilike", "video/%");
+    }
+
+    if (options.groupId && UUID_RE.test(options.groupId)) {
+      query = query.eq("group_id", options.groupId);
+    }
+    if (options.userId && UUID_RE.test(options.userId)) {
+      query = query.eq("uploaded_by", options.userId);
+    }
+
+    const token = options.q ? sanitizeSearchToken(options.q) : "";
+    if (token) {
+      query = query.or(`caption.ilike.%${token}%,location_label.ilike.%${token}%`);
+    }
+
+    const cursor = decodeTimeIdCursor(options.cursor);
+    if (cursor) {
+      query = query.or(buildKeysetCursorFilter(cursor));
+    }
+
+    return query
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit + 1);
+  };
+
+  let { data, error } = await runQuery(true);
+  if (error && (error.code === "42703" || /duration_seconds/i.test(error.message || ""))) {
+    ({ data, error } = await runQuery(false));
   }
-
-  if (options.groupId && UUID_RE.test(options.groupId)) {
-    query = query.eq("group_id", options.groupId);
-  }
-  if (options.userId && UUID_RE.test(options.userId)) {
-    query = query.eq("uploaded_by", options.userId);
-  }
-
-  const token = options.q ? sanitizeSearchToken(options.q) : "";
-  if (token) {
-    query = query.or(`caption.ilike.%${token}%,location_label.ilike.%${token}%`);
-  }
-
-  const cursor = decodeTimeIdCursor(options.cursor);
-  if (cursor) {
-    query = query.or(buildKeysetCursorFilter(cursor));
-  }
-
-  const { data, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
 
   if (error) {
     throw new AppError("ADMIN_PHOTOS_QUERY_FAILED", "Không thể tải danh sách ảnh.", 500);
   }
 
-  const rawRows = (data ?? []) as Array<{
+  const rawRows = (data ?? []) as unknown as Array<{
     id: string;
     group_id: string;
     uploaded_by: string;
     caption: string | null;
     location_label: string | null;
     mime_type: string;
+    duration_seconds?: number | null;
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
@@ -211,7 +228,10 @@ export async function listAdminPhotos(
       locationLabel: p.location_label,
       mimeType: p.mime_type,
       mediaType,
-      durationSeconds: null,
+      durationSeconds:
+        typeof p.duration_seconds === "number" && Number.isFinite(p.duration_seconds)
+          ? Math.max(0, Math.round(p.duration_seconds))
+          : null,
       sizeBytes: p.size_bytes,
       likeCount: Array.isArray(p.photo_likes)
         ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)

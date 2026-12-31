@@ -21,7 +21,7 @@ Toàn bộ ảnh lưu trong **1 bucket R2 Private** (`aws4fetch`) và chỉ đư
 - **Ảnh check-in trong phòng:** `posts/<groupId>/...` và thumbnail `thumbs/<groupId>/...`.
 - **Banner mùa lễ (Seasonal AI):** `seasonal/<eventId>/...`.
 
-Luồng upload ảnh check-in hỗ trợ **direct-to-R2 presigned PUT** kèm **multipart fallback**, nén ảnh giới hạn đồng thời trên mobile (1 ảnh trên di động, 2 trên desktop), giải phóng bitmap/canvas/object URL đúng vòng đời, bóc metadata EXIF/GPS, kiểm tra **magic bytes** thật trên R2 trước khi commit, đảm bảo commit **idempotent** (không xóa nhầm object khi retry hoặc lỗi `23505`), và quản lý upload dang dở bằng bảng `pending_photo_uploads` cùng hàng đợi xóa bền vững `r2_cleanup_queue`.
+Luồng upload ảnh & video check-in hỗ trợ **direct-to-R2 presigned PUT** kèm **multipart fallback cho ảnh** (video tối đa **100 MB** bắt buộc lên thẳng R2, tuyệt đối không đẩy qua RAM Worker). Hỗ trợ đa định dạng ảnh (`JPG/JPEG/JFIF`, `PNG`, `WebP`, `AVIF`, `BMP`, `GIF` động & `WebP` động giữ nguyên chuyển động, `HEIC/HEIF` tự chuyển đổi qua `heic-to/csp` lazy-load) và video (`MP4`, `MOV`, `WebM`, `M4V`, `3GP`, `OGG`, `MKV`). Mọi file đều được kiểm tra **magic bytes** thật trên R2 trước khi commit, tải xuống bằng streaming `response-content-disposition`, nén ảnh giới hạn đồng thời trên mobile, bóc EXIF/GPS và dọn upload dang dở qua `pending_photo_uploads` + `r2_cleanup_queue`.
 
 ---
 
@@ -94,7 +94,9 @@ Chạy tuần tự từng file trong `supabase/migrations/` (không chỉnh sử
 19. `0019_soft_delete_and_trash.sql`
 20. `0020_simplify_rooms_and_open_member_interaction.sql`
 21. `0021_data_integrity_realtime_and_admin_rpcs.sql` *(bổ sung `deleted_with_user_id`, `pending_photo_uploads`, `r2_cleanup_queue`, ràng buộc 1 chủ phòng + `rpc_transfer_room_owner`, Realtime `REPLICA IDENTITY FULL` + `groups`, 5 index tối ưu, `rpc_admin_dashboard_stats`, `rpc_admin_list_rooms`, `rpc_admin_user_counts`)*
-22. `0022_transactional_integrity_invites_and_r2_outbox.sql` *(mới: `profiles.hard_deleting_at`, trạng thái `'exhausted'` + `rpc_claim_r2_cleanup_jobs` `SKIP LOCKED`, `rpc_rotate_group_invite` + unique 1 link hoạt động/phòng, và transactional outbox RPCs `rpc_hard_delete_admin_rooms`, `rpc_hard_delete_admin_photos`, `rpc_begin_user_hard_delete`, `rpc_restore_admin_user`)*
+22. `0022_transactional_integrity_invites_and_r2_outbox.sql` *(bổ sung `profiles.hard_deleting_at`, trạng thái `'exhausted'` + `rpc_claim_r2_cleanup_jobs` `SKIP LOCKED`, `rpc_rotate_group_invite`, transactional outbox RPCs)*
+23. `0023_media_formats_and_video.sql` *(mới: `lunch_photos.media_type`, `duration_seconds`, nới trần `size_bytes` lên 15 MB ảnh / 100 MB video, thêm `media_type` & `expected_mime_type` trên `pending_photo_uploads`)*
+24. `0024_pin_rooms_and_content_reports.sql` *(mới: `group_members.pinned_at` cho ghim phòng yêu thích và bảng `content_reports` cho báo cáo vi phạm gửi sang Kiểm duyệt Admin)*
 
 *(Các bảng lịch sử cũ vẫn được giữ nguyên để không làm mất dữ liệu.)*
 
@@ -107,7 +109,7 @@ Chạy tuần tự từng file trong `supabase/migrations/` (không chỉnh sử
 2. Cấu hình **CORS Policy** cho phép trình duyệt upload trực tiếp bằng Presigned PUT từ `http://localhost:3000` và `https://thiennhan.cv`:
    - `AllowedMethods`: `["GET", "PUT", "HEAD"]`
    - `AllowedHeaders`: `["Content-Type", "Content-Length", "Cache-Control"]`
-   - `ExposeHeaders`: `["ETag"]`
+   - `ExposeHeaders`: `["ETag", "Content-Length", "Content-Range", "Accept-Ranges"]` *(cần thiết để trình duyệt tua video mượt bằng HTTP 206 Range)*
 
 ### Upstash Redis
 - Tạo Redis database trên Upstash, lấy REST URL và Token nạp vào `.env.local` và Cloudflare Worker Secrets.
@@ -152,7 +154,7 @@ npm run test:e2e     # Playwright Desktop Chrome + Mobile Pixel 7
 ## 7. Triển khai & Rollback (Cloudflare Workers)
 
 ### Deploy
-1. Chạy đủ migration `0001`→`0022` trên Supabase SQL Editor.
+1. Chạy đủ migration `0001`→`0024` trên Supabase SQL Editor.
 2. Nạp secrets lên Worker: `npx wrangler secret put <TEN_BIEN>`.
 3. Đồng bộ `CRON_SECRET` và `SITE_URL` vào **GitHub Actions Secrets** cho `.github/workflows/seasonal-cron.yml`.
 4. Kiểm tra build: `npm run typecheck; npm run lint; npm test; npm run build`.

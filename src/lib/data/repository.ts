@@ -1,3 +1,4 @@
+import type { ReportReason, ReportTargetType } from "../domain/reports";
 import type {
   Group,
   GroupAccessPreview,
@@ -126,6 +127,18 @@ export interface CursorPageOptions {
   limit?: number;
 }
 
+export interface ListMyGroupsOptions extends CursorPageOptions {
+  q?: string | null;
+  pinnedOnly?: boolean;
+}
+
+export interface CreateContentReportInput {
+  targetType: ReportTargetType;
+  targetId: string;
+  reason: ReportReason;
+  details?: string | null;
+}
+
 export interface RoomCommentsPageOptions {
   before?: string | null;
   limit?: number;
@@ -150,7 +163,11 @@ export interface DataRepository {
 
   listLobbyRoomsPage(options?: ListLobbyRoomsOptions): Promise<PaginatedResult<LobbyRoomCard>>;
   listPublicPhotoFeedPage(options?: CursorPageOptions): Promise<PaginatedResult<PublicPhotoFeedItem>>;
-  listMyGroupsPage(options?: CursorPageOptions): Promise<PaginatedResult<GroupSummary>>;
+  listMyGroupsPage(options?: ListMyGroupsOptions): Promise<PaginatedResult<GroupSummary>>;
+  togglePinGroup(
+    groupId: string,
+    pinned: boolean,
+  ): Promise<{ groupId: string; pinnedAt: string | null }>;
   listMyGroupSwitcher(): Promise<GroupSwitcherItem[]>;
   getGroupAccessPreview(groupId: string): Promise<GroupAccessPreview | null>;
   createGroup(input: CreateGroupInput): Promise<Group>;
@@ -177,8 +194,16 @@ export interface DataRepository {
     groupId: string,
     input: UploadPhotoInput,
   ): Promise<LunchPhoto>;
-  refreshPhotoSignedUrl(groupId: string, photoId: string): Promise<string>;
+  refreshPhotoSignedUrl(
+    groupId: string,
+    photoId: string,
+    options?: { download?: boolean },
+  ): Promise<string>;
   deleteLunchPhoto(groupId: string, photoId: string): Promise<void>;
+  createContentReport(
+    groupId: string,
+    input: CreateContentReportInput,
+  ): Promise<{ id: string }>;
 
   togglePhotoLike(
     groupId: string,
