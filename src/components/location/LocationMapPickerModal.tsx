@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import {
   type ClientLocationSearchItem,
+  formatAccuracyWarning,
   formatCoordsFallback,
   requestCurrentPosition,
   reverseGeocodeClient,
@@ -51,6 +52,7 @@ export function LocationMapPickerModal({
   const reverseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gpsAbortRef = useRef<AbortController | null>(null);
 
   useBodyScrollLock(open);
 
@@ -90,6 +92,8 @@ export function LocationMapPickerModal({
     if (!open) {
       reverseAbortRef.current?.abort();
       searchAbortRef.current?.abort();
+      gpsAbortRef.current?.abort();
+      gpsAbortRef.current = null;
       if (reverseTimerRef.current) clearTimeout(reverseTimerRef.current);
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
       return;
@@ -149,6 +153,9 @@ export function LocationMapPickerModal({
   if (!open) return null;
 
   function handlePickPoint(lat: number, lng: number) {
+    gpsAbortRef.current?.abort();
+    gpsAbortRef.current = null;
+    setLocating(false);
     setCoords({ lat, lng });
     setGpsError(null);
     setSearchResults([]);
@@ -157,9 +164,13 @@ export function LocationMapPickerModal({
   }
 
   async function handleSnapToGps() {
+    gpsAbortRef.current?.abort();
+    const controller = new AbortController();
+    gpsAbortRef.current = controller;
     setLocating(true);
     setGpsError(null);
-    const pos = await requestCurrentPosition();
+    const pos = await requestCurrentPosition(undefined, controller.signal);
+    if (controller.signal.aborted || gpsAbortRef.current !== controller) return;
     setLocating(false);
     if (!pos.ok) {
       setGpsError(
@@ -168,6 +179,10 @@ export function LocationMapPickerModal({
           : "Không lấy được vị trí GPS lúc này. Hãy chạm bản đồ hoặc tìm địa chỉ.",
       );
       return;
+    }
+    const accuracyWarn = formatAccuracyWarning(pos.accuracy);
+    if (accuracyWarn) {
+      setGpsError(accuracyWarn);
     }
     setCoords({ lat: pos.lat, lng: pos.lng });
     setSearchResults([]);

@@ -1,8 +1,10 @@
-export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MiB
+import type { SupportedImageMime } from "./media";
+
+export const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MiB (covers, avatars, banners, legacy default)
 export const MAX_THUMB_BYTES = 1024 * 1024; // 1 MiB
 const MAX_DIMENSION = 12000;
 
-export type DetectedImageMime = "image/jpeg" | "image/png" | "image/webp";
+export type DetectedImageMime = SupportedImageMime;
 
 export interface SanitizedImageResult {
   buffer: Buffer;
@@ -12,6 +14,10 @@ export interface SanitizedImageResult {
   height: number;
 }
 
+export interface SanitizeImageOptions {
+  maxBytes?: number;
+}
+
 export class ImageValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -19,8 +25,26 @@ export class ImageValidationError extends Error {
   }
 }
 
+const AVIF_BRANDS = new Set(["avif", "avis"]);
+
+function isAvifFtypHeader(bytes: Buffer): boolean {
+  if (bytes.length < 12 || bytes.subarray(4, 8).toString("ascii") !== "ftyp") {
+    return false;
+  }
+  const boxSize = bytes.readUInt32BE(0);
+  const maxScanEnd = boxSize >= 16 ? Math.min(bytes.length, boxSize) : bytes.length;
+  const major = bytes.subarray(8, 12).toString("ascii").toLowerCase();
+  if (AVIF_BRANDS.has(major)) return true;
+  for (let offset = 16; offset + 4 <= maxScanEnd; offset += 4) {
+    const compat = bytes.subarray(offset, offset + 4).toString("ascii").toLowerCase();
+    if (AVIF_BRANDS.has(compat)) return true;
+  }
+  return false;
+}
+
 /**
- * Kiểm tra magic bytes thực sự của ảnh để chặn tệp giả mạo (SVG/HTML/PDF...).
+ * Kiểm tra magic bytes thực sự của ảnh để chặn tệp giả mạo (SVG/HTML/PDF/HEIC raw...).
+ * Giữ module không có runtime relative import để tương thích trực tiếp với `node --test`.
  */
 export function detectImageMime(bytes: Buffer): DetectedImageMime | null {
   if (bytes.length < 12) {
@@ -52,6 +76,17 @@ export function detectImageMime(bytes: Buffer): DetectedImageMime | null {
     bytes.subarray(8, 12).toString("ascii") === "WEBP"
   ) {
     return "image/webp";
+  }
+
+  // GIF: GIF87a / GIF89a
+  const gifSig = bytes.subarray(0, 6).toString("ascii");
+  if (gifSig === "GIF87a" || gifSig === "GIF89a") {
+    return "image/gif";
+  }
+
+  // AVIF: ISO-BMFF ftyp avif/avis (chặn HEIC raw)
+  if (isAvifFtypHeader(bytes)) {
+    return "image/avif";
   }
 
   return null;
@@ -312,18 +347,65 @@ function stripWebpMetadata(input: Buffer): { buffer: Buffer; width: number; heig
   };
 }
 
-function sanitizeImageBuffer(input: Buffer): SanitizedImageResult {
+/**
+ * Giữ nguyên các frame động của GIF, chỉ kiểm tra header GIF87a/GIF89a và kích thước logic screen.
+ */
+function sanitizeGifImage(input: Buffer): { buffer: Buffer; width: number; height: number } {
+  if (input.length < 14) {
+    throw new ImageValidationError("Tệp GIF không hợp lệ.");
+  }
+  const sig = input.subarray(0, 6).toString("ascii");
+  if (sig !== "GIF87a" && sig !== "GIF89a") {
+    throw new ImageValidationError("Tệp GIF không hợp lệ.");
+  }
+  const width = input.readUInt16LE(6);
+  const height = input.readUInt16LE(8);
+  validateDimensions(width, height);
+  return { buffer: input, width, height };
+}
+
+/**
+ * Kiểm tra cấu trúc AVIF (ISO-BMFF ftyp avif/avis) và đọc kích thước từ box `ispe` nếu có.
+ */
+function sanitizeAvifImage(input: Buffer): { buffer: Buffer; width: number; height: number } {
+  if (input.length < 12 || detectImageMime(input) !== "image/avif") {
+    throw new ImageValidationError("Tệp AVIF không hợp lệ.");
+  }
+
+  let width = 0;
+  let height = 0;
+  const marker = Buffer.from("ispe", "ascii");
+  const idx = input.indexOf(marker);
+  if (idx >= 4 && idx + 16 <= input.length) {
+    // ISOBMFF ispe: size(4) 'ispe'(4) version+flags(4) width(4) height(4)
+    width = input.readUInt32BE(idx + 8);
+    height = input.readUInt32BE(idx + 12);
+    if (width > 0 && height > 0) {
+      validateDimensions(width, height);
+    }
+  }
+
+  return { buffer: input, width, height };
+}
+
+function sanitizeImageBuffer(
+  input: Buffer,
+  options?: SanitizeImageOptions,
+): SanitizedImageResult {
+  const maxBytes = options?.maxBytes ?? MAX_PHOTO_BYTES;
+  const maxMbLabel = Math.round(maxBytes / (1024 * 1024));
+
   if (!input || input.length === 0) {
     throw new ImageValidationError("Tệp ảnh trống.");
   }
-  if (input.length > MAX_PHOTO_BYTES) {
-    throw new ImageValidationError("Ảnh vượt quá giới hạn 5 MB.");
+  if (input.length > maxBytes) {
+    throw new ImageValidationError(`Ảnh vượt quá giới hạn ${maxMbLabel} MB.`);
   }
 
   const detected = detectImageMime(input);
   if (!detected) {
     throw new ImageValidationError(
-      "Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG hoặc WebP.",
+      "Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG, WebP, GIF hoặc AVIF.",
     );
   }
 
@@ -332,10 +414,14 @@ function sanitizeImageBuffer(input: Buffer): SanitizedImageResult {
       ? stripJpegMetadata(input)
       : detected === "image/png"
         ? stripPngMetadata(input)
-        : stripWebpMetadata(input);
+        : detected === "image/webp"
+          ? stripWebpMetadata(input)
+          : detected === "image/gif"
+            ? sanitizeGifImage(input)
+            : sanitizeAvifImage(input);
 
-  if (stripped.buffer.length > MAX_PHOTO_BYTES) {
-    throw new ImageValidationError("Ảnh vượt quá giới hạn 5 MB.");
+  if (stripped.buffer.length > maxBytes) {
+    throw new ImageValidationError(`Ảnh vượt quá giới hạn ${maxMbLabel} MB.`);
   }
 
   return {
@@ -351,8 +437,11 @@ function sanitizeImageBuffer(input: Buffer): SanitizedImageResult {
  * Kiểm tra định dạng, trích kích thước và xóa sạch metadata EXIF/GPS khỏi ảnh bài đăng
  * (chạy thuần JS, tương thích 100% với Cloudflare Workers & Node.js).
  */
-export async function sanitizeAndCompressImage(input: Buffer): Promise<SanitizedImageResult> {
-  return sanitizeImageBuffer(input);
+export async function sanitizeAndCompressImage(
+  input: Buffer,
+  options?: SanitizeImageOptions,
+): Promise<SanitizedImageResult> {
+  return sanitizeImageBuffer(input, options);
 }
 
 /**
@@ -366,7 +455,7 @@ export async function sanitizeAndCompressAvatar(input: Buffer): Promise<Sanitize
  * Kiểm tra và làm sạch ảnh thumbnail trước khi lưu lên R2.
  */
 export async function sanitizeThumbnailImage(input: Buffer): Promise<SanitizedImageResult> {
-  const sanitized = sanitizeImageBuffer(input);
+  const sanitized = sanitizeImageBuffer(input, { maxBytes: MAX_THUMB_BYTES });
   if (sanitized.sizeBytes > MAX_THUMB_BYTES) {
     throw new ImageValidationError("Ảnh thu nhỏ vượt quá giới hạn 1 MB.");
   }

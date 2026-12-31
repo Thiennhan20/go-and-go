@@ -2,46 +2,31 @@
 
 import {
   Camera,
-  CheckCircle2,
   ChevronDown,
   Eye,
   EyeOff,
   Globe,
   ImagePlus,
   KeyRound,
-  Loader2,
-  LocateFixed,
   Lock,
-  Map as MapIcon,
-  MapPin,
-  Pencil,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LocationPickerField } from "@/components/location/LocationPickerField";
+import { LiveCameraCapture } from "@/components/photos/LiveCameraCapture";
 import { ModalFrame } from "@/components/ui/ModalFrame";
-
-const LocationMapPickerModal = dynamic(
-  () => import("@/components/location/LocationMapPickerModal").then((m) => m.LocationMapPickerModal),
-  { ssr: false },
-);
-const ManualAddressModal = dynamic(
-  () => import("@/components/location/ManualAddressModal").then((m) => m.ManualAddressModal),
-  { ssr: false },
-);
 import { trackEvent } from "@/lib/analytics/client";
-import {
-  formatCoordsFallback,
-  type GeolocationFailureReason,
-  requestCurrentPosition,
-  reverseGeocodeClient,
-} from "@/lib/client/geolocation";
 import {
   type CompressedPhotoResult,
   compressPhotoInBrowser,
   isLikelyImageFile,
 } from "@/lib/client/image-compress";
+import {
+  IMAGE_ONLY_ACCEPT,
+  isHeicFile,
+  MAX_RAW_IMAGE_CLIENT_BYTES,
+} from "@/lib/client/media-file-core";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { Group, RoomVisibility } from "@/lib/domain/types";
 import {
@@ -55,23 +40,8 @@ interface CreateRoomModalProps {
   onCreated: (group: Group) => void;
 }
 
-function mapGpsHint(reason: GeolocationFailureReason): string {
-  switch (reason) {
-    case "unsupported":
-      return "Trình duyệt không hỗ trợ GPS. Hãy chọn vị trí trên bản đồ để tiếp tục.";
-    case "denied":
-      return "Bạn chưa bật quyền vị trí. Hãy bật vị trí trong trình duyệt rồi bấm Thử lại, hoặc chọn trên bản đồ.";
-    case "timeout":
-      return "Định vị GPS hơi chậm. Bạn có thể bấm Thử lại GPS hoặc chọn trên bản đồ.";
-    case "unavailable":
-      return "Không lấy được tín hiệu GPS lúc này. Hãy thử lại hoặc chọn trên bản đồ.";
-  }
-}
-
 export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalProps) {
-  const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
-  const gpsSeqRef = useRef(0);
   const preparedCoverRef = useRef<{
     file: File;
     promise: Promise<CompressedPhotoResult>;
@@ -88,45 +58,13 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     lat: number | null;
     lng: number | null;
   }>({ lat: null, lng: null });
-  const [locating, setLocating] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
-  const [gpsSource, setGpsSource] = useState<"gps" | "map" | "manual" | null>(null);
-  const [mapOpen, setMapOpen] = useState(false);
-  const [manualOpen, setManualOpen] = useState(false);
 
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
+  const [coverPreviewFailed, setCoverPreviewFailed] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const locateCurrentGps = useCallback(async () => {
-    const seq = ++gpsSeqRef.current;
-    setLocating(true);
-    setGpsError(null);
-
-    const pos = await requestCurrentPosition();
-    if (seq !== gpsSeqRef.current) return;
-
-    if (!pos.ok) {
-      setLocating(false);
-      setGpsError(mapGpsHint(pos.reason));
-      return;
-    }
-
-    setMeetingCoords({ lat: pos.lat, lng: pos.lng });
-    setMeetingLabel(formatCoordsFallback(pos.lat, pos.lng));
-    setGpsSource("gps");
-    setError(null);
-
-    const resolved = await reverseGeocodeClient(pos.lat, pos.lng);
-    if (seq !== gpsSeqRef.current) return;
-
-    if (resolved) {
-      setMeetingLabel(resolved);
-    }
-    setLocating(false);
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -135,10 +73,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
   }, [coverPreviewUrl]);
 
   useEffect(() => {
-    if (open) {
-      void locateCurrentGps();
-    } else {
-      gpsSeqRef.current += 1;
+    if (!open) {
       setName("");
       setVisibility("public");
       setRoomPassword("");
@@ -146,57 +81,69 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
       setOptionsOpen(false);
       setMeetingLabel("");
       setMeetingCoords({ lat: null, lng: null });
-      setLocating(false);
-      setGpsError(null);
-      setGpsSource(null);
-      setMapOpen(false);
-      setManualOpen(false);
       setError(null);
       setSubmitting(false);
       preparedCoverRef.current = null;
       setCoverFile(null);
+      setCoverPreviewFailed(false);
       setCoverPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
       });
     }
-  }, [open, locateCurrentGps]);
+  }, [open]);
 
   useBodyScrollLock(open);
 
   if (!open) return null;
 
   const hasCoords = meetingCoords.lat != null && meetingCoords.lng != null;
-  const locationDisplay =
-    meetingLabel.trim() ||
-    (hasCoords ? formatCoordsFallback(meetingCoords.lat!, meetingCoords.lng!) : "");
+  const hasLocation = Boolean(meetingLabel.trim() || hasCoords);
 
   const summaryParts = [
     visibility === "private" ? "Riêng tư" : "Công khai",
     name.trim() ? `Tên: ${name.trim()}` : "Tên tự động",
+    ...(hasLocation ? ["Có vị trí"] : []),
   ];
 
   function handleSelectCover(file: File | undefined) {
     if (!file) return;
     setError(null);
     if (!isLikelyImageFile(file)) {
-      setError("Vui lòng chọn tệp ảnh hợp lệ (JPEG, PNG, WebP hoặc HEIC).");
+      setError("Vui lòng chọn tệp ảnh hợp lệ (JPG, PNG, WebP, GIF, AVIF, BMP hoặc HEIC).");
       return;
     }
-    if (file.size > 15 * 1024 * 1024) {
-      setError("Ảnh bìa gốc quá lớn (tối đa 15 MB trước khi nén).");
+    if (file.size > MAX_RAW_IMAGE_CLIENT_BYTES) {
+      setError("Ảnh bìa gốc quá lớn (tối đa 30 MB trước khi nén).");
       return;
     }
     if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
     setCoverFile(file);
+    setCoverPreviewFailed(false);
     setCoverPreviewUrl(URL.createObjectURL(file));
-    preparedCoverRef.current = {
-      file,
-      promise: compressPhotoInBrowser(file, "cover", {
-        maxSide: 1280,
-        quality: 0.85,
-      }),
-    };
+
+    const compressPromise = compressPhotoInBrowser(file, "cover", {
+      maxSide: 1280,
+      quality: 0.85,
+    });
+    preparedCoverRef.current = { file, promise: compressPromise };
+
+    // Nếu trình duyệt (ví dụ Chrome Windows) chưa render được ảnh HEIC raw,
+    // cập nhật ảnh xem trước ngay khi chuyển đổi sang JPEG xong.
+    if (isHeicFile(file)) {
+      void compressPromise
+        .then((prepared) => {
+          if (preparedCoverRef.current?.file !== file) return;
+          setCoverPreviewFailed(false);
+          setCoverPreviewUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(prepared.file);
+          });
+        })
+        .catch(() => {
+          // Lỗi sẽ được hiển thị khi người dùng bấm submit
+        });
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -204,10 +151,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
     if (submitting) return;
     if (!coverFile) {
       setError("Vui lòng chụp hoặc chọn ảnh bìa phòng trước khi mở phòng.");
-      return;
-    }
-    if (meetingCoords.lat == null || meetingCoords.lng == null) {
-      setError("Vui lòng bật vị trí GPS hoặc chọn điểm trên bản đồ trước khi mở phòng.");
       return;
     }
     if (visibility === "private") {
@@ -240,8 +183,10 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
         formData.append("name", name.trim());
       }
       formData.append("visibility", visibility);
-      formData.append("meetingLat", String(meetingCoords.lat));
-      formData.append("meetingLng", String(meetingCoords.lng));
+      if (meetingCoords.lat != null && meetingCoords.lng != null) {
+        formData.append("meetingLat", String(meetingCoords.lat));
+        formData.append("meetingLng", String(meetingCoords.lng));
+      }
       if (meetingLabel.trim()) {
         formData.append("meetingLabel", meetingLabel.trim());
       }
@@ -283,7 +228,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
               Mở phòng mới
             </h2>
             <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Chỉ cần 1 tấm ảnh bìa và vị trí GPS là xong.
+              Chụp hoặc chọn 1 ảnh bìa là mở phòng được ngay.
             </p>
           </div>
           <button
@@ -299,20 +244,9 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
 
         <div className="modal-content flex-1 overflow-y-auto pt-4">
           <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="sr-only"
-            onChange={(e) => {
-              handleSelectCover(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-          <input
             ref={galleryInputRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_ONLY_ACCEPT}
             className="sr-only"
             onChange={(e) => {
               handleSelectCover(e.target.files?.[0]);
@@ -324,36 +258,44 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
             {/* 1. Ảnh bìa phòng (bắt buộc) */}
             <div>
               {!coverPreviewUrl ? (
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-paper)] p-4 text-sm font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
-                  >
-                    <Camera className="h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
-                    <span>Chụp ảnh bìa</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => galleryInputRef.current?.click()}
-                    className="flex min-h-36 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-paper)] p-4 text-sm font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
-                  >
-                    <ImagePlus className="h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
-                    <span>Chọn từ thư viện</span>
-                  </button>
-                </div>
+                <LiveCameraCapture
+                  active={open && !coverPreviewUrl}
+                  disabled={submitting}
+                  onCapture={handleSelectCover}
+                  onPickGallery={() => galleryInputRef.current?.click()}
+                  galleryLabel="Thư viện"
+                  captureLabel="Chụp ảnh bìa phòng"
+                />
               ) : (
                 <div className="relative overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-subtle)]">
-                  <img
-                    src={coverPreviewUrl}
-                    alt="Xem trước ảnh bìa phòng"
-                    className="h-56 w-full object-cover"
-                  />
+                  {coverPreviewFailed ? (
+                    <div className="flex h-56 w-full flex-col items-center justify-center gap-1.5 bg-[var(--bg-subtle)] text-center text-xs text-[var(--ink-secondary)]">
+                      <ImagePlus className="h-6 w-6 text-[var(--accent-brick)]" aria-hidden="true" />
+                      <span className="font-semibold">Đang chuyển đổi ảnh HEIC...</span>
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        Ảnh bìa sẽ tự hiển thị sau vài giây.
+                      </span>
+                    </div>
+                  ) : (
+                    <img
+                      src={coverPreviewUrl}
+                      alt="Xem trước ảnh bìa phòng"
+                      onError={() => setCoverPreviewFailed(true)}
+                      className="h-56 w-full object-cover"
+                    />
+                  )}
                   <div className="absolute right-2.5 top-2.5 flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={() => cameraInputRef.current?.click()}
+                      onClick={() => {
+                        preparedCoverRef.current = null;
+                        setCoverFile(null);
+                        setCoverPreviewUrl((prev) => {
+                          if (prev) URL.revokeObjectURL(prev);
+                          return null;
+                        });
+                      }}
                       className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-black/70 px-2.5 text-xs font-semibold text-white hover:bg-black/85 disabled:opacity-50"
                     >
                       <Camera className="h-3.5 w-3.5" aria-hidden="true" />
@@ -389,67 +331,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
               )}
             </div>
 
-            {/* 2. Thanh trạng thái GPS bắt buộc */}
-            <div className="rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5">
-              {locating && !hasCoords ? (
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-brick)]" aria-hidden="true" />
-                  <span>Đang lấy vị trí GPS chính xác...</span>
-                </div>
-              ) : hasCoords ? (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2 text-xs">
-                    <CheckCircle2
-                      className="h-4 w-4 shrink-0 text-[var(--status-finalized)]"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate font-semibold text-[var(--ink-primary)]">
-                      {locating ? "Đang cập nhật tên địa chỉ..." : locationDisplay}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={submitting || locating}
-                    onClick={() => void locateCurrentGps()}
-                    className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--status-finalized)] hover:bg-[var(--status-finalized-soft)] disabled:opacity-50"
-                  >
-                    <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Lấy lại</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <p className="flex items-start gap-2 text-xs font-medium text-[var(--status-warning)]">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {gpsError || "Cần bật quyền vị trí GPS để mở phòng mới."}
-                    </span>
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={submitting || locating}
-                      onClick={() => void locateCurrentGps()}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--accent-brick-solid)] px-3 text-xs font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
-                    >
-                      <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Thử lại GPS</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => setMapOpen(true)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
-                    >
-                      <MapIcon className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
-                      <span>Chọn trên bản đồ</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 3. Mục Tùy chỉnh thêm (mặc định thu gọn) */}
+            {/* 2. Mục Tùy chỉnh thêm (mặc định thu gọn) */}
             <div className="overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-surface)]">
               <button
                 type="button"
@@ -571,49 +453,22 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
                     </div>
                   )}
 
-                  <div className="space-y-2">
-                    <span className="block text-xs font-semibold text-[var(--ink-primary)]">
-                      Vị trí phòng{" "}
-                      {gpsSource === "map"
-                        ? "(đã chọn trên bản đồ)"
-                        : gpsSource === "manual"
-                          ? "(đã sửa tên địa chỉ)"
-                          : gpsSource === "gps"
-                            ? "(GPS)"
-                            : ""}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => setMapOpen(true)}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60"
-                      >
-                        <MapIcon className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
-                        <span>Chọn trên bản đồ</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={submitting || locating}
-                        onClick={() => void locateCurrentGps()}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90 disabled:opacity-60"
-                      >
-                        <LocateFixed className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Lấy lại GPS</span>
-                      </button>
-                      {hasCoords && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => setManualOpen(true)}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border-paper)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-60"
-                        >
-                          <Pencil className="h-3 w-3" aria-hidden="true" />
-                          <span>Sửa tên địa chỉ</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  <LocationPickerField
+                    title="Vị trí phòng (không bắt buộc)"
+                    openSignal={optionsOpen}
+                    autoLocateOnOpen={false}
+                    allowClear
+                    disabled={submitting}
+                    value={{
+                      label: meetingLabel,
+                      lat: meetingCoords.lat,
+                      lng: meetingCoords.lng,
+                    }}
+                    onChange={(next) => {
+                      setMeetingLabel(next.label);
+                      setMeetingCoords({ lat: next.lat, lng: next.lng });
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -638,7 +493,7 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
               </button>
               <button
                 type="submit"
-                disabled={submitting || !coverFile || !hasCoords}
+                disabled={submitting || !coverFile}
                 className="min-h-11 flex-1 rounded-xl bg-[var(--accent-brick-solid)] text-sm font-semibold text-white hover:bg-[var(--accent-brick-solid-hover)] disabled:opacity-60"
               >
                 {submitting ? "Đang mở phòng..." : "Mở phòng"}
@@ -647,46 +502,6 @@ export function CreateRoomModal({ open, onClose, onCreated }: CreateRoomModalPro
           </form>
         </div>
       </ModalFrame>
-
-      <LocationMapPickerModal
-        open={mapOpen}
-        initialLat={meetingCoords.lat}
-        initialLng={meetingCoords.lng}
-        initialLabel={meetingLabel}
-        onClose={() => setMapOpen(false)}
-        onConfirm={(picked) => {
-          gpsSeqRef.current += 1;
-          setLocating(false);
-          setGpsError(null);
-          setGpsSource("map");
-          setMeetingLabel(picked.label);
-          setMeetingCoords({ lat: picked.lat, lng: picked.lng });
-          setError(null);
-        }}
-      />
-
-      <ManualAddressModal
-        open={manualOpen}
-        initialLabel={meetingLabel}
-        hasCoords={hasCoords}
-        onClose={() => setManualOpen(false)}
-        onSave={({ label, keepCoords }) => {
-          gpsSeqRef.current += 1;
-          setLocating(false);
-          setGpsError(null);
-          setMeetingLabel(label);
-          if (keepCoords) {
-            setGpsSource("manual");
-            setError(null);
-          } else {
-            setMeetingCoords({ lat: null, lng: null });
-            setGpsSource(null);
-            setError(
-              "Bạn đã bỏ giữ tọa độ cũ. Vui lòng bấm Lấy GPS hoặc Chọn trên bản đồ trước khi mở phòng.",
-            );
-          }
-        }}
-      />
     </>
   );
 }

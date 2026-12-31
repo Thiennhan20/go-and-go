@@ -24,14 +24,8 @@ const createGroupSchema = z.object({
     .nullable()
     .optional(),
   visibility: z.enum(["public", "private"]).default("public"),
-  meetingLat: z
-    .number({ message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng." })
-    .min(-90)
-    .max(90),
-  meetingLng: z
-    .number({ message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng." })
-    .min(-180)
-    .max(180),
+  meetingLat: z.number().min(-90).max(90).nullable().optional(),
+  meetingLng: z.number().min(-180).max(180).nullable().optional(),
   meetingLabel: z.string().trim().max(160).nullable().optional(),
   roomPassword: z
     .string()
@@ -114,12 +108,12 @@ export async function POST(req: Request) {
 
     const meetingLat = parseOptionalFloat(formData.get("meetingLat"));
     const meetingLng = parseOptionalFloat(formData.get("meetingLng"));
-    if (meetingLat == null || meetingLng == null) {
+    if ((meetingLat == null) !== (meetingLng == null)) {
       return noStoreJson(
         {
           error: {
-            code: "LOCATION_REQUIRED",
-            message: "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng.",
+            code: "INVALID_COORDS",
+            message: "Tọa độ vị trí không hợp lệ.",
           },
         },
         { status: 400 },
@@ -133,8 +127,8 @@ export async function POST(req: Request) {
         typeof formData.get("visibility") === "string"
           ? formData.get("visibility")
           : "public",
-      meetingLat,
-      meetingLng,
+      meetingLat: meetingLat ?? null,
+      meetingLng: meetingLng ?? null,
       meetingLabel: parseOptionalString(formData.get("meetingLabel")),
       roomPassword: parseOptionalString(formData.get("roomPassword")),
     });

@@ -1,8 +1,10 @@
 "use client";
 
 import type { DirectPhotoUploadTicket } from "@/lib/data/repository";
+import { inferMediaTypeFromMime, normalizeRequestedMediaMime } from "@/lib/domain/media";
 import type { LunchPhoto } from "@/lib/domain/types";
 import type { PreparedPhotoPair } from "./image-compress";
+import type { PreparedMediaPayload } from "./video-prepare";
 
 class DirectUploadUnavailableError extends Error {
   constructor() {
@@ -27,7 +29,7 @@ export interface PendingCommitState {
 
 export interface UploadPreparedPhotoParams {
   groupId: string;
-  prepared: PreparedPhotoPair;
+  prepared: PreparedPhotoPair | PreparedMediaPayload;
   caption?: string;
   locationLabel?: string;
   locationLat?: number | null;
@@ -57,6 +59,7 @@ function sendAbortTicketBeacon(groupId: string, photoId: string) {
 function putFilePresigned(
   uploadUrl: string,
   file: File,
+  contentType: string,
   onProgress?: (loaded: number, total: number) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -68,7 +71,7 @@ function putFilePresigned(
 
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", uploadUrl);
-    xhr.setRequestHeader("Content-Type", file.type || "image/jpeg");
+    xhr.setRequestHeader("Content-Type", contentType || file.type || "application/octet-stream");
 
     const onAbortSignal = () => xhr.abort();
     signal?.addEventListener("abort", onAbortSignal, { once: true });
@@ -185,6 +188,9 @@ async function commitUploadedTicket(params: {
   groupId: string;
   ticket: DirectPhotoUploadTicket;
   includeThumb: boolean;
+  mimeType: string;
+  mediaType: "image" | "video";
+  durationSeconds?: number | null;
   width: number;
   height: number;
   caption?: string;
@@ -197,6 +203,9 @@ async function commitUploadedTicket(params: {
     groupId,
     ticket,
     includeThumb,
+    mimeType,
+    mediaType,
+    durationSeconds,
     width,
     height,
     caption,
@@ -213,6 +222,9 @@ async function commitUploadedTicket(params: {
       photoId: ticket.photoId,
       objectKey: ticket.objectKey,
       thumbKey: includeThumb ? ticket.thumbKey : null,
+      mimeType,
+      mediaType,
+      durationSeconds: mediaType === "video" ? durationSeconds ?? null : null,
       width: width > 0 ? width : null,
       height: height > 0 ? height : null,
       caption: caption || null,
@@ -228,7 +240,7 @@ async function commitUploadedTicket(params: {
     error?: { message?: string };
   };
   if (!commitRes.ok || !commitJson.photo) {
-    throw new Error(commitJson.error?.message || "Không thể lưu thông tin ảnh.");
+    throw new Error(commitJson.error?.message || "Không thể lưu thông tin tệp.");
   }
 
   return commitJson.photo;
@@ -251,6 +263,12 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
 
   throwIfAborted(signal);
 
+  const resolvedMime =
+    prepared.mimeType ??
+    normalizeRequestedMediaMime(prepared.full.file.type, prepared.full.file.name) ??
+    "image/jpeg";
+  const resolvedMediaType = prepared.mediaType ?? inferMediaTypeFromMime(resolvedMime);
+
   // Nếu đã PUT xong ở lần thử trước và chỉ rớt mạng lúc commit -> commit lại idempotent
   if (existingCommit) {
     onProgress?.(0.88);
@@ -258,6 +276,9 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
       groupId,
       ticket: existingCommit.ticket,
       includeThumb: existingCommit.thumbUploaded,
+      mimeType: existingCommit.ticket.contentType || resolvedMime,
+      mediaType: existingCommit.ticket.mediaType || resolvedMediaType,
+      durationSeconds: prepared.durationSeconds ?? null,
       width: prepared.full.width,
       height: prepared.full.height,
       caption,
@@ -270,7 +291,10 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     return photo;
   }
 
-  const hasSeparateThumb = prepared.thumb.file !== prepared.full.file;
+  const hasSeparateThumb =
+    "hasSeparateThumb" in prepared
+      ? Boolean(prepared.hasSeparateThumb) && prepared.thumb.file !== prepared.full.file
+      : prepared.thumb.file !== prepared.full.file;
 
   const presignRes = await fetch(`/api/groups/${groupId}/photos/presign`, {
     method: "POST",
@@ -278,6 +302,9 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     body: JSON.stringify({
       sizeBytes: prepared.full.file.size,
       thumbSizeBytes: hasSeparateThumb ? prepared.thumb.file.size : null,
+      mimeType: resolvedMime,
+      mediaType: resolvedMediaType,
+      fileName: prepared.full.file.name,
     }),
     signal,
   });
@@ -285,7 +312,12 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     const errJson = (await presignRes.json().catch(() => ({}))) as {
       error?: { message?: string };
     };
-    throw new Error(errJson.error?.message || "Không thể tạo phiên tải ảnh.");
+    throw new Error(
+      errJson.error?.message ||
+        (resolvedMediaType === "video"
+          ? "Không thể tạo phiên tải video."
+          : "Không thể tạo phiên tải ảnh."),
+    );
   }
 
   const ticket = (await presignRes.json()) as DirectPhotoUploadTicket;
@@ -310,6 +342,7 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     putFilePresigned(
       ticket.uploadUrl,
       prepared.full.file,
+      ticket.contentType || resolvedMime,
       (loaded) => {
         fullLoaded = loaded;
         reportPutProgress();
@@ -322,6 +355,7 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
       ? putFilePresigned(
           ticket.thumbUploadUrl,
           prepared.thumb.file,
+          ticket.thumbContentType || "image/jpeg",
           (loaded) => {
             thumbLoaded = loaded;
             reportPutProgress();
@@ -342,13 +376,13 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     throw new UploadAbortedError();
   }
 
-  // Nếu ảnh gốc thất bại -> dọn ticket dở dang trên R2
+  // Nếu tệp gốc thất bại -> dọn ticket dở dang trên R2
   if (fullOutcome.status === "rejected") {
     sendAbortTicketBeacon(groupId, ticket.photoId);
     throw fullOutcome.reason;
   }
 
-  // Nếu ảnh gốc THÀNH CÔNG nhưng thumb bị lỗi (không phải abort) -> vẫn commit ảnh gốc không kèm thumb
+  // Nếu tệp gốc THÀNH CÔNG nhưng thumb bị lỗi (không phải abort) -> vẫn commit tệp gốc không kèm thumb
   if (thumbOutcome.status === "rejected" && thumbOutcome.reason instanceof UploadAbortedError) {
     sendAbortTicketBeacon(groupId, ticket.photoId);
     throw thumbOutcome.reason;
@@ -362,6 +396,9 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
     groupId,
     ticket,
     includeThumb: thumbUploaded,
+    mimeType: ticket.contentType || resolvedMime,
+    mediaType: ticket.mediaType || resolvedMediaType,
+    durationSeconds: prepared.durationSeconds ?? null,
     width: prepared.full.width,
     height: prepared.full.height,
     caption,
@@ -378,14 +415,27 @@ async function tryDirectR2Upload(params: UploadPreparedPhotoParams): Promise<Lun
 export async function uploadPreparedPhoto(
   params: UploadPreparedPhotoParams,
 ): Promise<LunchPhoto> {
-  // Nếu ảnh chưa được nén thành JPEG (ví dụ browser trả raw PNG/WebP), đi thẳng multipart
-  // để server sanitize EXIF & MIME nhất quán, tránh lỗi 403 SigV4 Content-Type trên R2 PUT.
-  const fullMime = params.prepared.full.file.type || "image/jpeg";
-  const thumbMime = params.prepared.thumb.file.type || "image/jpeg";
-  const canUseDirectPut =
-    !directR2UnavailableForSession &&
-    fullMime === "image/jpeg" &&
-    thumbMime === "image/jpeg";
+  const resolvedMime =
+    params.prepared.mimeType ??
+    normalizeRequestedMediaMime(params.prepared.full.file.type, params.prepared.full.file.name);
+  const resolvedMediaType =
+    params.prepared.mediaType ?? (resolvedMime ? inferMediaTypeFromMime(resolvedMime) : "image");
+
+  // Video BẮT BUỘC đi thẳng lên Cloudflare R2 — tuyệt đối không fallback multipart qua Worker (tránh OOM 100 MB).
+  if (resolvedMediaType === "video") {
+    try {
+      return await tryDirectR2Upload(params);
+    } catch (err) {
+      if (err instanceof DirectUploadUnavailableError) {
+        throw new Error(
+          "Không thể tải video trực tiếp lên Cloudflare R2. Vui lòng kiểm tra kết nối mạng hoặc cấu hình CORS của R2.",
+        );
+      }
+      throw err;
+    }
+  }
+
+  const canUseDirectPut = !directR2UnavailableForSession && Boolean(resolvedMime);
 
   if (canUseDirectPut) {
     try {

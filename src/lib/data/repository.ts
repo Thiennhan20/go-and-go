@@ -54,8 +54,8 @@ export interface RealtimeTokenResult {
 export interface CreateGroupInput {
   name?: string | null;
   visibility?: RoomVisibility;
-  meetingLat: number;
-  meetingLng: number;
+  meetingLat?: number | null;
+  meetingLng?: number | null;
   meetingLabel?: string | null;
   roomPassword?: string | null;
   coverBuffer: Buffer;
@@ -82,6 +82,9 @@ export interface UploadPhotoInput {
 export interface CreatePhotoUploadTicketInput {
   sizeBytes: number;
   thumbSizeBytes?: number | null;
+  mimeType?: string | null;
+  mediaType?: "image" | "video" | null;
+  fileName?: string | null;
 }
 
 export interface DirectPhotoUploadTicket {
@@ -90,6 +93,9 @@ export interface DirectPhotoUploadTicket {
   thumbKey: string | null;
   uploadUrl: string;
   thumbUploadUrl: string | null;
+  contentType: string;
+  thumbContentType: string | null;
+  mediaType: "image" | "video";
   expiresIn: number;
 }
 
@@ -97,6 +103,9 @@ export interface CommitDirectPhotoInput {
   photoId: string;
   objectKey: string;
   thumbKey?: string | null;
+  mimeType?: string | null;
+  mediaType?: "image" | "video" | null;
+  durationSeconds?: number | null;
   width?: number | null;
   height?: number | null;
   caption?: string | null;

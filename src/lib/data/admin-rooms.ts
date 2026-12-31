@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { AppError } from "@/lib/data/repository";
 import { AVATAR_URL_TTL, COVER_URL_TTL, POST_PHOTO_URL_TTL } from "@/lib/data/supabase/mappers";
+import { isVideoMime, type MediaKind } from "@/lib/domain/media";
 import {
   buildKeysetCursorFilter,
   clampPageLimit,
@@ -104,6 +105,9 @@ export interface AdminRoomPhotoDto {
   uploadedByName: string;
   caption: string | null;
   locationLabel: string | null;
+  mimeType: string;
+  mediaType: MediaKind;
+  durationSeconds?: number | null;
   sizeBytes: number;
   likeCount: number;
   signedUrl: string;
@@ -552,7 +556,7 @@ export async function getAdminRoomDetail(
     adminClient
       .from("lunch_photos")
       .select(
-        "id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
+        "id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
       )
       .eq("group_id", groupId)
       .order("created_at", { ascending: false })
@@ -609,6 +613,7 @@ export async function getAdminRoomDetail(
     uploaded_by: string;
     caption: string | null;
     location_label: string | null;
+    mime_type: string;
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
@@ -656,7 +661,7 @@ export async function getAdminRoomDetail(
             ? createPresignedR2Url(p.thumbnail_storage_path, POST_PHOTO_URL_TTL).catch(() => "")
             : Promise.resolve(""),
         ]);
-        return { id: p.id, signedUrl, thumbnailUrl: thumbUrl || signedUrl };
+        return { id: p.id, signedUrl, thumbnailUrl: thumbUrl };
       }),
     ),
   ]);
@@ -748,18 +753,25 @@ export async function getAdminRoomDetail(
     })),
     photos: photoRows.map((p) => {
       const urls = signedPhotoMap.get(p.id);
+      const mediaType: MediaKind = isVideoMime(p.mime_type) ? "video" : "image";
       return {
         id: p.id,
         uploadedBy: p.uploaded_by,
         uploadedByName: profileMap.get(p.uploaded_by)?.display_name?.trim() || "Thành viên",
         caption: p.caption,
         locationLabel: p.location_label,
+        mimeType: p.mime_type,
+        mediaType,
+        durationSeconds: null,
         sizeBytes: p.size_bytes,
         likeCount: Array.isArray(p.photo_likes)
           ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)
           : 0,
         signedUrl: urls?.signedUrl ?? "",
-        thumbnailUrl: urls?.thumbnailUrl ?? "",
+        thumbnailUrl:
+          mediaType === "video"
+            ? urls?.thumbnailUrl ?? ""
+            : urls?.thumbnailUrl || urls?.signedUrl || "",
         deletedAt: p.deleted_at ?? null,
         deletedBy: p.deleted_by ?? null,
         isDeleted: Boolean(p.deleted_at),

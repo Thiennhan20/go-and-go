@@ -3,6 +3,7 @@
 import {
   Camera,
   CheckCircle2,
+  Film,
   ImagePlus,
   Loader2,
   MapPin,
@@ -12,18 +13,26 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LocationPickerField } from "@/components/location/LocationPickerField";
+import { LiveCameraCapture } from "@/components/photos/LiveCameraCapture";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { trackEvent } from "@/lib/analytics/client";
 import {
-  isLikelyImageFile,
   type PreparedPhotoPair,
   preparePhotoPairInBrowser,
 } from "@/lib/client/image-compress";
+import {
+  classifySelectedMediaFile,
+  isHeicFile,
+  MAX_POST_VIDEO_BYTES,
+  MAX_RAW_IMAGE_CLIENT_BYTES,
+  ROOM_MEDIA_ACCEPT,
+} from "@/lib/client/media-file-core";
 import {
   type PendingCommitState,
   UploadAbortedError,
   uploadPreparedPhoto,
 } from "@/lib/client/photo-uploader";
+import { type PreparedMediaPayload, prepareVideoInBrowser } from "@/lib/client/video-prepare";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -41,8 +50,11 @@ interface PhotoUploadSheetProps {
 interface QueuedPhotoItem {
   id: string;
   file: File;
+  kind: "image" | "video";
+  isHeic?: boolean;
   previewUrl: string;
-  prepared?: PreparedPhotoPair;
+  previewFailed?: boolean;
+  prepared?: PreparedPhotoPair | PreparedMediaPayload;
   pendingCommit?: PendingCommitState | null;
   progress: number;
   status: "pending" | "compressing" | "uploading" | "done" | "error";
@@ -51,7 +63,8 @@ interface QueuedPhotoItem {
 
 const MAX_BATCH_FILES = 10;
 
-function getSafeUploadConcurrency(): number {
+function getSafeUploadConcurrency(hasVideos: boolean): number {
+  if (hasVideos) return 1;
   if (typeof window === "undefined") return 1;
   const isSmallOrTouch =
     window.innerWidth < 768 ||
@@ -69,19 +82,19 @@ export function PhotoUploadSheet({
   onClose,
   onUploaded,
 }: PhotoUploadSheetProps) {
-  const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const previewUrlsRef = useRef<Set<string>>(new Set());
   const itemsRef = useRef<QueuedPhotoItem[]>([]);
 
   const [items, setItems] = useState<QueuedPhotoItem[]>([]);
+  const [cameraCollapsed, setCameraCollapsed] = useState(false);
   const [caption, setCaption] = useState("");
-  const [locationLabel, setLocationLabel] = useState(defaultLocationLabel || "");
+  const [locationLabel, setLocationLabel] = useState("");
   const [locationCoords, setLocationCoords] = useState<{
     lat: number | null;
     lng: number | null;
-  }>({ lat: defaultLat, lng: defaultLng });
+  }>({ lat: null, lng: null });
   const [locationExpanded, setLocationExpanded] = useState(false);
 
   const [uploading, setUploading] = useState(false);
@@ -106,8 +119,9 @@ export function PhotoUploadSheet({
 
   useEffect(() => {
     if (open) {
-      setLocationLabel(defaultLocationLabel || "");
-      setLocationCoords({ lat: defaultLat, lng: defaultLng });
+      setCameraCollapsed(false);
+      setLocationLabel("");
+      setLocationCoords({ lat: null, lng: null });
       setLocationExpanded(false);
       setErrorMessage(null);
       setUploading(false);
@@ -116,18 +130,21 @@ export function PhotoUploadSheet({
       abortControllerRef.current = null;
       revokeAllPreviews();
       setItems([]);
+      setCameraCollapsed(false);
       setCaption("");
+      setLocationLabel("");
+      setLocationCoords({ lat: null, lng: null });
       setLocationExpanded(false);
       setUploading(false);
       setErrorMessage(null);
     }
-  }, [open, defaultLocationLabel, defaultLat, defaultLng]);
+  }, [open]);
 
   useBodyScrollLock(open);
 
   if (!open) return null;
 
-  function handleFilesSelected(fileList: FileList | null) {
+  function handleFilesSelected(fileList: FileList | File[] | null) {
     if (!fileList || fileList.length === 0) return;
     setErrorMessage(null);
 
@@ -135,28 +152,35 @@ export function PhotoUploadSheet({
     const next: QueuedPhotoItem[] = [];
 
     for (const file of incoming) {
-      if (items.length + next.length >= MAX_BATCH_FILES) {
+      if (itemsRef.current.length + next.length >= MAX_BATCH_FILES) {
         setErrorMessage(
-          `Mỗi lượt chọn tối đa ${MAX_BATCH_FILES} ảnh (bạn có thể đăng nhiều lượt tùy thích).`,
+          `Mỗi lượt chọn tối đa ${MAX_BATCH_FILES} ảnh/video (bạn có thể đăng nhiều lượt tùy thích).`,
         );
         break;
       }
-      if (!isLikelyImageFile(file)) {
-        setErrorMessage("Chỉ hỗ trợ ảnh JPEG, PNG, WebP hoặc ảnh chụp trực tiếp.");
+      const kind = classifySelectedMediaFile(file);
+      if (!kind) {
+        setErrorMessage(
+          "Định dạng chưa hỗ trợ. Ảnh: JPG/PNG/WebP/GIF/AVIF/HEIC/BMP. Video: MP4/MOV/WebM/M4V/3GP/OGG/MKV.",
+        );
         continue;
       }
-      if (file.size > 15 * 1024 * 1024) {
-        setErrorMessage(`Ảnh "${file.name}" quá lớn (tối đa 15 MB trước khi nén).`);
+      if (kind === "image" && file.size > MAX_RAW_IMAGE_CLIENT_BYTES) {
+        setErrorMessage(`Ảnh "${file.name}" quá lớn (tối đa 30 MB trước khi nén).`);
+        continue;
+      }
+      if (kind === "video" && file.size > MAX_POST_VIDEO_BYTES) {
+        setErrorMessage(`Video "${file.name}" quá lớn (tối đa 100 MB).`);
         continue;
       }
       const itemId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const previewUrl = URL.createObjectURL(file);
       previewUrlsRef.current.add(previewUrl);
-      // Không nén đồng thời 10 ảnh ngay khi chọn để tránh tràn RAM/crash trên Safari iOS.
-      // Việc nén chạy lười (lazy) tuần tự bên trong worker pool khi bấm Đăng ảnh.
       next.push({
         id: itemId,
         file,
+        kind,
+        isHeic: kind === "image" && isHeicFile(file),
         previewUrl,
         progress: 0,
         status: "pending",
@@ -222,7 +246,10 @@ export function PhotoUploadSheet({
           let prepared = current.prepared;
           if (!prepared) {
             updateItem(currentId, { status: "compressing", progress: 4, error: undefined });
-            prepared = await preparePhotoPairInBrowser(current.file, `photo-${currentId}`);
+            prepared =
+              current.kind === "video"
+                ? await prepareVideoInBrowser(current.file, `video-${currentId}`)
+                : await preparePhotoPairInBrowser(current.file, `photo-${currentId}`);
             if (controller.signal.aborted) {
               aborted = true;
               updateItem(currentId, { prepared, status: "pending", progress: 0 });
@@ -275,7 +302,8 @@ export function PhotoUploadSheet({
       }
     }
 
-    const workerCount = Math.min(getSafeUploadConcurrency(), targets.length);
+    const hasVideos = targets.some((it) => it.kind === "video");
+    const workerCount = Math.min(getSafeUploadConcurrency(hasVideos), targets.length);
     await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
     if (abortControllerRef.current === controller) {
@@ -284,12 +312,12 @@ export function PhotoUploadSheet({
     setUploading(false);
 
     if (aborted) {
-      setErrorMessage("Đã hủy tải lên. Các ảnh hoàn tất vẫn được giữ, bạn có thể bấm tiếp tục.");
+      setErrorMessage("Đã hủy tải lên. Các mục hoàn tất vẫn được giữ, bạn có thể bấm tiếp tục.");
     } else if (failedCount === 0) {
       onClose();
     } else {
       setErrorMessage(
-        `${failedCount} ảnh chưa tải lên được. Bạn bấm "Thử lại" cho các ảnh lỗi nhé.`,
+        `${failedCount} mục chưa tải lên được. Bạn bấm "Thử lại" cho các mục lỗi nhé.`,
       );
     }
   }
@@ -314,7 +342,7 @@ export function PhotoUploadSheet({
       <header className="modal-header items-center border-b border-[var(--border-paper)] pb-3">
         <div className="min-w-0">
           <h2 id="photo-upload-title" className="text-lg font-bold text-[var(--ink-primary)]">
-            Đăng ảnh vào phòng
+            Đăng ảnh &amp; video vào phòng
           </h2>
           <p className="mt-0.5 truncate text-sm text-[var(--ink-secondary)]">
             Phòng: <span className="font-semibold text-[var(--ink-primary)]">{roomName}</span>
@@ -332,21 +360,10 @@ export function PhotoUploadSheet({
       </header>
       <div className="modal-content flex-1 overflow-y-auto pt-4">
         <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="sr-only"
-          onChange={(e) => {
-            handleFilesSelected(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <input
           ref={galleryInputRef}
           type="file"
           multiple
-          accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
+          accept={ROOM_MEDIA_ACCEPT}
           className="sr-only"
           onChange={(e) => {
             handleFilesSelected(e.target.files);
@@ -354,26 +371,41 @@ export function PhotoUploadSheet({
           }}
         />
 
-        <div className="mt-2 grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            disabled={uploading || items.length >= MAX_BATCH_FILES}
-            onClick={() => cameraInputRef.current?.click()}
-            className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-          >
-            <Camera className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
-            <span>Chụp ảnh</span>
-          </button>
-          <button
-            type="button"
-            disabled={uploading || items.length >= MAX_BATCH_FILES}
-            onClick={() => galleryInputRef.current?.click()}
-            className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-          >
-            <ImagePlus className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
-            <span>Chọn nhiều ảnh</span>
-          </button>
-        </div>
+        {!cameraCollapsed && items.length < MAX_BATCH_FILES ? (
+          <LiveCameraCapture
+            active={open && !cameraCollapsed && !uploading && items.length < MAX_BATCH_FILES}
+            disabled={uploading}
+            onCapture={(file) => handleFilesSelected([file])}
+            onPickGallery={() => galleryInputRef.current?.click()}
+            galleryLabel="Ảnh / Video"
+            captureLabel="Chụp ảnh vào phòng"
+            statusBadge={items.length > 0 ? `${items.length}/${MAX_BATCH_FILES} mục` : null}
+            onCollapse={items.length > 0 ? () => setCameraCollapsed(true) : undefined}
+          />
+        ) : (
+          items.length < MAX_BATCH_FILES && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => setCameraCollapsed(false)}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              >
+                <Camera className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
+                <span>Mở camera</span>
+              </button>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+              >
+                <ImagePlus className="h-4 w-4 text-[var(--accent-brick)]" aria-hidden="true" />
+                <span>Chọn thêm ảnh/video</span>
+              </button>
+            </div>
+          )
+        )}
 
         {errorMessage && (
           <div
@@ -388,7 +420,7 @@ export function PhotoUploadSheet({
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
               <span className="font-semibold">
-                Đã chọn {items.length}/{MAX_BATCH_FILES} ảnh
+                Đã chọn {items.length}/{MAX_BATCH_FILES} mục
                 {doneCount > 0 ? ` · Đã xong ${doneCount}` : ""}
               </span>
               {!uploading && (
@@ -411,16 +443,49 @@ export function PhotoUploadSheet({
                   key={item.id}
                   className="relative overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-subtle)]"
                 >
-                  <img
-                    src={item.previewUrl}
-                    alt="Xem trước ảnh"
-                    className="h-24 w-full object-cover"
-                  />
+                  {item.kind === "video" ? (
+                    <div className="relative h-24 w-full bg-black">
+                      <video
+                        src={item.previewUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="h-24 w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 left-1 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        <Film className="h-3 w-3" aria-hidden="true" />
+                        <span>Video</span>
+                      </span>
+                    </div>
+                  ) : item.previewFailed ? (
+                    <div className="flex h-24 w-full flex-col items-center justify-center gap-1 bg-[var(--bg-subtle)] px-2 text-center text-[var(--ink-secondary)]">
+                      <ImagePlus className="h-5 w-5 text-[var(--accent-brick)]" aria-hidden="true" />
+                      <span className="text-[10px] font-bold uppercase tracking-wide">
+                        {item.isHeic ? "HEIC" : "Ảnh"}
+                      </span>
+                      <span className="text-[9px] text-[var(--ink-muted)]">Sẽ tự chuyển đổi</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={item.previewUrl}
+                      alt="Xem trước ảnh"
+                      onError={() =>
+                        setItems((prev) =>
+                          prev.map((it) => (it.id === item.id ? { ...it, previewFailed: true } : it)),
+                        )
+                      }
+                      className="h-24 w-full object-cover"
+                    />
+                  )}
                   {(item.status === "compressing" || item.status === "uploading") && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 px-1.5 text-white">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       <span className="text-[10px] font-semibold tabular-nums">
-                        {item.status === "compressing" ? "Đang nén..." : `${item.progress}%`}
+                        {item.status === "compressing"
+                          ? item.kind === "video"
+                            ? "Đang chuẩn bị..."
+                            : "Đang nén..."
+                          : `${item.progress}%`}
                       </span>
                       <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
                         <div
@@ -476,66 +541,108 @@ export function PhotoUploadSheet({
               />
             </div>
 
-            <div className="space-y-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
-                  <MapPin
-                    className="h-3.5 w-3.5 shrink-0 text-[var(--accent-brick)]"
-                    aria-hidden="true"
-                  />
-                  <span className="shrink-0 font-semibold text-[var(--ink-primary)]">
-                    {defaultLocationLabel &&
-                    locationLabel === defaultLocationLabel &&
-                    locationCoords.lat === defaultLat &&
-                    locationCoords.lng === defaultLng
-                      ? "Theo vị trí phòng:"
-                      : "Địa điểm chụp:"}
-                  </span>
-                  <span className="truncate">
-                    {locationLabel.trim() ||
-                      (locationCoords.lat != null && locationCoords.lng != null
-                        ? `${locationCoords.lat.toFixed(4)}, ${locationCoords.lng.toFixed(4)}`
-                        : "Không gắn")}
-                  </span>
+            {(() => {
+              const hasRoomDefaultLocation = Boolean(
+                defaultLocationLabel?.trim() || (defaultLat != null && defaultLng != null),
+              );
+              const hasPhotoLocation = Boolean(
+                locationLabel.trim() || (locationCoords.lat != null && locationCoords.lng != null),
+              );
+              const matchesRoomDefault =
+                hasRoomDefaultLocation &&
+                locationLabel === (defaultLocationLabel || "") &&
+                locationCoords.lat === defaultLat &&
+                locationCoords.lng === defaultLng;
+
+              if (!hasPhotoLocation && !locationExpanded) {
+                return (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => setLocationExpanded(true)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+                    >
+                      <MapPin className="h-3.5 w-3.5 text-[var(--accent-brick)]" aria-hidden="true" />
+                      <span>+ Thêm vị trí (không bắt buộc)</span>
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-2 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+                      <MapPin
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent-brick)]"
+                        aria-hidden="true"
+                      />
+                      <span className="shrink-0 font-semibold text-[var(--ink-primary)]">
+                        {matchesRoomDefault ? "Theo vị trí phòng:" : "Vị trí ảnh:"}
+                      </span>
+                      <span className="truncate">
+                        {locationLabel.trim() ||
+                          (locationCoords.lat != null && locationCoords.lng != null
+                            ? `${locationCoords.lat.toFixed(4)}, ${locationCoords.lng.toFixed(4)}`
+                            : "Chưa gắn")}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {hasRoomDefaultLocation && !matchesRoomDefault && (
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => {
+                            setLocationLabel(defaultLocationLabel || "");
+                            setLocationCoords({ lat: defaultLat, lng: defaultLng });
+                          }}
+                          className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border-paper)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--status-finalized)] hover:bg-[var(--status-finalized-soft)] disabled:opacity-50"
+                        >
+                          Dùng vị trí phòng
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => setLocationExpanded((prev) => !prev)}
+                        className="inline-flex min-h-8 shrink-0 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+                      >
+                        {locationExpanded ? "Thu gọn" : "Đổi"}
+                      </button>
+                    </div>
+                  </div>
+                  {locationExpanded && (
+                    <LocationPickerField
+                      title="Chọn vị trí ảnh (không bắt buộc)"
+                      openSignal={locationExpanded}
+                      autoLocateOnOpen={false}
+                      allowClear
+                      disabled={uploading}
+                      value={{
+                        label: locationLabel,
+                        lat: locationCoords.lat,
+                        lng: locationCoords.lng,
+                      }}
+                      onChange={(next) => {
+                        setLocationLabel(next.label);
+                        setLocationCoords({ lat: next.lat, lng: next.lng });
+                      }}
+                    />
+                  )}
                 </div>
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() => setLocationExpanded((prev) => !prev)}
-                  className="inline-flex min-h-8 shrink-0 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
-                >
-                  {locationExpanded ? "Thu gọn" : "Đổi"}
-                </button>
-              </div>
-              {locationExpanded && (
-                <LocationPickerField
-                  title="Chọn địa điểm chụp ảnh"
-                  openSignal={locationExpanded}
-                  autoLocateOnOpen={!locationLabel.trim() && locationCoords.lat == null}
-                  allowClear
-                  disabled={uploading}
-                  value={{
-                    label: locationLabel,
-                    lat: locationCoords.lat,
-                    lng: locationCoords.lng,
-                  }}
-                  onChange={(next) => {
-                    setLocationLabel(next.label);
-                    setLocationCoords({ lat: next.lat, lng: next.lng });
-                  }}
-                />
-              )}
-            </div>
+              );
+            })()}
 
             {uploading && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)]">
-                  <span>Đang tối ưu &amp; tải ảnh lên...</span>
+                  <span>Đang tối ưu &amp; tải lên...</span>
                   <span className="tabular-nums font-semibold">{overallProgress}%</span>
                 </div>
                 <div
                   role="progressbar"
-                  aria-label="Tiến trình tải ảnh"
+                  aria-label="Tiến trình tải ảnh và video"
                   aria-valuenow={overallProgress}
                   aria-valuemin={0}
                   aria-valuemax={100}
@@ -581,7 +688,7 @@ export function PhotoUploadSheet({
                     ? `Đang tải (${doneCount}/${items.length})...`
                     : items.some((it) => it.status === "error")
                       ? `Thử lại (${remainingToUpload})`
-                      : `Đăng ${remainingToUpload} ảnh`}
+                      : `Đăng ${remainingToUpload} mục`}
                 </span>
               </button>
             </div>

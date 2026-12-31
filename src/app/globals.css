@@ -231,6 +231,15 @@
   animation: seasonal-emblem-sway 2.8s ease-in-out infinite;
 }
 
+.app-splash-layer {
+  display: none;
+}
+
+html[data-splash="1"] .app-splash-layer,
+.app-splash-layer[data-active="true"] {
+  display: flex;
+}
+
 @keyframes pin-gentle-float {
   0%,
   100% {

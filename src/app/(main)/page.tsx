@@ -1,7 +1,5 @@
 import { cookies } from "next/headers";
-import { Suspense } from "react";
 import { LobbyClient } from "@/components/lobby/LobbyClient";
-import { LobbyPageFallback } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 import { isR2Configured, isSupabaseConfigured } from "@/lib/env";
@@ -12,7 +10,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-async function LobbyDataLoader() {
+export default async function HomePage() {
   const repo = getPageRepository();
   let initialError: string | null = null;
 
@@ -42,13 +40,5 @@ async function LobbyDataLoader() {
       initialSeasonal={initialSeasonal}
       initialBannerDismissed={initialBannerDismissed}
     />
-  );
-}
-
-export default function HomePage() {
-  return (
-    <Suspense fallback={<LobbyPageFallback />}>
-      <LobbyDataLoader />
-    </Suspense>
   );
 }

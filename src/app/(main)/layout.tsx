@@ -9,18 +9,10 @@ import { getMaintenanceGateState } from "@/lib/data/app-settings";
 import { getRequestActiveSeasonalPayload } from "@/lib/data/seasonal";
 
 async function MainProfileSync() {
-  const [profile, seasonal] = await Promise.all([
-    getPageRepository()
-      .getCurrentProfile()
-      .catch(() => null),
-    getRequestActiveSeasonalPayload(),
-  ]);
-  return (
-    <>
-      <MainProfileHydrator initialProfile={profile} />
-      <SeasonalHydrator initialSeasonal={seasonal} />
-    </>
-  );
+  const profile = await getPageRepository()
+    .getCurrentProfile()
+    .catch(() => null);
+  return <MainProfileHydrator initialProfile={profile} />;
 }
 
 export default async function MainLayout({
@@ -28,7 +20,10 @@ export default async function MainLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const { blocked, isAdminBypass, settings } = await getMaintenanceGateState();
+  const [{ blocked, isAdminBypass, settings }, seasonal] = await Promise.all([
+    getMaintenanceGateState(),
+    getRequestActiveSeasonalPayload().catch(() => null),
+  ]);
   if (blocked) {
     return <MaintenanceScreen message={settings.maintenanceMessage} />;
   }
@@ -53,16 +48,19 @@ export default async function MainLayout({
   }
 
   return (
-    <MainShell
-      topBanner={topBanner}
-      profileSync={
-        <Suspense fallback={null}>
-          <MainProfileSync />
-        </Suspense>
-      }
-    >
-      {children}
-    </MainShell>
+    <>
+      <SeasonalHydrator initialSeasonal={seasonal} />
+      <MainShell
+        topBanner={topBanner}
+        profileSync={
+          <Suspense fallback={null}>
+            <MainProfileSync />
+          </Suspense>
+        }
+      >
+        {children}
+      </MainShell>
+    </>
   );
 }
 

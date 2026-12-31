@@ -1,5 +1,20 @@
 "use client";
 
+import {
+  MAX_POST_IMAGE_BYTES,
+  type MediaKind,
+  type SupportedMediaMime,
+} from "../domain/media";
+import {
+  isAnimatedWebpBytes,
+  isGifFile,
+  isHeicFile,
+  isLikelyImageFile,
+  isWebpFile,
+} from "./media-file-core";
+
+export { isHeicFile, isLikelyImageFile };
+
 export interface CompressedPhotoResult {
   file: File;
   width: number;
@@ -14,28 +29,17 @@ export interface CompressPhotoOptions {
 export interface PreparedPhotoPair {
   full: CompressedPhotoResult;
   thumb: CompressedPhotoResult;
+  mediaType?: MediaKind;
+  mimeType?: SupportedMediaMime;
+  durationSeconds?: number | null;
 }
 
-const IMAGE_EXTENSION_RE = /\.(jpe?g|png|webp|heic|heif|gif)$/i;
-const HEIC_FILE_RE = /\.(heic|heif)$/i;
-
-export function isHeicFile(file: File): boolean {
-  const mime = (file.type || "").toLowerCase();
-  if (mime === "image/heic" || mime === "image/heif") return true;
-  return HEIC_FILE_RE.test(file.name || "");
-}
-
-/**
- * Một số máy Android / WebView Zalo trả `file.type === ""` hoặc `"application/octet-stream"`.
- * Kiểm tra thêm phần mở rộng tệp để không chặn oan ảnh chụp thật.
- */
-export function isLikelyImageFile(file: File): boolean {
-  if (file.type.startsWith("image/")) return true;
-  if (!file.type || file.type === "application/octet-stream") {
-    return IMAGE_EXTENSION_RE.test(file.name || "");
-  }
-  return false;
-}
+type DecodedImageSource = {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  release: () => void;
+};
 
 function releaseCanvas(canvas: HTMLCanvasElement | null | undefined) {
   if (!canvas) return;
@@ -93,14 +97,35 @@ async function exportJpegWithinLimit(
   return new File([blob], fileName, { type: "image/jpeg" });
 }
 
-async function decodeImageSource(
-  file: File,
-): Promise<{
-  source: CanvasImageSource;
-  width: number;
-  height: number;
-  release: () => void;
-} | null> {
+async function decodeWithLazyHeicTo(file: File): Promise<DecodedImageSource | null> {
+  try {
+    const mod = await import("heic-to/csp");
+    const looksHeic = isHeicFile(file) || (await mod.isHeic(file).catch(() => false));
+    if (!looksHeic) return null;
+
+    if (typeof createImageBitmap === "function") {
+      try {
+        const bitmap = await mod.heicTo({ blob: file, type: "bitmap" });
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          release: () => bitmap.close(),
+        };
+      } catch {
+        // Fallback sang chuyển sang Blob JPEG nếu browser không hỗ trợ bitmap trực tiếp
+      }
+    }
+
+    const jpegBlob = await mod.heicTo({ blob: file, type: "image/jpeg", quality: 0.92 });
+    const convertedFile = new File([jpegBlob], "converted.jpg", { type: "image/jpeg" });
+    return await decodeNativeImageSource(convertedFile);
+  } catch {
+    return null;
+  }
+}
+
+async function decodeNativeImageSource(file: File): Promise<DecodedImageSource | null> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
@@ -135,6 +160,32 @@ async function decodeImageSource(
   }
 }
 
+async function decodeImageSource(file: File): Promise<DecodedImageSource | null> {
+  const nativeDecoded = await decodeNativeImageSource(file);
+  if (nativeDecoded) return nativeDecoded;
+
+  // Lazy-load heic-to/csp chỉ khi browser không tự decode được (ví dụ Chrome/Firefox trên Windows/Android)
+  return decodeWithLazyHeicTo(file);
+}
+
+async function detectAnimatedImageMime(file: File): Promise<"image/gif" | "image/webp" | null> {
+  if (isGifFile(file)) {
+    return "image/gif";
+  }
+  if (isWebpFile(file)) {
+    try {
+      const slice = file.slice(0, 4096);
+      const bytes = new Uint8Array(await slice.arrayBuffer());
+      if (isAnimatedWebpBytes(bytes)) {
+        return "image/webp";
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Nén ảnh phía trình duyệt giữ nguyên chất lượng cao (mặc định Full HD+ 2048px, JPEG 0.90),
  * tự hạ nén (0.82 -> 0.72) nếu ảnh 48MP-50MP trên điện thoại vẫn vượt ngưỡng 4.6 MB,
@@ -152,10 +203,12 @@ export async function compressPhotoInBrowser(
   if (!decoded) {
     if (isHeicFile(file)) {
       throw new Error(
-        "Trình duyệt này chưa hỗ trợ ảnh HEIC/HEIF. Vui lòng chụp trực tiếp hoặc chọn ảnh JPG/PNG/WebP.",
+        "Không chuyển đổi được ảnh HEIC/HEIF này. Vui lòng chụp trực tiếp hoặc chọn ảnh JPG/PNG/WebP.",
       );
     }
-    return { file, width: 0, height: 0 };
+    throw new Error(
+      "Trình duyệt không giải mã được định dạng ảnh này. Vui lòng thử ảnh JPG, PNG, WebP, GIF, AVIF hoặc HEIC.",
+    );
   }
 
   let released = false;
@@ -191,7 +244,7 @@ export async function compressPhotoInBrowser(
 
 /**
  * Decode ảnh 1 lần duy nhất để xuất đồng thời:
- *   - `full`: 2048px @ 0.90 cho Lightbox xem phóng to sắc nét
+ *   - `full`: 2048px @ 0.90 cho Lightbox xem phóng to sắc nét (riêng GIF/WebP động giữ nguyên file gốc!)
  *   - `thumb`: 640px @ 0.78 (~40–70 KB) cho lưới ảnh trong phòng và bảng tin
  * Giải phóng bitmap ảnh gốc ngay sau khi vẽ xong `fullCanvas` để giảm mạnh RAM trên Safari iOS.
  */
@@ -199,15 +252,74 @@ export async function preparePhotoPairInBrowser(
   file: File,
   outputBaseName = "photo",
 ): Promise<PreparedPhotoPair> {
+  const animatedMime = await detectAnimatedImageMime(file);
+  if (animatedMime) {
+    if (file.size > MAX_POST_IMAGE_BYTES) {
+      throw new Error(
+        `Ảnh động (${animatedMime === "image/gif" ? "GIF" : "WebP"}) vượt quá giới hạn 15 MB.`,
+      );
+    }
+
+    const decodedAnimated = await decodeNativeImageSource(file);
+    let width = 0;
+    let height = 0;
+    let thumbResult: CompressedPhotoResult | null = null;
+    if (decodedAnimated) {
+      width = decodedAnimated.width;
+      height = decodedAnimated.height;
+      let thumbCanvas: HTMLCanvasElement | null = null;
+      try {
+        const drawnThumb = renderSourceToCanvas(
+          decodedAnimated.source,
+          decodedAnimated.width,
+          decodedAnimated.height,
+          640,
+        );
+        decodedAnimated.release();
+        if (drawnThumb) {
+          thumbCanvas = drawnThumb.canvas;
+          const thumbFile = await exportJpegWithinLimit(
+            thumbCanvas,
+            `${outputBaseName}-thumb.jpg`,
+            0.78,
+            800 * 1024,
+          );
+          if (thumbFile) {
+            thumbResult = {
+              file: thumbFile,
+              width: drawnThumb.width,
+              height: drawnThumb.height,
+            };
+          }
+        }
+      } finally {
+        decodedAnimated.release();
+        releaseCanvas(thumbCanvas);
+      }
+    }
+
+    const typedFullFile =
+      file.type === animatedMime ? file : new File([file], file.name, { type: animatedMime });
+    const fullResult: CompressedPhotoResult = { file: typedFullFile, width, height };
+    return {
+      full: fullResult,
+      thumb: thumbResult ?? fullResult,
+      mediaType: "image",
+      mimeType: animatedMime,
+      durationSeconds: null,
+    };
+  }
+
   const decoded = await decodeImageSource(file);
   if (!decoded) {
     if (isHeicFile(file)) {
       throw new Error(
-        "Trình duyệt này chưa hỗ trợ ảnh HEIC/HEIF. Vui lòng chụp trực tiếp hoặc chọn ảnh JPG/PNG/WebP.",
+        "Không chuyển đổi được ảnh HEIC/HEIF này. Vui lòng chụp trực tiếp hoặc chọn ảnh JPG/PNG/WebP.",
       );
     }
-    const fallback = { file, width: 0, height: 0 };
-    return { full: fallback, thumb: fallback };
+    throw new Error(
+      "Trình duyệt không giải mã được định dạng ảnh này. Vui lòng thử ảnh JPG, PNG, WebP, GIF, AVIF hoặc HEIC.",
+    );
   }
 
   let released = false;
@@ -264,7 +376,13 @@ export async function preparePhotoPairInBrowser(
         }
       : fullResult;
 
-    return { full: fullResult, thumb: thumbResult };
+    return {
+      full: fullResult,
+      thumb: thumbResult,
+      mediaType: "image",
+      mimeType: fullResult.file.type === "image/jpeg" ? "image/jpeg" : undefined,
+      durationSeconds: null,
+    };
   } finally {
     safeReleaseDecoded();
     releaseCanvas(fullCanvas);
@@ -280,7 +398,7 @@ export async function compressAvatarSquareInBrowser(file: File): Promise<File> {
   if (!decoded) {
     if (isHeicFile(file)) {
       throw new Error(
-        "Trình duyệt này chưa hỗ trợ ảnh HEIC/HEIF. Vui lòng chọn ảnh JPG/PNG/WebP.",
+        "Không chuyển đổi được ảnh HEIC/HEIF này. Vui lòng chọn ảnh JPG/PNG/WebP.",
       );
     }
     const compressed = await compressPhotoInBrowser(file, "avatar", {

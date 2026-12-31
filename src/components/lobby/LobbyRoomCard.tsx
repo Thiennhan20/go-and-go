@@ -7,7 +7,6 @@ import {
   Heart,
   KeyRound,
   Lock,
-  MapPin,
   MessageCircle,
   Users,
 } from "lucide-react";
@@ -99,21 +98,13 @@ export function LobbyRoomCard({
           </h2>
 
           <div className="space-y-1.5 text-xs text-[var(--ink-secondary)]">
-            {room.isMember ? (
-              <p className="flex items-start gap-1.5">
-                <MapPin
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-brick)]"
-                  aria-hidden="true"
-                />
-                <span>{room.group.meetingLabel || "Đã tham gia phòng"}</span>
-              </p>
-            ) : (
+            {!room.isMember && (
               <p className="flex items-center gap-1.5 text-[var(--ink-muted)]">
                 <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {isPrivate
-                    ? "Nhập mật khẩu để xem địa điểm & ảnh bên trong"
-                    : "Tham gia để xem địa điểm & ảnh bên trong"}
+                    ? "Nhập mật khẩu để xem ảnh & bình luận bên trong"
+                    : "Tham gia để xem ảnh & bình luận bên trong"}
                 </span>
               </p>
             )}

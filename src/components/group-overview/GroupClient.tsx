@@ -553,10 +553,10 @@ export function GroupClient({
             </div>
 
             <LocationPickerField
-              title="Vị trí phòng"
+              title="Vị trí phòng (không bắt buộc)"
               openSignal={true}
               autoLocateOnOpen={false}
-              allowClear={false}
+              allowClear={true}
               disabled={busy === "save_group"}
               value={meetingLocation}
               onChange={setMeetingLocation}

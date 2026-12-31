@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { RoomHubClient } from "@/components/room-hub/RoomHubClient";
-import { RoomHubSkeleton } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +16,7 @@ export async function generateMetadata({
       throw new Error("NOT_FOUND");
     }
     const roomName = preview.name;
-    const description = `Tham gia phòng ${roomName} trên Đi Đâu Đây để xem địa điểm, album ảnh và trò chuyện cùng mọi người.`;
+    const description = `Tham gia phòng ${roomName} trên Đi Đâu Đây để xem album ảnh và trò chuyện cùng mọi người.`;
     return {
       title: roomName,
       description,
@@ -53,21 +51,12 @@ export async function generateMetadata({
   }
 }
 
-async function RoomHubDataLoader({ groupId }: { groupId: string }) {
-  const roomData = await getPageRepository().getRoomHub(groupId);
-  return <RoomHubClient groupId={groupId} initialData={roomData} />;
-}
-
 export default async function GroupTodayPage({
   params,
 }: {
   params: Promise<{ groupId: string }>;
 }) {
   const { groupId } = await params;
-
-  return (
-    <Suspense fallback={<RoomHubSkeleton />}>
-      <RoomHubDataLoader groupId={groupId} />
-    </Suspense>
-  );
+  const roomData = await getPageRepository().getRoomHub(groupId);
+  return <RoomHubClient groupId={groupId} initialData={roomData} />;
 }

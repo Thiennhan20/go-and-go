@@ -2,13 +2,21 @@
 
 import { LoaderCircle } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { useEffect } from "react";
 import { SeasonalFullPageLoading } from "@/components/theme/SeasonalFullPageLoading";
+import { useTheme } from "@/components/theme/ThemeProvider";
 
 export default function Loading() {
   const pathname = usePathname();
+  const { registerRouteLoading, splashActive } = useTheme();
   const isAdminRoute = Boolean(
     pathname && (pathname === "/admin" || pathname.startsWith("/admin/")),
   );
+
+  useEffect(() => {
+    if (isAdminRoute) return;
+    return registerRouteLoading();
+  }, [isAdminRoute, registerRouteLoading]);
 
   if (isAdminRoute) {
     return (
@@ -26,5 +34,9 @@ export default function Loading() {
     );
   }
 
-  return <SeasonalFullPageLoading variant="route" />;
+  if (splashActive) {
+    return <div aria-hidden="true" className="min-h-dvh bg-[var(--bg-paper)]" />;
+  }
+
+  return <SeasonalFullPageLoading />;
 }

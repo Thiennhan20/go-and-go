@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   checkGeolocationPermission,
+  formatAccuracyBadge,
+  formatAccuracyWarning,
   formatCoordsFallback,
   type GeolocationFailureReason,
   requestCurrentPosition,
@@ -62,21 +64,36 @@ export function LocationPickerField({
 }: LocationPickerFieldProps) {
   const [locating, setLocating] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [accuracyWarning, setAccuracyWarning] = useState<string | null>(null);
   const [source, setSource] = useState<"gps" | "map" | "manual" | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
 
   const prevOpenRef = useRef(false);
   const requestSeqRef = useRef(0);
+  const gpsAbortRef = useRef<AbortController | null>(null);
   const onChangeRef = useRef(onChange);
 
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
 
+  useEffect(() => {
+    return () => {
+      gpsAbortRef.current?.abort();
+      gpsAbortRef.current = null;
+    };
+  }, []);
+
   const runAutoLocate = useCallback(async (silentIfDenied: boolean) => {
+    gpsAbortRef.current?.abort();
+    const controller = new AbortController();
+    gpsAbortRef.current = controller;
     const seq = ++requestSeqRef.current;
     setHint(null);
+    setAccuracy(null);
+    setAccuracyWarning(null);
 
     if (silentIfDenied) {
       const perm = await checkGeolocationPermission();
@@ -88,7 +105,7 @@ export function LocationPickerField({
     }
 
     setLocating(true);
-    const pos = await requestCurrentPosition();
+    const pos = await requestCurrentPosition(undefined, controller.signal);
     if (seq !== requestSeqRef.current) return;
 
     if (!pos.ok) {
@@ -99,13 +116,15 @@ export function LocationPickerField({
 
     const fallbackLabel = formatCoordsFallback(pos.lat, pos.lng);
     setSource("gps");
+    setAccuracy(pos.accuracy);
+    setAccuracyWarning(formatAccuracyWarning(pos.accuracy));
     onChangeRef.current({
       label: fallbackLabel,
       lat: pos.lat,
       lng: pos.lng,
     });
 
-    const resolved = await reverseGeocodeClient(pos.lat, pos.lng);
+    const resolved = await reverseGeocodeClient(pos.lat, pos.lng, controller.signal);
     if (seq !== requestSeqRef.current) return;
 
     if (resolved) {
@@ -123,9 +142,13 @@ export function LocationPickerField({
     prevOpenRef.current = openSignal;
 
     if (!openSignal) {
+      gpsAbortRef.current?.abort();
+      gpsAbortRef.current = null;
       requestSeqRef.current += 1;
       setLocating(false);
       setHint(null);
+      setAccuracy(null);
+      setAccuracyWarning(null);
       setSource(null);
       setMapOpen(false);
       setManualOpen(false);
@@ -143,12 +166,15 @@ export function LocationPickerField({
     value.label.trim() ||
     (hasCoords ? formatCoordsFallback(value.lat!, value.lng!) : "");
 
+  const accuracyBadge = source === "gps" ? formatAccuracyBadge(accuracy) : null;
   const statusText = locating
     ? "Đang cập nhật tên địa chỉ..."
     : !hasCoords
       ? "Địa chỉ nhập thủ công"
       : source === "gps"
-        ? "Đã định vị GPS"
+        ? accuracyBadge
+          ? `Đã định vị GPS (${accuracyBadge})`
+          : "Đã định vị GPS"
         : source === "map"
           ? "Đã chọn trên bản đồ"
           : source === "manual"
@@ -171,9 +197,13 @@ export function LocationPickerField({
             <button
               type="button"
               onClick={() => {
+                gpsAbortRef.current?.abort();
+                gpsAbortRef.current = null;
                 requestSeqRef.current += 1;
                 setLocating(false);
                 setHint(null);
+                setAccuracy(null);
+                setAccuracyWarning(null);
                 setSource(null);
                 onChange({ label: "", lat: null, lng: null });
               }}
@@ -201,6 +231,16 @@ export function LocationPickerField({
         ) : (
           <p className="text-xs text-[var(--ink-secondary)]">
             Chưa có vị trí. Bạn có thể chọn trên bản đồ hoặc nhập địa chỉ.
+          </p>
+        )}
+
+        {accuracyWarning && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs font-medium text-[var(--status-warning)]"
+          >
+            {accuracyWarning}
           </p>
         )}
 
@@ -258,9 +298,13 @@ export function LocationPickerField({
         initialLabel={value.label}
         onClose={() => setMapOpen(false)}
         onConfirm={(picked) => {
+          gpsAbortRef.current?.abort();
+          gpsAbortRef.current = null;
           requestSeqRef.current += 1;
           setLocating(false);
           setHint(null);
+          setAccuracy(null);
+          setAccuracyWarning(null);
           setSource("map");
           onChange({
             label: picked.label,
@@ -276,9 +320,13 @@ export function LocationPickerField({
         hasCoords={hasCoords}
         onClose={() => setManualOpen(false)}
         onSave={({ label, keepCoords }) => {
+          gpsAbortRef.current?.abort();
+          gpsAbortRef.current = null;
           requestSeqRef.current += 1;
           setLocating(false);
           setHint(null);
+          setAccuracy(null);
+          setAccuracyWarning(null);
           setSource("manual");
           onChange({
             label,

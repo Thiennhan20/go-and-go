@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, MessageSquare, RotateCcw, Trash2 } from "lucide-react";
+import { Camera, Film, MessageSquare, Play, RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import type { AdminRoomDetailDto } from "@/lib/data/admin";
 import type { PendingRoomConfirmAction } from "./AdminRoomMembersSection";
@@ -61,11 +61,32 @@ export function AdminRoomContentSection({
                 }`}
               >
                 <div className="relative">
-                  <img
-                    src={p.thumbnailUrl || p.signedUrl}
-                    alt={p.caption || "Ảnh trong phòng"}
-                    className={`aspect-square w-full object-cover ${p.isDeleted ? "grayscale" : ""}`}
-                  />
+                  {p.mediaType === "video" && !p.thumbnailUrl ? (
+                    <div
+                      className={`flex aspect-square w-full flex-col items-center justify-center gap-1 bg-zinc-900 text-white ${p.isDeleted ? "grayscale" : ""}`}
+                    >
+                      <Play className="h-6 w-6 fill-current opacity-85" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-85">
+                        <Film className="h-3 w-3" aria-hidden="true" />
+                        <span>Video</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <img
+                        src={p.thumbnailUrl || p.signedUrl}
+                        alt={p.caption || (p.mediaType === "video" ? "Video trong phòng" : "Ảnh trong phòng")}
+                        className={`aspect-square w-full object-cover ${p.isDeleted ? "grayscale" : ""}`}
+                      />
+                      {p.mediaType === "video" && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white">
+                            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                          </span>
+                        </span>
+                      )}
+                    </>
+                  )}
                   {p.isDeleted && (
                     <span className="absolute bottom-1.5 left-1.5 rounded-full bg-[var(--status-danger-solid)] px-2 py-0.5 text-[10px] font-semibold text-white">
                       Đã xóa mềm

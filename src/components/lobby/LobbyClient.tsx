@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMainProfile } from "@/components/shell/MainProfileContext";
-import { LobbyCardsSkeleton } from "@/components/shell/Skeletons";
+import { LobbyCardsSkeleton, RouteLoadingIndicator } from "@/components/shell/Skeletons";
 import { SeasonalBanner } from "@/components/theme/SeasonalBanner";
 import { SeasonalHydrator } from "@/components/theme/ThemeProvider";
 import { trackEvent } from "@/lib/analytics/client";
@@ -410,6 +410,7 @@ export function LobbyClient({
           <LobbyFilters
             query={query}
             visibilityFilter={visibilityFilter}
+            loading={loadingFilters}
             onQueryChange={setQuery}
             onVisibilityFilterChange={setVisibilityFilter}
           />
@@ -445,10 +446,10 @@ export function LobbyClient({
           </div>
         )}
 
-        {loadingFilters ? (
-          <LobbyCardsSkeleton count={4} />
-        ) : visibleRooms.length === 0 ? (
-          fetchError ? null : (
+        {visibleRooms.length === 0 ? (
+          loadingFilters ? (
+            <RouteLoadingIndicator minHeightClass="py-12" label="Đang tìm phòng…" />
+          ) : fetchError ? null : (
           <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
             <Sparkles className="mx-auto h-7 w-7 text-[var(--accent-brick)]" aria-hidden="true" />
             <h2 className="text-lg font-bold">Chưa có phòng nào phù hợp</h2>
@@ -467,7 +468,11 @@ export function LobbyClient({
           )
         ) : (
           <div className="space-y-4">
-            <ul className="grid gap-4 sm:grid-cols-2">
+            <ul
+              className={`grid gap-4 sm:grid-cols-2 transition-opacity ${
+                loadingFilters ? "pointer-events-none opacity-60" : "opacity-100"
+              }`}
+            >
               {visibleRooms.map((room, idx) => (
                 <LobbyRoomCard
                   key={room.group.id}

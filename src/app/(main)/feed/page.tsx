@@ -1,11 +1,9 @@
-import { Suspense } from "react";
 import { FeedClient } from "@/components/feed/FeedClient";
-import { FeedGridSkeleton } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
-async function FeedDataLoader() {
+export default async function PublicFeedPage() {
   const repo = getPageRepository();
   let initialError: string | null = null;
   const page = await repo.listPublicPhotoFeedPage({ limit: 12 }).catch((err) => {
@@ -15,28 +13,20 @@ async function FeedDataLoader() {
   });
 
   return (
-    <FeedClient
-      initialItems={page.items}
-      initialNextCursor={page.nextCursor}
-      initialHasMore={page.hasMore}
-      initialError={initialError}
-    />
-  );
-}
-
-export default function PublicFeedPage() {
-  return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <h1 className="text-2xl font-bold tracking-[-0.02em]">Khoảnh khắc &amp; địa điểm</h1>
+        <h1 className="text-2xl font-bold tracking-[-0.02em]">Khoảnh khắc</h1>
         <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-          Những khoảnh khắc thường ngày kèm địa điểm được chia sẻ từ các phòng công khai.
+          Những khoảnh khắc thường ngày được chia sẻ từ các phòng công khai.
         </p>
       </section>
 
-      <Suspense fallback={<FeedGridSkeleton count={6} />}>
-        <FeedDataLoader />
-      </Suspense>
+      <FeedClient
+        initialItems={page.items}
+        initialNextCursor={page.nextCursor}
+        initialHasMore={page.hasMore}
+        initialError={initialError}
+      />
     </div>
   );
 }

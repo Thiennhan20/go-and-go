@@ -1,13 +1,36 @@
-import { Plus, Search } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 
-export function LobbyCardsSkeleton({ count = 4 }: { count?: number }) {
+export function RouteLoadingIndicator({
+  label = "Đang tải…",
+  minHeightClass = "min-h-[40vh]",
+}: {
+  label?: string;
+  minHeightClass?: string;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={label}
+      className={`flex flex-col items-center justify-center gap-2.5 text-center text-[var(--ink-secondary)] ${minHeightClass}`}
+    >
+      <LoaderCircle
+        className="h-6 w-6 animate-spin text-[var(--accent-brick)]"
+        aria-hidden="true"
+      />
+      <span className="text-xs font-medium">{label}</span>
+    </div>
+  );
+}
+
+export function LobbyCardsSkeleton({ count = 2 }: { count?: number }) {
   return (
     <ul
       role="status"
-      aria-label="Đang tải danh sách phòng"
+      aria-label="Đang tải thêm phòng"
       className="grid gap-4 sm:grid-cols-2 animate-pulse"
     >
-      <span className="sr-only">Đang tải danh sách phòng…</span>
+      <span className="sr-only">Đang tải thêm phòng…</span>
       {Array.from({ length: count }).map((_, idx) => (
         <li
           key={idx}
@@ -40,62 +63,14 @@ export function LobbyCardsSkeleton({ count = 4 }: { count?: number }) {
   );
 }
 
-export function LobbyPageFallback() {
-  return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)] sm:text-3xl">
-              Phòng chia sẻ khoảnh khắc
-            </h1>
-            <p className="max-w-2xl text-sm text-[var(--ink-secondary)]">
-              Mở phòng 24h, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.
-            </p>
-          </div>
-          <span className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--accent-brick)] px-5 text-sm font-semibold text-white">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Tạo phòng 24h</span>
-          </span>
-        </div>
-
-        <div className="mt-4 space-y-3 border-t border-[var(--border-paper)] pt-4" aria-hidden="true">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="relative flex flex-1 items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-11 pl-10 pr-3.5 text-base text-[var(--ink-muted)] sm:text-sm">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[var(--ink-muted)]"
-                aria-hidden="true"
-              />
-              <span className="truncate">Tìm phòng theo tên...</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex min-h-10 items-center rounded-xl border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-3 text-xs font-semibold text-[var(--bg-paper)]">
-                Tất cả phòng
-              </span>
-              <span className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-secondary)]">
-                Công khai
-              </span>
-              <span className="inline-flex min-h-10 items-center rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3 text-xs font-semibold text-[var(--ink-secondary)]">
-                Riêng tư
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <LobbyCardsSkeleton count={4} />
-    </div>
-  );
-}
-
-export function FeedGridSkeleton({ count = 6 }: { count?: number }) {
+export function FeedGridSkeleton({ count = 3 }: { count?: number }) {
   return (
     <div
       role="status"
-      aria-label="Đang tải khoảnh khắc"
+      aria-label="Đang tải thêm khoảnh khắc"
       className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 animate-pulse"
     >
-      <span className="sr-only">Đang tải khoảnh khắc…</span>
+      <span className="sr-only">Đang tải thêm khoảnh khắc…</span>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
@@ -122,23 +97,14 @@ export function FeedGridSkeleton({ count = 6 }: { count?: number }) {
   );
 }
 
-export function FeedPageFallback() {
+export function MyRoomsCardsSkeleton({ count = 2 }: { count?: number }) {
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <h1 className="text-2xl font-bold tracking-[-0.02em]">Khoảnh khắc &amp; địa điểm</h1>
-        <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-          Những khoảnh khắc thường ngày kèm địa điểm được chia sẻ từ các phòng công khai.
-        </p>
-      </section>
-      <FeedGridSkeleton count={6} />
-    </div>
-  );
-}
-
-export function MyRoomsCardsSkeleton({ count = 4 }: { count?: number }) {
-  return (
-    <ul className="grid gap-3 sm:grid-cols-2 animate-pulse">
+    <ul
+      role="status"
+      aria-label="Đang tải thêm phòng"
+      className="grid gap-3 sm:grid-cols-2 animate-pulse"
+    >
+      <span className="sr-only">Đang tải thêm phòng…</span>
       {Array.from({ length: count }).map((_, idx) => (
         <li
           key={idx}
@@ -159,95 +125,5 @@ export function MyRoomsCardsSkeleton({ count = 4 }: { count?: number }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-export function MyRoomsContentSkeleton() {
-  return (
-    <div role="status" aria-label="Đang tải danh sách phòng của tôi" className="space-y-4">
-      <span className="sr-only">Đang tải danh sách phòng của tôi…</span>
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-lg font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
-          Phòng của tôi
-        </h1>
-        <span className="h-4 w-14 animate-pulse rounded bg-[var(--bg-subtle)]" />
-      </div>
-      <MyRoomsCardsSkeleton count={4} />
-    </div>
-  );
-}
-
-export function MyRoomsPageFallback() {
-  return <MyRoomsContentSkeleton />;
-}
-
-export function RoomHubSkeleton() {
-  return (
-    <div role="status" aria-label="Đang tải phòng" className="space-y-5 animate-pulse">
-      <span className="sr-only">Đang tải thông tin phòng…</span>
-      <div className="overflow-hidden rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)]">
-        <div className="h-48 w-full bg-[var(--bg-subtle)] sm:h-56" />
-        <div className="space-y-3 p-5">
-          <div className="flex gap-2">
-            <div className="h-6 w-24 rounded-full bg-[var(--bg-subtle)]" />
-            <div className="h-6 w-20 rounded-full bg-[var(--bg-subtle)]" />
-          </div>
-          <div className="h-7 w-2/3 rounded-lg bg-[var(--bg-subtle)]" />
-          <div className="h-4 w-1/2 rounded-lg bg-[var(--bg-subtle)]" />
-        </div>
-      </div>
-      <div className="space-y-4 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <div className="h-6 w-48 rounded-lg bg-[var(--bg-subtle)]" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[0, 1, 2].map((idx) => (
-            <div
-              key={idx}
-              className="overflow-hidden rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)]"
-            >
-              <div className="h-48 w-full bg-[var(--bg-subtle)]" />
-              <div className="space-y-2 p-3">
-                <div className="h-4 w-28 rounded-lg bg-[var(--bg-subtle)]" />
-                <div className="h-3.5 w-3/4 rounded-lg bg-[var(--bg-subtle)]" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function GroupOverviewTabSkeleton() {
-  return (
-    <div role="status" aria-label="Đang tải thành viên và cài đặt phòng" className="space-y-5 animate-pulse">
-      <span className="sr-only">Đang tải thông tin thành viên…</span>
-      <div className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <div className="flex gap-2">
-          <div className="h-6 w-24 rounded-full bg-[var(--bg-subtle)]" />
-          <div className="h-6 w-20 rounded-full bg-[var(--bg-subtle)]" />
-        </div>
-        <div className="h-7 w-56 rounded-lg bg-[var(--bg-subtle)]" />
-        <div className="h-11 w-full rounded-xl bg-[var(--bg-subtle)]" />
-      </div>
-
-      <div className="space-y-3 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-5">
-        <div className="h-6 w-40 rounded-lg bg-[var(--bg-subtle)]" />
-        {[0, 1, 2].map((idx) => (
-          <div
-            key={idx}
-            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-paper)] bg-[var(--bg-paper)] px-3.5 py-2.5"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="h-9 w-9 rounded-full bg-[var(--bg-subtle)]" />
-              <div className="space-y-1.5">
-                <div className="h-4 w-32 rounded-lg bg-[var(--bg-subtle)]" />
-                <div className="h-3 w-20 rounded-lg bg-[var(--bg-subtle)]" />
-              </div>
-            </div>
-            <div className="h-6 w-16 rounded-full bg-[var(--bg-subtle)]" />
-          </div>
-        ))}
-      </div>
-    </div>
   );
 }

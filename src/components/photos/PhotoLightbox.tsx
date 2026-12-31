@@ -4,17 +4,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
+  Film,
   Heart,
   ImageOff,
   Loader2,
-  MapPin,
   RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
+import { getExtensionForMediaMime, isVideoMime } from "@/lib/domain/media";
 import { formatVietnamSmartTimestamp } from "@/lib/domain/timezone";
 import type { LunchPhoto } from "@/lib/domain/types";
 
@@ -46,10 +46,12 @@ export function PhotoLightbox({
   const [imgLoading, setImgLoading] = useState(true);
   const [imgFailed, setImgFailed] = useState(false);
   const [retryingImg, setRetryingImg] = useState(false);
+  const [videoRefreshAttempted, setVideoRefreshAttempted] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const onCloseRef = useRef(onClose);
   const onChangeIndexRef = useRef(onChangeIndex);
   const onChangePhotoIdRef = useRef(onChangePhotoId);
@@ -70,6 +72,7 @@ export function PhotoLightbox({
   const photoId = photo?.id ?? null;
   const photoSignedUrl = photo?.signedUrl ?? null;
   const photoCanDelete = Boolean(photo?.canDelete);
+  const isVideo = Boolean(photo && (photo.mediaType === "video" || isVideoMime(photo.mimeType)));
 
   useEffect(() => {
     if (confirmingDelete && !photoCanDelete) {
@@ -78,18 +81,31 @@ export function PhotoLightbox({
   }, [confirmingDelete, photoCanDelete]);
 
   useEffect(() => {
+    const videoEl = videoRef.current;
     setConfirmingDelete(false);
     setDeleting(false);
     setDeleteError(null);
+    setVideoRefreshAttempted(false);
     if (photoId && photoSignedUrl) {
       setImgSrc(photoSignedUrl);
       setImgFailed(false);
-      const el = imgRef.current;
-      const ready =
-        Boolean(el) && el!.src === photoSignedUrl && el!.complete && el!.naturalWidth > 0;
-      setImgLoading(!ready);
+      if (isVideo) {
+        setImgLoading(false);
+      } else {
+        const el = imgRef.current;
+        const ready =
+          Boolean(el) && el!.src === photoSignedUrl && el!.complete && el!.naturalWidth > 0;
+        setImgLoading(!ready);
+      }
     }
-  }, [resolvedIndex, photoId, photoSignedUrl]);
+    return () => {
+      try {
+        videoEl?.pause();
+      } catch {
+        // Ignore
+      }
+    };
+  }, [resolvedIndex, photoId, photoSignedUrl, isVideo]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -191,12 +207,7 @@ export function PhotoLightbox({
       const res = await fetch(url, { mode: "cors" });
       if (!res.ok) throw new Error("Download failed");
       const blob = await res.blob();
-      const ext =
-        blob.type === "image/webp"
-          ? "webp"
-          : blob.type === "image/png"
-            ? "png"
-            : "jpg";
+      const ext = getExtensionForMediaMime(blob.type || photo.mimeType);
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -249,7 +260,7 @@ export function PhotoLightbox({
           <button
             type="button"
             disabled={downloading}
-            aria-label="Tải ảnh về"
+            aria-label={isVideo ? "Tải video về" : "Tải ảnh về"}
             onClick={() => void handleDownloadPhoto()}
             className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-60"
           >
@@ -258,12 +269,12 @@ export function PhotoLightbox({
             ) : (
               <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">Tải ảnh</span>
+            <span className="hidden sm:inline">{isVideo ? "Tải video" : "Tải ảnh"}</span>
           </button>
           {photo.canDelete && (
             <button
               type="button"
-              aria-label={confirmingDelete ? "Hủy xóa ảnh" : "Xóa ảnh"}
+              aria-label={confirmingDelete ? "Hủy xóa" : isVideo ? "Xóa video" : "Xóa ảnh"}
               onClick={() => {
                 setDeleteError(null);
                 setConfirmingDelete((prev) => !prev);
@@ -271,7 +282,7 @@ export function PhotoLightbox({
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-xs font-semibold text-red-200 hover:bg-red-700 hover:text-white"
             >
               <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Xóa ảnh</span>
+              <span className="hidden sm:inline">{isVideo ? "Xóa video" : "Xóa ảnh"}</span>
             </button>
           )}
           <button
@@ -326,6 +337,10 @@ export function PhotoLightbox({
         }}
         className="relative flex flex-1 touch-pan-y items-center justify-center overflow-hidden px-4 py-2"
         onTouchStart={(e) => {
+          if (e.target instanceof HTMLVideoElement || (e.target instanceof Element && e.target.closest("video"))) {
+            touchStartRef.current = null;
+            return;
+          }
           const touch = e.touches[0];
           if (touch) {
             touchStartRef.current = { x: touch.clientX, y: touch.clientY };
@@ -358,21 +373,65 @@ export function PhotoLightbox({
         )}
 
         {imgFailed ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-6 py-8 text-center">
-            <ImageOff className="h-8 w-8 text-white/75" aria-hidden="true" />
-            <p className="text-sm font-medium text-white/90">Không tải được ảnh gốc</p>
-            <button
-              type="button"
-              disabled={retryingImg}
-              onClick={() => void handleRetryImage()}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-4 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-60"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${retryingImg ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              <span>{retryingImg ? "Đang tải..." : "Thử lại"}</span>
-            </button>
+          <div className="flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-white/15 bg-white/10 px-6 py-8 text-center">
+            {isVideo ? (
+              <Film className="h-8 w-8 text-white/75" aria-hidden="true" />
+            ) : (
+              <ImageOff className="h-8 w-8 text-white/75" aria-hidden="true" />
+            )}
+            <p className="text-sm font-medium text-white/90">
+              {isVideo
+                ? "Trình duyệt không phát được định dạng video này (hoặc liên kết đã hết hạn)."
+                : "Không tải được ảnh gốc"}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                disabled={retryingImg}
+                onClick={() => void handleRetryImage()}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white/15 px-4 text-xs font-semibold text-white hover:bg-white/25 disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${retryingImg ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>{retryingImg ? "Đang tải..." : "Thử lại"}</span>
+              </button>
+              {isVideo && (
+                <button
+                  type="button"
+                  disabled={downloading}
+                  onClick={() => void handleDownloadPhoto()}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-brick-solid)] px-4 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tải video về máy</span>
+                </button>
+              )}
+            </div>
+          </div>
+        ) : isVideo ? (
+          <div className="relative flex max-h-[75dvh] w-full max-w-4xl items-center justify-center">
+            <video
+              key={photo.id}
+              ref={videoRef}
+              src={imgSrc || photo.signedUrl}
+              poster={photo.thumbnailUrl || undefined}
+              controls
+              autoPlay
+              playsInline
+              preload="metadata"
+              onError={() => {
+                if (!videoRefreshAttempted) {
+                  setVideoRefreshAttempted(true);
+                  void handleRetryImage();
+                  return;
+                }
+                setImgLoading(false);
+                setImgFailed(true);
+              }}
+              className="max-h-[75dvh] max-w-full rounded-xl bg-black object-contain"
+            />
           </div>
         ) : (
           <div className="relative flex max-h-[75dvh] max-w-full items-center justify-center">
@@ -413,28 +472,9 @@ export function PhotoLightbox({
         )}
       </div>
 
-      {(photo.caption || photo.locationLabel) && (
-        <div className="space-y-1 border-t border-white/10 bg-black/60 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-sm text-white/90">
-          {photo.caption && <p className="break-words">{photo.caption}</p>}
-          {photo.locationLabel && (
-            <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs text-emerald-300">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{photo.locationLabel}</span>
-              </span>
-              {photo.googleMapsUrl && (
-                <a
-                  href={photo.googleMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 underline"
-                >
-                  <span>Mở Google Maps</span>
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
-              )}
-            </div>
-          )}
+      {photo.caption && (
+        <div className="border-t border-white/10 bg-black/60 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-center text-sm text-white/90">
+          <p className="break-words">{photo.caption}</p>
         </div>
       )}
     </div>

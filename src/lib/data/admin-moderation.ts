@@ -1,5 +1,6 @@
 import { AppError } from "@/lib/data/repository";
 import { POST_PHOTO_URL_TTL } from "@/lib/data/supabase/mappers";
+import { isVideoMime, type MediaKind } from "@/lib/domain/media";
 import {
   buildKeysetCursorFilter,
   clampPageLimit,
@@ -36,6 +37,9 @@ export interface AdminModerationPhotoItem {
   uploadedByEmail: string;
   caption: string | null;
   locationLabel: string | null;
+  mimeType: string;
+  mediaType: MediaKind;
+  durationSeconds?: number | null;
   sizeBytes: number;
   likeCount: number;
   signedUrl: string;
@@ -91,7 +95,7 @@ export async function listAdminPhotos(
   let query = adminClient
     .from("lunch_photos")
     .select(
-      "id, group_id, uploaded_by, caption, location_label, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
+      "id, group_id, uploaded_by, caption, location_label, mime_type, size_bytes, storage_path, thumbnail_storage_path, deleted_at, deleted_by, created_at, photo_likes(count)",
     );
 
   if (status === "active") {
@@ -132,6 +136,7 @@ export async function listAdminPhotos(
     uploaded_by: string;
     caption: string | null;
     location_label: string | null;
+    mime_type: string;
     size_bytes: number;
     storage_path: string;
     thumbnail_storage_path: string | null;
@@ -172,7 +177,7 @@ export async function listAdminPhotos(
             ? createPresignedR2Url(p.thumbnail_storage_path, POST_PHOTO_URL_TTL).catch(() => "")
             : Promise.resolve(""),
         ]);
-        return { signedUrl, thumbnailUrl: thumbUrl || signedUrl };
+        return { signedUrl, thumbnailUrl: thumbUrl };
       }),
     ),
   ]);
@@ -192,7 +197,8 @@ export async function listAdminPhotos(
     const u = profileMap.get(p.uploaded_by);
     const deleter = p.deleted_by ? profileMap.get(p.deleted_by) : null;
     const grp = groupMap.get(p.group_id);
-    return {
+      const mediaType: MediaKind = isVideoMime(p.mime_type) ? "video" : "image";
+      return {
       id: p.id,
       groupId: p.group_id,
       groupName: grp?.name || "Phòng đã xóa vĩnh viễn",
@@ -203,12 +209,18 @@ export async function listAdminPhotos(
       uploadedByEmail: u?.email?.trim() || "",
       caption: p.caption,
       locationLabel: p.location_label,
+      mimeType: p.mime_type,
+      mediaType,
+      durationSeconds: null,
       sizeBytes: p.size_bytes,
       likeCount: Array.isArray(p.photo_likes)
         ? Number(p.photo_likes[0]?.count ?? p.photo_likes.length)
         : 0,
       signedUrl: urls[idx]?.signedUrl ?? "",
-      thumbnailUrl: urls[idx]?.thumbnailUrl ?? "",
+      thumbnailUrl:
+        mediaType === "video"
+          ? urls[idx]?.thumbnailUrl ?? ""
+          : urls[idx]?.thumbnailUrl || urls[idx]?.signedUrl || "",
       deletedAt: p.deleted_at ?? null,
       deletedBy: p.deleted_by ?? null,
       deletedByName: deleter?.display_name?.trim() || deleter?.email?.trim() || null,

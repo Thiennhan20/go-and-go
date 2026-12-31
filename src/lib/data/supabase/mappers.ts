@@ -2,7 +2,7 @@ import type { Group, RoomVisibility } from "../../domain/types";
 import { createPresignedR2Url } from "../../storage/r2";
 import { AppError } from "../repository";
 
-export const POST_PHOTO_URL_TTL = 900;
+export const POST_PHOTO_URL_TTL = 1800;
 export const AVATAR_URL_TTL = 3600;
 export const COVER_URL_TTL = 3600;
 
@@ -39,6 +39,8 @@ export interface DbPhotoRow {
   location_label?: string | null;
   location_lat?: number | null;
   location_lng?: number | null;
+  media_type?: "image" | "video" | null;
+  duration_seconds?: number | null;
   mime_type: string;
   size_bytes: number;
   width: number | null;

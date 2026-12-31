@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Camera, ExternalLink, Heart, MapPin } from "lucide-react";
+import { ArrowRight, Camera, Heart } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -230,10 +230,28 @@ export function FeedClient({
                 <SignedPhotoImage
                   groupId={item.groupId}
                   photoId={item.photo.id}
-                  initialUrl={item.photo.thumbnailUrl || item.photo.signedUrl}
-                  fallbackUrl={item.photo.signedUrl}
-                  alt={item.photo.caption || `Ảnh từ ${item.groupName}`}
-                  openLabel={`Xem ảnh của ${item.photo.uploadedByName}`}
+                  initialUrl={
+                    item.photo.mediaType === "video"
+                      ? item.photo.thumbnailUrl || ""
+                      : item.photo.thumbnailUrl || item.photo.signedUrl
+                  }
+                  fallbackUrl={
+                    item.photo.mediaType === "video" ? undefined : item.photo.signedUrl
+                  }
+                  mediaType={item.photo.mediaType}
+                  durationSeconds={item.photo.durationSeconds}
+                  mimeType={item.photo.mimeType}
+                  alt={
+                    item.photo.caption ||
+                    (item.photo.mediaType === "video"
+                      ? `Video từ ${item.groupName}`
+                      : `Ảnh từ ${item.groupName}`)
+                  }
+                  openLabel={
+                    item.photo.mediaType === "video"
+                      ? `Phát video của ${item.photo.uploadedByName}`
+                      : `Xem ảnh của ${item.photo.uploadedByName}`
+                  }
                   onOpen={() => setActivePhotoId(item.photo.id)}
                   className="h-52 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                 />
@@ -259,24 +277,6 @@ export function FeedClient({
                       <p className="break-words text-sm text-[var(--ink-primary)]">
                         {item.photo.caption}
                       </p>
-                    )}
-
-                    {item.photo.locationLabel && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--status-finalized)]">
-                        <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span className="break-words">{item.photo.locationLabel}</span>
-                        {item.photo.googleMapsUrl && (
-                          <a
-                            href={item.photo.googleMapsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 py-1 underline"
-                          >
-                            <span>Bản đồ</span>
-                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                          </a>
-                        )}
-                      </div>
                     )}
                   </div>
 

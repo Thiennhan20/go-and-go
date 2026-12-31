@@ -56,7 +56,7 @@ import {
 import {
   type DbPhotoWithLikesRow,
   extractEmbeddedPhotoLikes,
-  LUNCH_PHOTO_SELECT_COLUMNS,
+  queryLunchPhotosWithMediaFallback,
   ROOM_COMMENT_SELECT_COLUMNS,
   signR2Photos,
 } from "./social-photos";
@@ -310,18 +310,13 @@ export async function createGroup(
   ctx: SupabaseRepoContext,
   input: CreateGroupInput,
 ): Promise<Group> {
-  if (
-    typeof input.meetingLat !== "number" ||
-    !Number.isFinite(input.meetingLat) ||
-    typeof input.meetingLng !== "number" ||
-    !Number.isFinite(input.meetingLng)
-  ) {
-    throw new AppError(
-      "LOCATION_REQUIRED",
-      "Vui lòng bật GPS hoặc chọn vị trí trước khi tạo phòng.",
-      400,
-    );
+  const hasLat = typeof input.meetingLat === "number" && Number.isFinite(input.meetingLat);
+  const hasLng = typeof input.meetingLng === "number" && Number.isFinite(input.meetingLng);
+  if (hasLat !== hasLng) {
+    throw new AppError("INVALID_COORDS", "Tọa độ vị trí không hợp lệ.", 400);
   }
+  const meetingLat = hasLat ? input.meetingLat! : null;
+  const meetingLng = hasLng ? input.meetingLng! : null;
 
   const visibility = input.visibility === "private" ? "private" : "public";
   const trimmedPassword = (input.roomPassword ?? "").trim();
@@ -358,8 +353,8 @@ export async function createGroup(
   const [rpcOutcome, uploadOutcome] = await Promise.allSettled([
     ctx.callAuthenticatedRpc("rpc_create_group", {
       p_name: resolvedName,
-      p_meeting_lat: input.meetingLat,
-      p_meeting_lng: input.meetingLng,
+      p_meeting_lat: meetingLat,
+      p_meeting_lng: meetingLng,
       p_meeting_label: input.meetingLabel?.trim() || null,
       p_visibility: visibility,
       p_description: null,
@@ -454,14 +449,20 @@ export async function getRoomHub(
       .from("group_members")
       .select("user_id", { count: "exact", head: true })
       .eq("group_id", groupId),
-    supabase
-      .from("lunch_photos")
-      .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, photo_likes(user_id)`)
-      .eq("group_id", groupId)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(PHOTO_PAGE_LIMIT + 1),
+    queryLunchPhotosWithMediaFallback<DbPhotoWithLikesRow>(async (cols) => {
+      const res = await supabase
+        .from("lunch_photos")
+        .select(cols)
+        .eq("group_id", groupId)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(PHOTO_PAGE_LIMIT + 1);
+      return {
+        data: res.data as unknown as DbPhotoWithLikesRow[] | null,
+        error: res.error,
+      };
+    }, ", photo_likes(user_id)"),
     supabase
       .from("lunch_photos")
       .select("id", { count: "exact", head: true })

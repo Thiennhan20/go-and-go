@@ -39,7 +39,7 @@ import {
 import {
   type DbPhotoWithLikesRow,
   extractEmbeddedPhotoLikes,
-  LUNCH_PHOTO_SELECT_COLUMNS,
+  queryLunchPhotosWithMediaFallback,
   signR2Photos,
 } from "./social-photos";
 
@@ -411,23 +411,26 @@ export async function listPublicPhotoFeedPage(
   }
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
-  let query = supabase
-    .from("lunch_photos")
-    .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, photo_likes(user_id)`)
-    .is("deleted_at", null)
-    .in(
-      "group_id",
-      groups.map((g) => g.id),
-    );
-
-  if (cursor) {
-    query = query.or(buildKeysetCursorFilter(cursor));
-  }
-
-  const { data: photosData, error } = await query
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit + 1);
+  const groupIds = groups.map((g) => g.id);
+  const { data: photosData, error } =
+    await queryLunchPhotosWithMediaFallback<DbPhotoWithLikesRow>(async (cols) => {
+      let query = supabase
+        .from("lunch_photos")
+        .select(cols)
+        .is("deleted_at", null)
+        .in("group_id", groupIds);
+      if (cursor) {
+        query = query.or(buildKeysetCursorFilter(cursor));
+      }
+      const res = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(limit + 1);
+      return {
+        data: res.data as unknown as DbPhotoWithLikesRow[] | null,
+        error: res.error,
+      };
+    }, ", photo_likes(user_id)");
 
   if (error) throw mapRpcError(error);
 

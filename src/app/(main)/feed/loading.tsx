@@ -1,2 +1,1 @@
-export { FeedPageFallback as default } from "@/components/shell/Skeletons";
-
+export { RouteLoadingIndicator as default } from "@/components/shell/Skeletons";

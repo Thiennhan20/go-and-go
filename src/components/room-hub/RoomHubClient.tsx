@@ -1,10 +1,9 @@
 "use client";
 
-import { AlertCircle, Bell, ExternalLink, Lock, MapPin, UserPlus, X } from "lucide-react";
+import { AlertCircle, Bell, Lock, UserPlus, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { savePendingAuthAction } from "@/lib/client/pending-auth-action";
-import { buildGoogleMapsPlaceUrl } from "@/lib/domain/places-categories";
 import type { RoomHubPayload } from "@/lib/domain/types";
 import { RoomCommentsSection } from "./RoomCommentsSection";
 import { RoomHeroCard } from "./RoomHeroCard";
@@ -73,15 +72,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
   } = useRoomHubController(groupId, initialData);
 
   const { data } = state;
-
-  const googleMapsUrl =
-    data.isMember && (data.group.meetingLat != null || data.group.meetingLabel)
-      ? buildGoogleMapsPlaceUrl({
-          name: data.group.meetingLabel || data.group.name,
-          lat: data.group.meetingLat,
-          lng: data.group.meetingLng,
-        })
-      : null;
 
   if (state.roomDeleted) {
     return (
@@ -207,11 +197,11 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
           </div>
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="text-lg font-bold text-[var(--ink-primary)]">
-              Tham gia phòng để xem địa điểm, ảnh &amp; bình luận
+              Tham gia phòng để xem ảnh &amp; bình luận
             </h2>
             <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
-              Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để mở vị trí
-              Google Maps, đăng ảnh và trò chuyện cùng nhóm.
+              Khách bên ngoài chỉ xem trước ảnh bìa và thông tin chung. Bấm Tham gia để xem album
+              ảnh, đăng ảnh và trò chuyện cùng nhóm.
             </p>
           </div>
           {data.isExpired ? (
@@ -232,31 +222,6 @@ export function RoomHubClient({ groupId, initialData }: RoomHubClientProps) {
         </section>
       ) : (
         <>
-          {(data.group.meetingLabel || googleMapsUrl) && (
-            <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] px-4 py-3 text-sm">
-              <div className="flex min-w-0 items-center gap-2">
-                <MapPin
-                  className="h-4 w-4 shrink-0 text-[var(--status-finalized)]"
-                  aria-hidden="true"
-                />
-                <span className="truncate font-medium text-[var(--ink-primary)]">
-                  {data.group.meetingLabel || "Vị trí phòng"}
-                </span>
-              </div>
-              {googleMapsUrl && (
-                <a
-                  href={googleMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--status-finalized-soft)] px-3 text-xs font-semibold text-[var(--status-finalized)] hover:opacity-90"
-                >
-                  <span>Mở Google Maps</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              )}
-            </section>
-          )}
-
           <RoomPhotoGallery
             groupId={groupId}
             photos={data.photos}

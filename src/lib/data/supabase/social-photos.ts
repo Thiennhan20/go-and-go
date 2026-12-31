@@ -1,11 +1,24 @@
 import crypto from "node:crypto";
 import {
   detectImageMime,
-  MAX_PHOTO_BYTES,
   MAX_THUMB_BYTES,
   sanitizeAndCompressImage,
   sanitizeThumbnailImage,
 } from "../../domain/image-sanitizer";
+import {
+  detectMediaMimeFromBytes,
+  getExtensionForMediaMime,
+  getMaxBytesForMediaKind,
+  inferMediaTypeFromMime,
+  isDetectedMimeCompatible,
+  isValidPostObjectExtension,
+  isVideoMime,
+  MAX_POST_IMAGE_BYTES,
+  MAX_POST_VIDEO_BYTES,
+  MAX_VIDEO_DURATION_SECONDS,
+  normalizeRequestedMediaMime,
+  type SupportedMediaMime,
+} from "../../domain/media";
 import {
   buildKeysetCursorFilter,
   clampPageLimit,
@@ -51,6 +64,41 @@ import {
 
 export const LUNCH_PHOTO_SELECT_COLUMNS =
   "id, group_id, uploaded_by, storage_path, thumbnail_storage_path, caption, location_label, location_lat, location_lng, mime_type, size_bytes, width, height, created_at";
+
+export const LUNCH_PHOTO_MEDIA_SELECT_COLUMNS =
+  `${LUNCH_PHOTO_SELECT_COLUMNS}, media_type, duration_seconds`;
+
+export function isMissingMediaColumnsError(
+  error: { code?: string; message?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  const msg = error.message || "";
+  return (
+    error.code === "42703" ||
+    /media_type|duration_seconds|expected_mime_type/i.test(msg)
+  );
+}
+
+/**
+ * Truy vấn lunch_photos kèm cột media_type / duration_seconds (migration 0023),
+ * tự động fallback về tập cột cũ nếu DB chưa chạy migration 0023.
+ */
+export async function queryLunchPhotosWithMediaFallback<T>(
+  runQuery: (columns: string) => Promise<{
+    data: T[] | null;
+    error: { code?: string; message?: string } | null;
+  }>,
+  suffix: string = "",
+): Promise<{
+  data: T[] | null;
+  error: { code?: string; message?: string } | null;
+}> {
+  const first = await runQuery(`${LUNCH_PHOTO_MEDIA_SELECT_COLUMNS}${suffix}`);
+  if (!first.error || !isMissingMediaColumnsError(first.error)) {
+    return first;
+  }
+  return runQuery(`${LUNCH_PHOTO_SELECT_COLUMNS}${suffix}`);
+}
 
 export const ROOM_COMMENT_SELECT_COLUMNS =
   "id, group_id, user_id, content, created_at";
@@ -153,6 +201,12 @@ export async function signR2Photos(
             : null;
       const meta = profileMap.get(r.uploaded_by);
       const stat = likeStats.get(r.id) ?? { count: 0, likedByMe: false };
+      const mediaType: "image" | "video" =
+        r.media_type === "video" || isVideoMime(r.mime_type) ? "video" : "image";
+      const durationSeconds =
+        typeof r.duration_seconds === "number" && Number.isFinite(r.duration_seconds)
+          ? Math.max(0, Math.round(r.duration_seconds))
+          : null;
 
       return {
         id: r.id,
@@ -165,13 +219,15 @@ export async function signR2Photos(
         locationLat: locLat,
         locationLng: locLng,
         googleMapsUrl,
+        mediaType,
+        durationSeconds,
         mimeType: r.mime_type,
         sizeBytes: r.size_bytes,
         width: r.width,
         height: r.height,
         createdAt: r.created_at,
         signedUrl,
-        thumbnailUrl: thumbnailUrl || signedUrl,
+        thumbnailUrl: mediaType === "video" ? thumbnailUrl || undefined : thumbnailUrl || signedUrl,
         canDelete: Boolean(viewerId && (viewerIsOwner || r.uploaded_by === viewerId)),
         likeCount: stat.count,
         likedByMe: stat.likedByMe,
@@ -191,20 +247,22 @@ export async function listRoomPhotosPage(
   const limit = clampPageLimit(options.limit, 12, 30);
   const cursor = decodeTimeIdCursor(options.cursor);
 
-  let query = supabase
-    .from("lunch_photos")
-    .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, photo_likes(user_id)`)
-    .eq("group_id", groupId)
-    .is("deleted_at", null);
-  if (cursor) {
-    query = query.or(buildKeysetCursorFilter(cursor));
-  }
-
   const [{ data: photosData, error }, countRes] = await Promise.all([
-    query
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(limit + 1),
+    queryLunchPhotosWithMediaFallback<DbPhotoWithLikesRow>(async (cols) => {
+      let query = supabase
+        .from("lunch_photos")
+        .select(cols)
+        .eq("group_id", groupId)
+        .is("deleted_at", null);
+      if (cursor) {
+        query = query.or(buildKeysetCursorFilter(cursor));
+      }
+      const res = await query
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(limit + 1);
+      return { data: res.data as unknown as DbPhotoWithLikesRow[] | null, error: res.error };
+    }, ", photo_likes(user_id)"),
     !cursor
       ? supabase
           .from("lunch_photos")
@@ -298,32 +356,68 @@ async function insertLunchPhotoWithThumbFallback(
   payload: Record<string, unknown>,
   thumbKey: string | null,
 ): Promise<{ row: DbPhotoRow | null; error: { message?: string; code?: string } | null; droppedThumb: boolean }> {
-  const firstAttempt = await supabase
-    .from("lunch_photos")
-    .insert(thumbKey ? { ...payload, thumbnail_storage_path: thumbKey } : payload)
-    .select(LUNCH_PHOTO_SELECT_COLUMNS)
-    .single();
-
-  if (!firstAttempt.error) {
-    return { row: firstAttempt.data as unknown as DbPhotoRow, error: null, droppedThumb: false };
-  }
-
-  const errMsg = firstAttempt.error.message || "";
-  const errCode = firstAttempt.error.code || "";
-  if (thumbKey && (errCode === "42703" || errMsg.includes("thumbnail_storage_path"))) {
-    const retry = await supabase
+  const attemptInsert = async (rowPayload: Record<string, unknown>, selectCols: string) =>
+    supabase
       .from("lunch_photos")
-      .insert(payload)
-      .select(LUNCH_PHOTO_SELECT_COLUMNS)
+      .insert(rowPayload)
+      .select(selectCols)
       .single();
-    return {
-      row: (retry.data as unknown as DbPhotoRow | null) ?? null,
-      error: retry.error,
-      droppedThumb: true,
-    };
+
+  let currentPayload: Record<string, unknown> = thumbKey
+    ? { ...payload, thumbnail_storage_path: thumbKey }
+    : { ...payload };
+  let selectCols = LUNCH_PHOTO_MEDIA_SELECT_COLUMNS;
+  let droppedThumb = false;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await attemptInsert(currentPayload, selectCols);
+    if (!res.error) {
+      return { row: res.data as unknown as DbPhotoRow, error: null, droppedThumb };
+    }
+    const errMsg = res.error.message || "";
+    const errCode = res.error.code || "";
+
+    if (
+      (errCode === "42703" || errMsg.includes("media_type") || errMsg.includes("duration_seconds")) &&
+      ("media_type" in currentPayload || "duration_seconds" in currentPayload || selectCols !== LUNCH_PHOTO_SELECT_COLUMNS)
+    ) {
+      const nextPayload = { ...currentPayload };
+      delete nextPayload.media_type;
+      delete nextPayload.duration_seconds;
+      currentPayload = nextPayload;
+      selectCols = LUNCH_PHOTO_SELECT_COLUMNS;
+      continue;
+    }
+
+    if (thumbKey && !droppedThumb && (errCode === "42703" || errMsg.includes("thumbnail_storage_path"))) {
+      const nextPayload = { ...currentPayload };
+      delete nextPayload.thumbnail_storage_path;
+      currentPayload = nextPayload;
+      droppedThumb = true;
+      continue;
+    }
+
+    return { row: null, error: res.error, droppedThumb };
   }
 
-  return { row: null, error: firstAttempt.error, droppedThumb: false };
+  return { row: null, error: { message: "INSERT_FAILED" }, droppedThumb };
+}
+
+function mapMediaInsertError(
+  error: { code?: string; message?: string },
+  mediaType: "image" | "video",
+  sizeBytes: number,
+): AppError {
+  if (error.code === "23514" && /size_bytes/i.test(error.message || "")) {
+    if (mediaType === "video" || sizeBytes > 5 * 1024 * 1024) {
+      return new AppError(
+        "MIGRATION_0023_REQUIRED",
+        "Database chưa chạy migration 0023 nên vẫn giới hạn 5 MB / chỉ ảnh. Vui lòng chạy supabase/migrations/0023_media_formats_and_video.sql.",
+        409,
+      );
+    }
+  }
+  return mapRpcError(error);
 }
 
 function scheduleQueueCleanup(ctx: SupabaseRepoContext, keys: string[], reason: string) {
@@ -350,11 +444,22 @@ async function resolveIdempotentExistingPhoto(
   photoId: string,
 ): Promise<LunchPhoto | null> {
   const admin = ctx.getAdminClient();
-  const { data: existing, error } = await admin
-    .from("lunch_photos")
-    .select(`${LUNCH_PHOTO_SELECT_COLUMNS}, deleted_at`)
-    .eq("id", photoId)
-    .maybeSingle();
+  const res = await queryLunchPhotosWithMediaFallback<DbPhotoRow & { deleted_at?: string | null }>(
+    async (cols) => {
+      const q = await admin
+        .from("lunch_photos")
+        .select(cols)
+        .eq("id", photoId)
+        .maybeSingle();
+      return {
+        data: q.data ? [q.data as unknown as DbPhotoRow & { deleted_at?: string | null }] : [],
+        error: q.error,
+      };
+    },
+    ", deleted_at",
+  );
+  const { error } = res;
+  const existing = res.data?.[0] ?? null;
 
   if (error) {
     throw mapRpcError(error);
@@ -390,8 +495,28 @@ export async function createDirectPhotoUploadTicket(
   input: CreatePhotoUploadTicketInput,
 ): Promise<DirectPhotoUploadTicket> {
   const { supabase, userId } = await ctx.requireMemberRole(groupId);
-  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > MAX_PHOTO_BYTES) {
-    throw new AppError("INVALID_IMAGE", "Ảnh vượt quá giới hạn 5 MB hoặc không hợp lệ.", 400);
+  const normalizedMime = normalizeRequestedMediaMime(
+    input.mimeType ?? "image/jpeg",
+    input.fileName ?? null,
+  );
+  if (!normalizedMime) {
+    throw new AppError(
+      "UNSUPPORTED_MEDIA_TYPE",
+      "Định dạng tệp chưa được hỗ trợ. Ảnh hỗ trợ JPG/PNG/WebP/GIF/AVIF (HEIC tự chuyển). Video hỗ trợ MP4/MOV/WebM/M4V/3GP/OGG/MKV.",
+      400,
+    );
+  }
+
+  const mediaType = inferMediaTypeFromMime(normalizedMime);
+  const maxBytes = getMaxBytesForMediaKind(mediaType);
+  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > maxBytes) {
+    throw new AppError(
+      mediaType === "video" ? "INVALID_VIDEO" : "INVALID_IMAGE",
+      mediaType === "video"
+        ? `Video vượt quá giới hạn ${Math.round(MAX_POST_VIDEO_BYTES / (1024 * 1024))} MB hoặc không hợp lệ.`
+        : `Ảnh vượt quá giới hạn ${Math.round(MAX_POST_IMAGE_BYTES / (1024 * 1024))} MB hoặc không hợp lệ.`,
+      400,
+    );
   }
   const hasThumb =
     typeof input.thumbSizeBytes === "number" &&
@@ -404,28 +529,50 @@ export async function createDirectPhotoUploadTicket(
   await assertGroupAcceptsPhotos(supabase, groupId);
 
   const photoId = crypto.randomUUID();
-  const objectKey = buildPostPhotoObjectKey(groupId, photoId);
+  const ext = getExtensionForMediaMime(normalizedMime);
+  const objectKey = buildPostPhotoObjectKey(groupId, photoId, ext);
   const thumbKey = hasThumb ? buildPostThumbObjectKey(groupId, photoId) : null;
-  const expiresIn = 120;
+  const expiresIn = mediaType === "video" ? 600 : 180;
 
   const admin = ctx.getAdminClient();
-  const pendingExpiresAt = new Date(Date.now() + PENDING_TICKET_TTL_MS).toISOString();
-  const pendingInsert = admin.from("pending_photo_uploads").insert({
-    photo_id: photoId,
-    group_id: groupId,
-    uploaded_by: userId,
-    object_key: objectKey,
-    thumb_key: thumbKey,
-    expected_size_bytes: Math.round(input.sizeBytes),
-    expected_thumb_size_bytes: hasThumb ? Math.round(input.thumbSizeBytes!) : null,
-    status: "pending",
-    expires_at: pendingExpiresAt,
-  });
+  const pendingExpiresAt = new Date(
+    Date.now() + (mediaType === "video" ? 30 * 60_000 : PENDING_TICKET_TTL_MS),
+  ).toISOString();
+
+  const insertTicket = async () => {
+    const first = await admin.from("pending_photo_uploads").insert({
+      photo_id: photoId,
+      group_id: groupId,
+      uploaded_by: userId,
+      object_key: objectKey,
+      thumb_key: thumbKey,
+      expected_size_bytes: Math.round(input.sizeBytes),
+      expected_thumb_size_bytes: hasThumb ? Math.round(input.thumbSizeBytes!) : null,
+      media_type: mediaType,
+      expected_mime_type: normalizedMime,
+      status: "pending",
+      expires_at: pendingExpiresAt,
+    });
+    if (!first.error || !isMissingMediaColumnsError(first.error)) {
+      return first;
+    }
+    return admin.from("pending_photo_uploads").insert({
+      photo_id: photoId,
+      group_id: groupId,
+      uploaded_by: userId,
+      object_key: objectKey,
+      thumb_key: thumbKey,
+      expected_size_bytes: Math.round(input.sizeBytes),
+      expected_thumb_size_bytes: hasThumb ? Math.round(input.thumbSizeBytes!) : null,
+      status: "pending",
+      expires_at: pendingExpiresAt,
+    });
+  };
 
   const [uploadUrl, thumbUploadUrl, pendingRes] = await Promise.all([
-    createPresignedR2PutUrl(objectKey, "image/jpeg", expiresIn),
+    createPresignedR2PutUrl(objectKey, normalizedMime, expiresIn),
     thumbKey ? createPresignedR2PutUrl(thumbKey, "image/jpeg", expiresIn) : Promise.resolve(null),
-    pendingInsert,
+    insertTicket(),
   ]);
 
   if (pendingRes.error && !isMissingTableOrColumnError(pendingRes.error)) {
@@ -438,6 +585,9 @@ export async function createDirectPhotoUploadTicket(
     thumbKey,
     uploadUrl,
     thumbUploadUrl,
+    contentType: normalizedMime,
+    thumbContentType: thumbKey ? "image/jpeg" : null,
+    mediaType,
     expiresIn,
   };
 }
@@ -517,12 +667,18 @@ export async function commitDirectLunchPhoto(
   const { caption, locationLabel } = normalizePhotoMetadata(input);
 
   if (!UUID_RE.test(input.photoId)) {
-    throw new AppError("INVALID_PHOTO_ID", "Mã ảnh tải lên không hợp lệ.", 400);
+    throw new AppError("INVALID_PHOTO_ID", "Mã tệp tải lên không hợp lệ.", 400);
   }
-  const expectedKey = buildPostPhotoObjectKey(groupId, input.photoId);
-  if (input.objectKey !== expectedKey) {
-    throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn lưu trữ ảnh không khớp.", 400);
+
+  const keyPrefix = `posts/${groupId}/post_${input.photoId}.`;
+  if (!input.objectKey.startsWith(keyPrefix)) {
+    throw new AppError("INVALID_STORAGE_KEY", "Đường dẫn lưu trữ không khớp.", 400);
   }
+  const keyExt = input.objectKey.slice(keyPrefix.length);
+  if (!isValidPostObjectExtension(keyExt)) {
+    throw new AppError("INVALID_STORAGE_KEY", "Phần mở rộng tệp lưu trữ không hợp lệ.", 400);
+  }
+  const expectedKey = input.objectKey;
 
   const expectedThumbKey = input.thumbKey
     ? buildPostThumbObjectKey(groupId, input.photoId)
@@ -554,11 +710,23 @@ export async function commitDirectLunchPhoto(
 
   // 2. Xác minh ticket nếu bảng pending_photo_uploads tồn tại
   let ticketThumbKey: string | null = null;
-  const { data: ticketRow, error: ticketErr } = await admin
-    .from("pending_photo_uploads")
-    .select("photo_id, group_id, uploaded_by, object_key, thumb_key, status")
-    .eq("photo_id", input.photoId)
-    .maybeSingle();
+  let ticketExpectedMime: SupportedMediaMime | null = null;
+  const fetchTicket = async () => {
+    const first = await admin
+      .from("pending_photo_uploads")
+      .select("photo_id, group_id, uploaded_by, object_key, thumb_key, status, expected_mime_type")
+      .eq("photo_id", input.photoId)
+      .maybeSingle();
+    if (!first.error || !isMissingMediaColumnsError(first.error)) {
+      return first;
+    }
+    return admin
+      .from("pending_photo_uploads")
+      .select("photo_id, group_id, uploaded_by, object_key, thumb_key, status")
+      .eq("photo_id", input.photoId)
+      .maybeSingle();
+  };
+  const { data: ticketRow, error: ticketErr } = await fetchTicket();
 
   if (ticketErr && !isMissingTableOrColumnError(ticketErr)) {
     throw mapRpcError(ticketErr);
@@ -570,34 +738,48 @@ export async function commitDirectLunchPhoto(
       object_key: string;
       thumb_key: string | null;
       status: string;
+      expected_mime_type?: string | null;
     };
     if (
       ticket.group_id !== groupId ||
       ticket.uploaded_by !== userId ||
       ticket.object_key !== expectedKey
     ) {
-      throw new AppError("FORBIDDEN", "Phiên tải ảnh không hợp lệ hoặc không thuộc về bạn.", 403);
+      throw new AppError("FORBIDDEN", "Phiên tải tệp không hợp lệ hoặc không thuộc về bạn.", 403);
     }
     if (ticket.status === "aborted") {
-      throw new AppError("UPLOAD_ABORTED", "Phiên tải ảnh này đã bị hủy. Vui lòng thử lại.", 409);
+      throw new AppError("UPLOAD_ABORTED", "Phiên tải tệp này đã bị hủy. Vui lòng thử lại.", 409);
     }
     ticketThumbKey = ticket.thumb_key ?? null;
+    ticketExpectedMime = normalizeRequestedMediaMime(ticket.expected_mime_type ?? null, expectedKey);
   }
 
-  // 3. Xác minh kích thước & magic bytes thực tế trên R2
+  const expectedMime: SupportedMediaMime | null =
+    ticketExpectedMime ?? normalizeRequestedMediaMime(input.mimeType ?? null, expectedKey);
+  const expectedMediaType = expectedMime ? inferMediaTypeFromMime(expectedMime) : "image";
+  const maxAllowedBytes = getMaxBytesForMediaKind(expectedMediaType);
+
+  // 3. Xác minh kích thước & magic bytes thực tế trên R2 (64 bytes đủ cho EBML WebM/MKV & ISO-BMFF)
   const [headFull, headThumb, fullHeaderBytes, thumbHeaderBytes] = await Promise.all([
     headObjectFromR2(expectedKey),
     expectedThumbKey ? headObjectFromR2(expectedThumbKey) : Promise.resolve(null),
-    readR2ObjectHeadBytes(expectedKey, 32),
+    readR2ObjectHeadBytes(expectedKey, 64),
     expectedThumbKey ? readR2ObjectHeadBytes(expectedThumbKey, 32) : Promise.resolve(null),
   ]);
 
-  const detectedFullMime = fullHeaderBytes ? detectImageMime(fullHeaderBytes) : null;
+  const detectedFullMime = fullHeaderBytes
+    ? detectMediaMimeFromBytes(fullHeaderBytes, expectedMime)
+    : null;
+  const mimeCompatible =
+    Boolean(detectedFullMime) &&
+    (!expectedMime || isDetectedMimeCompatible(expectedMime, detectedFullMime!));
+
   if (
     !headFull ||
     headFull.contentLength <= 0 ||
-    headFull.contentLength > MAX_PHOTO_BYTES ||
-    !detectedFullMime
+    headFull.contentLength > maxAllowedBytes ||
+    !detectedFullMime ||
+    !mimeCompatible
   ) {
     // Chỉ dọn khi chắc chắn chưa có bản ghi lunch_photos sử dụng key này
     const keysToClean = [expectedKey];
@@ -606,18 +788,25 @@ export async function commitDirectLunchPhoto(
     scheduleQueueCleanup(ctx, keysToClean, "invalid_direct_upload");
 
     if (!headFull || headFull.contentLength <= 0) {
-      throw new AppError("INVALID_IMAGE", "Không tìm thấy tệp ảnh đã tải lên R2.", 400);
+      throw new AppError("INVALID_MEDIA", "Không tìm thấy tệp đã tải lên R2.", 400);
     }
-    if (headFull.contentLength > MAX_PHOTO_BYTES) {
-      throw new AppError("INVALID_IMAGE", "Ảnh tải lên R2 vượt quá giới hạn 5 MB.", 400);
+    if (headFull.contentLength > maxAllowedBytes) {
+      throw new AppError(
+        expectedMediaType === "video" ? "INVALID_VIDEO" : "INVALID_IMAGE",
+        expectedMediaType === "video"
+          ? `Video tải lên R2 vượt quá giới hạn ${Math.round(MAX_POST_VIDEO_BYTES / (1024 * 1024))} MB.`
+          : `Ảnh tải lên R2 vượt quá giới hạn ${Math.round(MAX_POST_IMAGE_BYTES / (1024 * 1024))} MB.`,
+        400,
+      );
     }
     throw new AppError(
-      "INVALID_IMAGE",
-      "Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG hoặc WebP.",
+      "UNSUPPORTED_MEDIA_TYPE",
+      "Định dạng tệp không hợp lệ hoặc không khớp nội dung thực tế.",
       400,
     );
   }
 
+  const resolvedMediaType = inferMediaTypeFromMime(detectedFullMime);
   const detectedThumbMime = thumbHeaderBytes ? detectImageMime(thumbHeaderBytes) : null;
   const validThumbKey =
     expectedThumbKey &&
@@ -643,6 +832,14 @@ export async function commitDirectLunchPhoto(
     typeof input.height === "number" && Number.isFinite(input.height) && input.height > 0
       ? Math.round(input.height)
       : null;
+  const cleanDurationSeconds =
+    resolvedMediaType === "video" &&
+    typeof input.durationSeconds === "number" &&
+    Number.isFinite(input.durationSeconds) &&
+    input.durationSeconds >= 0 &&
+    input.durationSeconds <= MAX_VIDEO_DURATION_SECONDS
+      ? Math.round(input.durationSeconds)
+      : null;
 
   const { row, error: insertErr, droppedThumb } = await insertLunchPhotoWithThumbFallback(
     supabase,
@@ -656,6 +853,8 @@ export async function commitDirectLunchPhoto(
       location_label: locationLabel,
       location_lat: input.locationLat ?? null,
       location_lng: input.locationLng ?? null,
+      media_type: resolvedMediaType,
+      duration_seconds: cleanDurationSeconds,
       mime_type: detectedFullMime,
       size_bytes: headFull.contentLength,
       width: cleanWidth,
@@ -678,7 +877,7 @@ export async function commitDirectLunchPhoto(
       if (winner) return winner;
       throw new AppError(
         "PHOTO_ALREADY_EXISTS",
-        "Mã ảnh này đã tồn tại trong hệ thống.",
+        "Mã tệp này đã tồn tại trong hệ thống.",
         409,
       );
     }
@@ -686,7 +885,7 @@ export async function commitDirectLunchPhoto(
     const keysToClean = [expectedKey];
     if (validThumbKey) keysToClean.push(validThumbKey);
     scheduleQueueCleanup(ctx, keysToClean, "commit_insert_failed");
-    throw mapRpcError(insertErr ?? {});
+    throw mapMediaInsertError(insertErr ?? {}, resolvedMediaType, headFull.contentLength);
   }
 
   if (droppedThumb && validThumbKey) {
@@ -721,14 +920,18 @@ export async function uploadLunchPhoto(
   const { visibility } = await assertGroupAcceptsPhotos(supabase, groupId);
 
   const [sanitized, sanitizedThumb] = await Promise.all([
-    sanitizeAndCompressImage(input.fileBuffer),
+    sanitizeAndCompressImage(input.fileBuffer, { maxBytes: MAX_POST_IMAGE_BYTES }),
     input.thumbBuffer && input.thumbBuffer.length > 0
       ? sanitizeThumbnailImage(input.thumbBuffer).catch(() => null)
       : Promise.resolve(null),
   ]);
 
   const photoId = crypto.randomUUID();
-  const objectKey = buildPostPhotoObjectKey(groupId, photoId);
+  const objectKey = buildPostPhotoObjectKey(
+    groupId,
+    photoId,
+    getExtensionForMediaMime(sanitized.mimeType),
+  );
   const thumbKey = sanitizedThumb ? buildPostThumbObjectKey(groupId, photoId) : null;
 
   await Promise.all([
@@ -750,6 +953,8 @@ export async function uploadLunchPhoto(
       location_label: locationLabel,
       location_lat: input.locationLat ?? null,
       location_lng: input.locationLng ?? null,
+      media_type: "image",
+      duration_seconds: null,
       mime_type: sanitized.mimeType,
       size_bytes: sanitized.sizeBytes,
       width: sanitized.width,
@@ -771,7 +976,7 @@ export async function uploadLunchPhoto(
           })
         : Promise.resolve(),
     ]);
-    throw mapRpcError(insertErr ?? {});
+    throw mapMediaInsertError(insertErr ?? {}, "image", sanitized.sizeBytes);
   }
 
   if (droppedThumb && thumbKey) {

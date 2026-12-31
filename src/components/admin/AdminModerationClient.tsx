@@ -3,9 +3,11 @@
 import {
   AlertTriangle,
   Camera,
+  Film,
   Heart,
   Loader2,
   MessageSquare,
+  Play,
   RotateCcw,
   Search,
   Trash2,
@@ -22,6 +24,7 @@ import type {
   AdminModerationPhotoItem,
   AdminModerationStatusFilter,
 } from "@/lib/data/admin";
+import { formatMediaSize } from "@/lib/domain/media";
 import type { PaginatedResult } from "@/lib/domain/types";
 import type { AdminRole } from "@/lib/security/admin-auth";
 
@@ -602,13 +605,34 @@ export function AdminModerationClient({
                       <button
                         type="button"
                         onClick={() => setPreviewPhoto(p)}
-                        className="block w-full text-left"
+                        className="relative block w-full text-left"
                       >
-                        <img
-                          src={p.thumbnailUrl || p.signedUrl}
-                          alt={p.caption || "Ảnh kiểm duyệt"}
-                          className={`aspect-square w-full object-cover ${p.isDeleted ? "grayscale" : ""}`}
-                        />
+                        {p.mediaType === "video" && !p.thumbnailUrl ? (
+                          <div
+                            className={`flex aspect-square w-full flex-col items-center justify-center gap-1.5 bg-zinc-900 text-white ${p.isDeleted ? "grayscale" : ""}`}
+                          >
+                            <Play className="h-7 w-7 fill-current opacity-85" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold opacity-85">
+                              <Film className="h-3 w-3" aria-hidden="true" />
+                              <span>Video</span>
+                            </span>
+                          </div>
+                        ) : (
+                          <>
+                            <img
+                              src={p.thumbnailUrl || p.signedUrl}
+                              alt={p.caption || (p.mediaType === "video" ? "Video kiểm duyệt" : "Ảnh kiểm duyệt")}
+                              className={`aspect-square w-full object-cover ${p.isDeleted ? "grayscale" : ""}`}
+                            />
+                            {p.mediaType === "video" && (
+                              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
+                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white">
+                                  <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
+                                </span>
+                              </span>
+                            )}
+                          </>
+                        )}
                       </button>
                       <input
                         type="checkbox"
@@ -952,17 +976,28 @@ export function AdminModerationClient({
             </button>
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-center">
-            <img
-              src={previewPhoto.signedUrl || previewPhoto.thumbnailUrl}
-              alt={previewPhoto.caption || "Ảnh kiểm duyệt"}
-              className="mx-auto max-h-[60dvh] rounded-xl object-contain"
-            />
+            {previewPhoto.mediaType === "video" ? (
+              <video
+                src={previewPhoto.signedUrl}
+                poster={previewPhoto.thumbnailUrl || undefined}
+                controls
+                playsInline
+                preload="metadata"
+                className="mx-auto max-h-[60dvh] w-full rounded-xl bg-black object-contain"
+              />
+            ) : (
+              <img
+                src={previewPhoto.signedUrl || previewPhoto.thumbnailUrl}
+                alt={previewPhoto.caption || "Ảnh kiểm duyệt"}
+                className="mx-auto max-h-[60dvh] rounded-xl object-contain"
+              />
+            )}
             {previewPhoto.caption && (
               <p className="text-sm text-[var(--ink-primary)]">{previewPhoto.caption}</p>
             )}
             <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-[var(--ink-muted)]">
               <span>Phòng: {previewPhoto.groupName}</span>
-              <span>{(previewPhoto.sizeBytes / 1024).toFixed(0)} KB</span>
+              <span>{formatMediaSize(previewPhoto.sizeBytes)}</span>
               <span>{formatVnDateTime(previewPhoto.createdAt)}</span>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-2">

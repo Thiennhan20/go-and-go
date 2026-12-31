@@ -4,6 +4,7 @@ import { ArrowLeft, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
+import { RouteLoadingIndicator } from "@/components/shell/Skeletons";
 import { ThemeControls } from "@/components/theme/ThemeControls";
 import { BrandMark } from "@/components/ui/BrandMark";
 import { clearPendingAuthAction } from "@/lib/client/pending-auth-action";
@@ -134,23 +135,11 @@ export function LoginClient() {
   return (
     <Suspense
       fallback={
-        <div
-          role="status"
-          aria-label="Đang tải trang đăng nhập"
-          className="min-h-dvh bg-[var(--bg-paper)] px-4 py-8"
-        >
-          <div className="mx-auto max-w-md space-y-6 motion-safe:animate-pulse">
-            <div className="flex items-center justify-between">
-              <div className="h-8 w-28 rounded-xl bg-[var(--bg-subtle)]" />
-              <div className="h-9 w-24 rounded-xl bg-[var(--bg-subtle)]" />
-            </div>
-            <div className="space-y-4 rounded-2xl border border-[var(--border-paper)] bg-[var(--bg-surface)] p-6">
-              <div className="h-7 w-32 rounded-lg bg-[var(--bg-subtle)]" />
-              <div className="h-11 w-full rounded-xl bg-[var(--bg-subtle)]" />
-              <div className="h-11 w-full rounded-xl bg-[var(--bg-subtle)]" />
-              <div className="h-11 w-full rounded-xl bg-[var(--bg-subtle)]" />
-            </div>
-          </div>
+        <div className="min-h-dvh bg-[var(--bg-paper)] px-4 py-8">
+          <RouteLoadingIndicator
+            minHeightClass="min-h-[60vh]"
+            label="Đang tải trang đăng nhập…"
+          />
         </div>
       }
     >

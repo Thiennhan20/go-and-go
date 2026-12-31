@@ -70,6 +70,8 @@ export interface LunchPhoto {
   locationLat: number | null;
   locationLng: number | null;
   googleMapsUrl: string | null;
+  mediaType?: "image" | "video";
+  durationSeconds?: number | null;
   mimeType: string;
   sizeBytes: number;
   width: number | null;

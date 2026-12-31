@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     template: "%s | Đi Đâu Đây",
   },
   description:
-    "Mở phòng 24 giờ, chia sẻ ảnh kèm định vị và trò chuyện cùng bạn bè.",
+    "Mở phòng 24 giờ, chia sẻ ảnh khoảnh khắc và trò chuyện cùng bạn bè.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://thiennhan.cv"),
   icons: {
     icon: [
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
     url: "/",
     title: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     description:
-      "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
+      "Mở phòng 24 giờ, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.",
     images: [
       {
         url: "/og/og-default.png",
@@ -57,7 +57,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Đi Đâu Đây — Phòng chia sẻ khoảnh khắc 24h",
     description:
-      "Mở phòng 24 giờ, chia sẻ khoảnh khắc kèm định vị và trò chuyện cùng bạn bè.",
+      "Mở phòng 24 giờ, chia sẻ khoảnh khắc và trò chuyện cùng bạn bè.",
     images: ["/og/og-default.png"],
   },
 };
@@ -72,7 +72,7 @@ export const viewport: Viewport = {
   ],
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem("go-and-go-theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}d.dataset.theme=t;d.style.colorScheme=t;}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var t=localStorage.getItem("go-and-go-theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}d.dataset.theme=t;d.style.colorScheme=t;var p=window.location.pathname||"/";var isAdmin=p==="/admin"||p.indexOf("/admin/")===0;var reduced=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;if(!isAdmin&&!reduced&&!sessionStorage.getItem("go-and-go-splash:v1")){d.dataset.splash="1";}}catch(e){}})();`;
 
 export default function RootLayout({
   children,

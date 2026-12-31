@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Heart, ImagePlus, MapPin, MessageCircle } from "lucide-react";
+import { Camera, Heart, ImagePlus, MessageCircle } from "lucide-react";
 import { SignedPhotoImage } from "@/components/photos/SignedPhotoImage";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useMinuteClock } from "@/lib/client/use-minute-clock";
@@ -77,7 +77,7 @@ export function RoomPhotoGallery({
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--accent-brick)] px-4 text-sm font-semibold text-white hover:bg-[var(--accent-brick-hover)]"
             >
               <ImagePlus className="h-4 w-4" aria-hidden="true" />
-              <span>Đăng ảnh ngay</span>
+              <span>Đăng ảnh / video</span>
             </button>
           )}
         </div>
@@ -103,10 +103,26 @@ export function RoomPhotoGallery({
               <SignedPhotoImage
                 groupId={groupId}
                 photoId={photo.id}
-                initialUrl={photo.thumbnailUrl || photo.signedUrl}
-                fallbackUrl={photo.signedUrl}
-                alt={photo.caption || `Ảnh của ${photo.uploadedByName}`}
-                openLabel={`Xem ảnh của ${photo.uploadedByName}`}
+                initialUrl={
+                  photo.mediaType === "video"
+                    ? photo.thumbnailUrl || ""
+                    : photo.thumbnailUrl || photo.signedUrl
+                }
+                fallbackUrl={photo.mediaType === "video" ? undefined : photo.signedUrl}
+                mediaType={photo.mediaType}
+                durationSeconds={photo.durationSeconds}
+                mimeType={photo.mimeType}
+                alt={
+                  photo.caption ||
+                  (photo.mediaType === "video"
+                    ? `Video của ${photo.uploadedByName}`
+                    : `Ảnh của ${photo.uploadedByName}`)
+                }
+                openLabel={
+                  photo.mediaType === "video"
+                    ? `Phát video của ${photo.uploadedByName}`
+                    : `Xem ảnh của ${photo.uploadedByName}`
+                }
                 onOpen={() => {
                   onSelectPhotoIndex(idx);
                   onSelectPhotoId?.(photo.id);
@@ -116,7 +132,7 @@ export function RoomPhotoGallery({
 
               <div className="flex flex-1 flex-col justify-between p-3 space-y-2">
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-xs">
                     <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
                       <UserAvatar
                         name={photo.uploadedByName}
@@ -124,12 +140,6 @@ export function RoomPhotoGallery({
                         size="sm"
                       />
                       <span className="truncate">{photo.uploadedByName}</span>
-                    </span>
-                    <span
-                      suppressHydrationWarning
-                      className="shrink-0 text-[var(--ink-muted)] tabular-nums"
-                    >
-                      {formatVietnamSmartTimestamp(photo.createdAt, refNow)}
                     </span>
                   </div>
 
@@ -141,14 +151,12 @@ export function RoomPhotoGallery({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  {photo.locationLabel ? (
-                    <div className="flex min-w-0 items-center gap-1 text-[11px] font-medium text-[var(--status-finalized)]">
-                      <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{photo.locationLabel}</span>
-                    </div>
-                  ) : (
-                    <span />
-                  )}
+                  <span
+                    suppressHydrationWarning
+                    className="min-w-0 truncate text-[11px] text-[var(--ink-muted)] tabular-nums"
+                  >
+                    {formatVietnamSmartTimestamp(photo.createdAt, refNow)}
+                  </span>
 
                   <button
                     type="button"

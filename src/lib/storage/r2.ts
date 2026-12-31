@@ -1,8 +1,10 @@
 import { AwsClient } from "aws4fetch";
 import { AppError } from "../data/repository";
+import { buildPostPhotoObjectKey } from "../domain/media";
 import { getR2Config, type R2Config } from "../env";
 import { createR2HealthChecker, type R2HealthStatus } from "./r2-health-core";
 
+export { buildPostPhotoObjectKey };
 export type { R2HealthStatus };
 
 const runR2HealthCheck = createR2HealthChecker();
@@ -60,17 +62,6 @@ export function buildAvatarObjectKey(userId: string): string {
  */
 export function buildDefaultAvatarObjectKey(userId: string): string {
   return `avatars/default_${userId}_${Date.now()}.jpg`;
-}
-
-/**
- * Quy ước đặt tên ảnh bài đăng trong phòng trên R2:
- *   posts/<groupId>/post_<photoId>.jpg
- */
-export function buildPostPhotoObjectKey(
-  groupId: string,
-  photoId: string,
-): string {
-  return `posts/${groupId}/post_${photoId}.jpg`;
 }
 
 /**

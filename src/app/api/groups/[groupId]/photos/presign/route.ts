@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
+import { MAX_POST_VIDEO_BYTES } from "@/lib/domain/media";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
 import { getClientIp, noStoreJson } from "@/lib/security/http";
 
 const presignSchema = z.object({
-  sizeBytes: z.number().int().positive().max(5 * 1024 * 1024),
+  sizeBytes: z.number().int().positive().max(MAX_POST_VIDEO_BYTES),
   thumbSizeBytes: z.number().int().positive().max(1024 * 1024).nullable().optional(),
+  mimeType: z.string().min(1).max(100).nullable().optional(),
+  mediaType: z.enum(["image", "video"]).nullable().optional(),
+  fileName: z.string().max(255).nullable().optional(),
 });
 
 export async function POST(

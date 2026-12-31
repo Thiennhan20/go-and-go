@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getRepository, handleApiError } from "@/lib/data";
 import { assertPhotoUploadsAllowed } from "@/lib/data/app-settings";
 import { ImageValidationError } from "@/lib/domain/image-sanitizer";
+import { isVideoMime, MAX_VIDEO_DURATION_SECONDS } from "@/lib/domain/media";
 import { clampPageLimit } from "@/lib/domain/pagination";
 import { checkSlidingRateLimit } from "@/lib/domain/rate-limit";
 import { getVerifiedAdminSession } from "@/lib/security/admin-auth";
@@ -11,6 +12,9 @@ const commitDirectSchema = z.object({
   photoId: z.string().uuid(),
   objectKey: z.string().min(1).max(300),
   thumbKey: z.string().min(1).max(300).nullable().optional(),
+  mimeType: z.string().min(1).max(100).nullable().optional(),
+  mediaType: z.enum(["image", "video"]).nullable().optional(),
+  durationSeconds: z.number().min(0).max(MAX_VIDEO_DURATION_SECONDS).nullable().optional(),
   width: z.number().int().positive().max(12000).nullable().optional(),
   height: z.number().int().positive().max(12000).nullable().optional(),
   caption: z.string().max(140).nullable().optional(),
@@ -80,7 +84,18 @@ export async function POST(
 
     if (!(file instanceof File)) {
       return noStoreJson(
-        { error: { code: "MISSING_FILE", message: "Vui lòng chọn một tệp ảnh." } },
+        { error: { code: "MISSING_FILE", message: "Vui lòng chọn một tệp ảnh hoặc video." } },
+        { status: 400 },
+      );
+    }
+    if (isVideoMime(file.type)) {
+      return noStoreJson(
+        {
+          error: {
+            code: "VIDEO_REQUIRES_DIRECT_UPLOAD",
+            message: "Video cần được tải trực tiếp lên Cloudflare R2. Vui lòng thử lại.",
+          },
+        },
         { status: 400 },
       );
     }

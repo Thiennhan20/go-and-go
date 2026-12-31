@@ -1,10 +1,25 @@
 "use client";
 
-export type GeolocationFailureReason = "unsupported" | "denied" | "unavailable" | "timeout";
+import {
+  formatAccuracyBadge,
+  formatAccuracyWarning,
+  type GeolocationFailureReason,
+  type GeolocationOutcome,
+  GPS_GOOD_ACCURACY_METERS,
+  GPS_LOW_ACCURACY_WARN_METERS,
+  type GpsSample,
+  requestBestPosition,
+} from "./geolocation-core";
 
-export type GeolocationOutcome =
-  | { ok: true; lat: number; lng: number; accuracy: number | null }
-  | { ok: false; reason: GeolocationFailureReason };
+export {
+  formatAccuracyBadge,
+  formatAccuracyWarning,
+  type GeolocationFailureReason,
+  type GeolocationOutcome,
+  GPS_GOOD_ACCURACY_METERS,
+  GPS_LOW_ACCURACY_WARN_METERS,
+  type GpsSample,
+};
 
 export interface ClientLocationSearchItem {
   id: string;
@@ -14,72 +29,18 @@ export interface ClientLocationSearchItem {
   lng: number;
 }
 
-function getPositionOnce(
-  options: PositionOptions,
-): Promise<GeolocationOutcome> {
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        if (
-          !Number.isFinite(lat) ||
-          !Number.isFinite(lng) ||
-          lat < -90 ||
-          lat > 90 ||
-          lng < -180 ||
-          lng > 180
-        ) {
-          resolve({ ok: false, reason: "unavailable" });
-          return;
-        }
-        resolve({
-          ok: true,
-          lat,
-          lng,
-          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
-        });
-      },
-      (err) => {
-        const reason: GeolocationFailureReason =
-          err.code === 1
-            ? "denied"
-            : err.code === 3
-              ? "timeout"
-              : "unavailable";
-        resolve({ ok: false, reason });
-      },
-      options,
-    );
-  });
-}
-
 export async function requestCurrentPosition(
   options?: PositionOptions,
+  signal?: AbortSignal,
 ): Promise<GeolocationOutcome> {
   if (typeof navigator === "undefined" || !navigator.geolocation) {
     return { ok: false, reason: "unsupported" };
   }
 
-  if (options && options.enableHighAccuracy === false) {
-    return getPositionOnce(options);
-  }
-
-  const highAccuracyAttempt = await getPositionOnce({
-    enableHighAccuracy: true,
-    timeout: 8000,
-    maximumAge: 30_000,
-    ...options,
-  });
-
-  if (highAccuracyAttempt.ok || highAccuracyAttempt.reason === "denied") {
-    return highAccuracyAttempt;
-  }
-
-  return getPositionOnce({
-    enableHighAccuracy: false,
-    timeout: 6000,
-    maximumAge: 120_000,
+  return requestBestPosition(navigator.geolocation, {
+    enableHighAccuracy: options?.enableHighAccuracy !== false,
+    maxWaitMs: options?.timeout ?? 8000,
+    signal,
   });
 }
 

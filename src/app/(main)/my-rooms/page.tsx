@@ -1,11 +1,9 @@
-import { Suspense } from "react";
 import { MyRoomsClient } from "@/components/rooms/MyRoomsClient";
-import { MyRoomsPageFallback } from "@/components/shell/Skeletons";
 import { getPageRepository } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
-async function MyRoomsDataLoader() {
+export default async function MyRoomsPage() {
   const repo = getPageRepository();
   let initialError: string | null = null;
   let profile = null;
@@ -33,13 +31,5 @@ async function MyRoomsDataLoader() {
       initialHasMore={page.hasMore}
       initialError={initialError}
     />
-  );
-}
-
-export default function MyRoomsPage() {
-  return (
-    <Suspense fallback={<MyRoomsPageFallback />}>
-      <MyRoomsDataLoader />
-    </Suspense>
   );
 }

@@ -1,11 +1,12 @@
 "use client";
 
-import { Search, X } from "lucide-react";
+import { Loader2, Search, X } from "lucide-react";
 import type { RoomVisibility } from "@/lib/domain/types";
 
 interface LobbyFiltersProps {
   query: string;
   visibilityFilter: RoomVisibility | "all";
+  loading?: boolean;
   onQueryChange: (value: string) => void;
   onVisibilityFilterChange: (value: RoomVisibility | "all") => void;
 }
@@ -13,6 +14,7 @@ interface LobbyFiltersProps {
 export function LobbyFilters({
   query,
   visibilityFilter,
+  loading = false,
   onQueryChange,
   onVisibilityFilterChange,
 }: LobbyFiltersProps) {
@@ -23,10 +25,17 @@ export function LobbyFilters({
           <label htmlFor="lobby-search-input" className="sr-only">
             Tìm kiếm phòng
           </label>
-          <Search
-            className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[var(--ink-muted)]"
-            aria-hidden="true"
-          />
+          {loading ? (
+            <Loader2
+              className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 animate-spin text-[var(--accent-brick)]"
+              aria-hidden="true"
+            />
+          ) : (
+            <Search
+              className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-[var(--ink-muted)]"
+              aria-hidden="true"
+            />
+          )}
           <input
             id="lobby-search-input"
             type="search"

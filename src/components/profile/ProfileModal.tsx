@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ModalFrame } from "@/components/ui/ModalFrame";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { compressAvatarSquareInBrowser } from "@/lib/client/image-compress";
+import { IMAGE_ONLY_ACCEPT } from "@/lib/client/media-file-core";
 import { useBodyScrollLock } from "@/lib/client/use-body-scroll-lock";
 import type { Profile } from "@/lib/domain/types";
 
@@ -91,8 +92,12 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
         return;
       }
       onUpdated(json.profile as Profile);
-    } catch {
-      setAvatarError("Lỗi kết nối khi cập nhật ảnh đại diện.");
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Lỗi kết nối khi cập nhật ảnh đại diện.",
+      );
     } finally {
       setBusyAction(null);
       if (inputRef.current) inputRef.current.value = "";
@@ -227,7 +232,7 @@ export function ProfileModal({ open, profile, onClose, onUpdated }: ProfileModal
           <input
             ref={inputRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_ONLY_ACCEPT}
             tabIndex={-1}
             aria-hidden="true"
             className="hidden"
